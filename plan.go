@@ -23,10 +23,11 @@ type planSideEffects struct {
 }
 
 type planTarget struct {
-	Path      string   `json:"path"`
-	Operation string   `json:"operation"`
-	Order     int      `json:"order"`
-	Effects   []string `json:"effects,omitempty"`
+	Path        string   `json:"path"`
+	Operation   string   `json:"operation"`
+	Order       int      `json:"order"`
+	Fingerprint string   `json:"fingerprint,omitempty"`
+	Effects     []string `json:"effects,omitempty"`
 }
 
 type planIssue struct {
@@ -60,6 +61,8 @@ type planDocument struct {
 	Source             string            `json:"source"`
 	SourceNote         string            `json:"sourceNote"`
 	Scope              planScope         `json:"scope"`
+	StateFingerprint   string            `json:"stateFingerprint"`
+	RepoFingerprints   map[string]string `json:"repoFingerprints"`
 	Recommended        string            `json:"recommended"`
 	Actions            []string          `json:"actions"`
 	Plans              []actionPlan      `json:"plans"`
@@ -462,23 +465,34 @@ func buildPlanDocument(w *workspace, choices []choice, scope planScope) planDocu
 		}
 	}
 
+	repoFPs := repoFingerprintMap(w.repos)
 	plans := make([]actionPlan, 0, len(actions)+1)
 	hasSync := false
 	for i, c := range actions {
 		if c.action == "sync" {
 			hasSync = true
 		}
-		plans = append(plans, buildActionPlan(c.action, w, scope, i == 0))
+		ap := buildActionPlan(c.action, w, scope, i == 0)
+		for j := range ap.Targets {
+			ap.Targets[j].Fingerprint = repoFPs[ap.Targets[j].Path]
+		}
+		plans = append(plans, ap)
 	}
 	// Include full sync assessment when blocked so callers can compare full sync vs behind-only sync.
 	if !hasSync && hasTracked && len(blocked) > 0 {
-		plans = append(plans, buildActionPlan("sync", w, scope, false))
+		ap := buildActionPlan("sync", w, scope, false)
+		for j := range ap.Targets {
+			ap.Targets[j].Fingerprint = repoFPs[ap.Targets[j].Path]
+		}
+		plans = append(plans, ap)
 	}
 
 	return planDocument{
 		Source:             "local",
 		SourceNote:         localSourceNote,
 		Scope:              scope,
+		StateFingerprint:   workspaceFingerprint(w.repos),
+		RepoFingerprints:   repoFPs,
 		Recommended:        recommended,
 		Actions:            ids,
 		Plans:              plans,

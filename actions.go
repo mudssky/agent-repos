@@ -83,22 +83,99 @@ func (r repository) recheck() error {
 	return nil
 }
 
+func (d delivery) actionName() string {
+	switch {
+	case d.pushOnly && d.syncFirst:
+		return "push --sync-first"
+	case d.pushOnly:
+		return "push"
+	case d.snapshot && d.push:
+		return "commit --snapshot --push"
+	case d.snapshot:
+		return "commit --snapshot"
+	case d.syncFirst && d.push:
+		return "commit --sync-first --push"
+	case d.syncFirst:
+		return "commit --sync-first"
+	case d.push:
+		return "commit --push"
+	default:
+		return "commit"
+	}
+}
+
 func (d delivery) execute(repos []repository) error {
+	_, err := d.executeWithReport(repos)
+	return err
+}
+
+func (d delivery) executeWithReport(repos []repository) (executionReport, error) {
+	report := executionReport{Action: d.actionName(), Results: []repoResult{}}
 	if !d.pushOnly && d.agent == nil && strings.TrimSpace(d.message) == "" {
-		return errors.New("supply a commit message with -m")
+		err := errors.New("supply a commit message with -m")
+		report.Error = err.Error()
+		return report, err
 	}
 	changes, err := d.plan(repos)
 	if err != nil {
-		return err
+		report.Error = err.Error()
+		return report, err
 	}
+	planned := map[string]bool{}
 	for _, c := range changes {
+		planned[c.repo.Path] = true
+	}
+	appendNotRunCommits := func(from int) {
+		for _, rem := range changes[from:] {
+			if rem.commit {
+				op := "commit"
+				if len(rem.links) > 0 {
+					op = "snapshot+commit"
+				}
+				report.Results = append(report.Results, repoResult{
+					Path: rem.repo.Path, Operation: op, Status: "not_run", BeforeHead: rem.repo.Head,
+				})
+			}
+		}
+	}
+	appendNotRunPushes := func(from int) {
+		if !d.push {
+			return
+		}
+		for _, rem := range changes[from:] {
+			report.Results = append(report.Results, repoResult{
+				Path: rem.repo.Path, Operation: "push", Status: "not_run", BeforeHead: rem.repo.Head,
+			})
+		}
+	}
+
+	for i, c := range changes {
 		if err := c.repo.recheck(); err != nil {
-			return err
+			op := "commit"
+			if !c.commit {
+				op = "push"
+			}
+			report.Results = append(report.Results, repoResult{
+				Path: c.repo.Path, Operation: op, Status: "failed", BeforeHead: c.repo.Head, Error: err.Error(),
+			})
+			appendNotRunCommits(i + 1)
+			appendNotRunPushes(0)
+			report.Error = err.Error()
+			return report, err
 		}
 	}
 	if d.syncFirst {
-		if err := syncBehind(repos); err != nil {
-			return err
+		syncRep, err := syncBehindWithReport(repos)
+		for _, res := range syncRep.Results {
+			if res.Status != "skipped" {
+				report.Results = append(report.Results, res)
+			}
+		}
+		if err != nil {
+			appendNotRunCommits(0)
+			appendNotRunPushes(0)
+			report.Error = err.Error()
+			return report, err
 		}
 	}
 	heads := map[string]string{}
@@ -108,60 +185,106 @@ func (d delivery) execute(repos []repository) error {
 		if !c.commit {
 			continue
 		}
-		if err := r.recheck(); err != nil {
-			return err
+		op := "commit"
+		if len(c.links) > 0 {
+			op = "snapshot+commit"
 		}
-		for _, child := range c.links {
-			head := child.Head
-			if newHead, ok := heads[child.Path]; ok {
-				head = newHead
-			}
-			tip, err := git(child.dir, "rev-parse", "HEAD")
-			if err != nil || tip != head {
-				return fmt.Errorf("%s: child changed before snapshot", child.Path)
-			}
-			if _, err := git(r.dir, "update-index", "--cacheinfo", "160000", head, child.rel); err != nil {
-				return err
+		beforeHead := r.Head
+		var stepErr error
+		if err := r.recheck(); err != nil {
+			stepErr = err
+		}
+		if stepErr == nil {
+			for _, child := range c.links {
+				head := child.Head
+				if newHead, ok := heads[child.Path]; ok {
+					head = newHead
+				}
+				tip, err := git(child.dir, "rev-parse", "HEAD")
+				if err != nil || tip != head {
+					stepErr = fmt.Errorf("%s: child changed before snapshot", child.Path)
+					break
+				}
+				if _, err := git(r.dir, "update-index", "--cacheinfo", "160000", head, child.rel); err != nil {
+					stepErr = err
+					break
+				}
 			}
 		}
 		message := d.message
-		if d.agent != nil {
+		if stepErr == nil && d.agent != nil {
 			if len(c.links) > 0 {
 				current := repository{dir: r.dir, Path: r.Path, url: r.url}
 				if err := current.inspect(); err != nil {
-					return err
+					stepErr = err
+				} else if current.Head != r.Head || current.Branch != r.Branch || current.Conflicts > 0 || len(current.StagedFiles) != len(r.StagedFiles)+len(c.links) {
+					stepErr = fmt.Errorf("%s: review snapshot changes", r.Path)
+				} else {
+					r.index, r.StagedFiles = current.index, current.StagedFiles
 				}
-				if current.Head != r.Head || current.Branch != r.Branch || current.Conflicts > 0 || len(current.StagedFiles) != len(r.StagedFiles)+len(c.links) {
-					return fmt.Errorf("%s: review snapshot changes", r.Path)
+			}
+			if stepErr == nil {
+				message, stepErr = d.agent.title(*r, d.note)
+				if stepErr != nil {
+					stepErr = fmt.Errorf("%s: %w", r.Path, stepErr)
 				}
-				r.index, r.StagedFiles = current.index, current.StagedFiles
-			}
-			message, err = d.agent.title(*r, d.note)
-			if err != nil {
-				return fmt.Errorf("%s: %w", r.Path, err)
 			}
 		}
-		if _, err := git(r.dir, "commit", "-m", message); err != nil {
-			return err
+		var newHead string
+		if stepErr == nil {
+			if _, err := git(r.dir, "commit", "-m", message); err != nil {
+				stepErr = err
+			} else if head, err := git(r.dir, "rev-parse", "HEAD"); err != nil {
+				stepErr = err
+			} else {
+				newHead = head
+			}
 		}
-		head, err := git(r.dir, "rev-parse", "HEAD")
-		if err != nil {
-			return err
+		if stepErr != nil {
+			report.Results = append(report.Results, repoResult{
+				Path: r.Path, Operation: op, Status: "failed", BeforeHead: beforeHead, Error: stepErr.Error(),
+			})
+			appendNotRunCommits(i + 1)
+			appendNotRunPushes(0)
+			report.Error = stepErr.Error()
+			return report, stepErr
 		}
-		heads[r.Path] = head
-		r.Head = head
+		heads[r.Path] = newHead
+		r.Head = newHead
 		r.index = ""
+		report.Results = append(report.Results, repoResult{
+			Path: r.Path, Operation: op, Status: "succeeded", BeforeHead: beforeHead, AfterHead: newHead, Commit: newHead,
+		})
 	}
 	if d.push {
-		for _, c := range changes {
+		for i, c := range changes {
 			r := c.repo
+			var stepErr error
 			if err := r.recheck(); err != nil {
-				return err
+				stepErr = err
+			} else if _, err := git(r.dir, "push", "--no-follow-tags", "--recurse-submodules=check", "origin", r.Head+":refs/heads/"+r.Branch); err != nil {
+				stepErr = err
 			}
-			if _, err := git(r.dir, "push", "--no-follow-tags", "--recurse-submodules=check", "origin", r.Head+":refs/heads/"+r.Branch); err != nil {
-				return err
+			if stepErr != nil {
+				report.Results = append(report.Results, repoResult{
+					Path: r.Path, Operation: "push", Status: "failed", BeforeHead: r.Head, Error: stepErr.Error(),
+				})
+				appendNotRunPushes(i + 1)
+				report.Error = stepErr.Error()
+				return report, stepErr
 			}
+			report.Results = append(report.Results, repoResult{
+				Path: r.Path, Operation: "push", Status: "succeeded", BeforeHead: r.Head, AfterHead: r.Head,
+			})
 		}
 	}
-	return nil
+	for _, r := range repos {
+		if !planned[r.Path] {
+			report.Results = append(report.Results, repoResult{
+				Path: r.Path, Operation: report.Action, Status: "skipped", BeforeHead: r.Head, AfterHead: r.Head,
+			})
+		}
+	}
+	report.Success = true
+	return report, nil
 }

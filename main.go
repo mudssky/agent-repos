@@ -20,7 +20,9 @@ func main() {
 	cli := command()
 	if err := cli.Execute(); err != nil {
 		if asJSON, _ := cli.PersistentFlags().GetBool("json"); asJSON {
-			_ = json.NewEncoder(os.Stderr).Encode(map[string]string{"error": err.Error()})
+			if !isReportedError(err) {
+				_ = json.NewEncoder(os.Stderr).Encode(map[string]string{"error": err.Error()})
+			}
 		} else {
 			fmt.Fprintln(os.Stderr, commandLanguage(cli).diagnostic(err))
 		}
@@ -32,6 +34,7 @@ func command() *cobra.Command {
 	var dir string
 	var d delivery
 	var agent bool
+	var expectState []string
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, exact, showFiles bool
 	cli := &cobra.Command{Use: "agent-repos", Version: version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.CompletionOptions.DisableDefaultCmd = true
@@ -102,6 +105,40 @@ func command() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		out := cmd.OutOrStdout()
+		if len(expectState) > 0 && (action == "auto" || action == "commit" || action == "push" || action == "sync") {
+			drifts, driftErr := verifyExpectedState(repos, expectState)
+			if driftErr != nil {
+				rep := executionReport{
+					Action:       action,
+					Success:      false,
+					Error:        driftErr.Error(),
+					Drift:        drifts,
+					Results:      []repoResult{},
+					Repositories: repos,
+				}
+				drifted := map[string]string{}
+				for _, dr := range drifts {
+					drifted[dr.Path] = dr.Reason
+				}
+				for _, r := range repos {
+					if reason, ok := drifted[r.Path]; ok {
+						rep.Results = append(rep.Results, repoResult{
+							Path: r.Path, Operation: action, Status: "failed", BeforeHead: r.Head, Error: reason,
+						})
+					} else {
+						rep.Results = append(rep.Results, repoResult{
+							Path: r.Path, Operation: action, Status: "not_run", BeforeHead: r.Head,
+						})
+					}
+				}
+				_ = l.renderExecutionReport(out, rep, asJSON)
+				if asJSON {
+					return reportedError{err: driftErr}
+				}
+				return driftErr
+			}
+		}
 		if fetch || d.syncFirst {
 			if err := refresh(repos); err != nil {
 				return err
@@ -127,21 +164,46 @@ func command() *cobra.Command {
 			}
 			d.agent = &a
 		}
+		var execReport *executionReport
 		if action == "auto" || action == "commit" || action == "push" || (action == "sync" && !locked) {
 			if resolve {
 				err = resolveConflicts(root, repos, d.note)
 			} else if action == "sync" {
+				var rep executionReport
 				if behindOnly {
-					err = syncBehind(repos)
+					rep, err = syncBehindWithReport(repos)
 				} else {
-					err = syncRepos(repos)
+					rep, err = syncReposWithReport(repos)
 				}
+				execReport = &rep
 			} else {
 				d.pushOnly = action == "push"
 				d.push = d.push || d.pushOnly
-				err = d.execute(repos)
+				var rep executionReport
+				rep, err = d.executeWithReport(repos)
+				execReport = &rep
 			}
 			if err != nil {
+				if execReport != nil {
+					if afterW, scanErr := discover(root, false); scanErr == nil {
+						if afterRepos, selErr := afterW.selectRepos(selectors, exact); selErr == nil {
+							if showFiles {
+								afterRepos = withFiles(afterRepos)
+							}
+							execReport.Repositories = afterRepos
+						}
+					}
+					execReport.Success = false
+					if execReport.Error == "" {
+						execReport.Error = err.Error()
+					}
+					_ = l.renderExecutionReport(out, *execReport, asJSON)
+					wrapped := fmt.Errorf("%w; inspect status before retrying", err)
+					if asJSON {
+						return reportedError{err: wrapped}
+					}
+					return wrapped
+				}
 				return fmt.Errorf("%w; inspect status before retrying", err)
 			}
 			w, err = discover(root, false)
@@ -157,7 +219,15 @@ func command() *cobra.Command {
 			repos = withFiles(repos)
 			w.repos = withFiles(w.repos)
 		}
-		out := cmd.OutOrStdout()
+		if execReport != nil {
+			execReport.Repositories = repos
+			if asJSON {
+				return l.renderExecutionReport(out, *execReport, true)
+			}
+			if err := l.renderExecutionReport(out, *execReport, false); err != nil {
+				return err
+			}
+		}
 		if action == cli.Name() && !asJSON {
 			return l.overview(out, w, verbose)
 		}
@@ -239,6 +309,9 @@ func command() *cobra.Command {
 		}
 		if item.name != "config" && item.name != "init" && item.name != "menu" {
 			sub.Flags().BoolVar(&exact, "exact", false, "match exact repository paths without descending into children")
+		}
+		if item.name == "sync" || item.name == "commit" || item.name == "push" || item.name == "auto" {
+			sub.Flags().StringSliceVar(&expectState, "expect-state", nil, "require state fingerprint(s) from plan --json before executing (fp1:<hash> or <path>=rfp1:<hash>)")
 		}
 		if item.name == "status" || item.name == "plan" || item.name == "tree" {
 			sub.Flags().BoolVar(&showFiles, "files", false, "include unstaged and untracked file paths")

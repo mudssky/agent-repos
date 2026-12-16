@@ -95,7 +95,7 @@ agent-repos commit --agent --sync-first --push
 
 `prompt` 只输出交接说明。`auto` 优先使用已配置的 `resolveCommand` 处理普通文本冲突，只暂存解决后的文件，留给人复核；没有冲突时，使用已配置的 `commitCommand` 根据暂存差异生成提交说明。差异和冲突块会发送给所配置的命令服务，请先检查内容。它不会自动推送。
 
-提交只包含暂存内容。仅在明确选择 `--snapshot` 时额外记录变化的子仓指针。`--push` 会推送所选仓库中已有和新增的领先提交，先子后父。跨仓操作无法保证原子性，失败后先用 `status -v` 复查。
+提交只包含暂存内容。仅在明确选择 `--snapshot` 时额外记录变化的子仓指针。`--push` 会推送所选仓库中已有和新增的领先提交，先子后父。跨仓操作无法保证原子性；`sync`、`commit`、`push` 在 `--json` 模式下无论全部成功还是中途失败都会返回逐仓执行回执（含 `succeeded`、`failed`、`skipped`、`not_run` 与新提交 SHA，失败仍返回非零退出码）。可传入 `plan --json` 给出的 `--expect-state <stateFingerprint>` 或 `--expect-state <path>=<repoFingerprint>`，在计划后发生新增暂存、分支变化或新提交时立即拦截，防止重复提交。失败后先用 `status -v` 复查。
 
 ## 更新
 

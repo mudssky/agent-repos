@@ -207,7 +207,12 @@ from the leaves up. It refuses to overwrite a different staged pointer.
 Review newly synced revisions separately before using `--snapshot`.
 `--push` includes all selected ahead commits, even those made earlier.
 A failed push stops later pushes. Local commits and successful pushes
-remain in place. Inspect status before retrying with `push`.
+remain in place. With `--json`, `sync`, `commit`, and `push` emit a per-repo
+execution report (`results` with `succeeded`, `failed`, `skipped`, `not_run`,
+and new `commit` SHAs) even on partial failure while exiting non-zero.
+Pass `--expect-state <stateFingerprint>` or `--expect-state <path>=<repoFingerprint>`
+(from `plan --json`) to abort before writing if any branch, `HEAD`, or staged
+index drifted since planning. Inspect status before retrying with `push`.
 
 ## Optional agent CLI assistance
 

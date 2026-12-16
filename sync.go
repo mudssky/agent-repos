@@ -90,71 +90,130 @@ func (r repository) plan() (string, error) {
 // Preflight all selected repositories before moving any branch. Merge the
 // exact object inspected, never a ref updated by a background fetch.
 func syncRepos(repos []repository) error {
+	_, err := syncReposWithReport(repos)
+	return err
+}
+
+func syncReposWithReport(repos []repository) (executionReport, error) {
+	report := executionReport{Action: "sync", Results: []repoResult{}}
 	var problems []error
 	targets := map[string]string{}
+	failedPreflight := map[string]string{}
+	skipped := map[string]bool{}
 	for _, r := range repos {
 		if why := r.blocker(); why != "" {
+			failedPreflight[r.Path] = why
 			problems = append(problems, fmt.Errorf("%s: %s", r.Path, why))
 			continue
 		}
 		// Without a configured branch, a submodule follows the parent's pin.
 		if r.Kind == "submodule" && r.Target == "" {
+			skipped[r.Path] = true
 			continue
 		}
 		target, err := r.plan()
 		if err != nil {
+			failedPreflight[r.Path] = err.Error()
 			problems = append(problems, fmt.Errorf("%s: %w", r.Path, err))
 			continue
 		}
 		if target != "" {
 			targets[r.Path] = target
+		} else {
+			skipped[r.Path] = true
 		}
 	}
 	if err := errors.Join(problems...); err != nil {
-		return err
+		for i := len(repos) - 1; i >= 0; i-- {
+			r := repos[i]
+			if why, ok := failedPreflight[r.Path]; ok {
+				report.Results = append(report.Results, repoResult{
+					Path: r.Path, Operation: "fast-forward", Status: "failed", BeforeHead: r.Head, Error: why,
+				})
+			} else if skipped[r.Path] {
+				report.Results = append(report.Results, repoResult{
+					Path: r.Path, Operation: "fast-forward", Status: "skipped", BeforeHead: r.Head, AfterHead: r.Head,
+				})
+			} else {
+				report.Results = append(report.Results, repoResult{
+					Path: r.Path, Operation: "fast-forward", Status: "not_run", BeforeHead: r.Head,
+				})
+			}
+		}
+		report.Error = err.Error()
+		return report, err
 	}
-	// Children first, so a parent update cannot redirect a later child operation.
+
+	// Build children-first execution queue so remaining targets can be marked not_run on partial failure.
+	var queue []repository
 	for i := len(repos) - 1; i >= 0; i-- {
 		r := repos[i]
-		target, ok := targets[r.Path]
-		if !ok {
-			continue
+		if _, ok := targets[r.Path]; ok {
+			queue = append(queue, r)
+		} else {
+			report.Results = append(report.Results, repoResult{
+				Path: r.Path, Operation: "fast-forward", Status: "skipped", BeforeHead: r.Head, AfterHead: r.Head,
+			})
 		}
+	}
+
+	// Children first, so a parent update cannot redirect a later child operation.
+	for qi, r := range queue {
+		target := targets[r.Path]
+		var stepErr error
 		now := repository{dir: r.dir, Path: r.Path, Kind: r.Kind, url: r.url, Target: r.Target}
 		if err := now.inspect(); err != nil {
-			return err
-		}
-		if now.Head != r.Head || now.Branch != r.Branch || now.blocker() != "" {
-			return fmt.Errorf("%s changed during sync; inspect status", r.Path)
-		}
-		if r.detachedModule() {
+			stepErr = err
+		} else if now.Head != r.Head || now.Branch != r.Branch || now.blocker() != "" {
+			stepErr = fmt.Errorf("%s changed during sync; inspect status", r.Path)
+		} else if r.detachedModule() {
 			ref := "refs/remotes/origin/" + r.Target
 			tip, err := git(r.dir, "rev-parse", ref)
 			if err != nil || tip != target {
-				return fmt.Errorf("%s: origin moved; retry sync", r.Path)
-			}
-			args := []string{"checkout", "--no-recurse-submodules", "--no-overwrite-ignore", "--no-guess"}
-			_, err = git(r.dir, "show-ref", "--verify", "--quiet", "refs/heads/"+r.Target)
-			switch {
-			case noMatch(err):
-				args = append(args, "--track", "-b", r.Target, ref)
-			case err != nil:
-				return err
-			default:
-				args = append(args, r.Target, "--")
-			}
-			if _, err := git(r.dir, args...); err != nil {
-				return err
-			}
-			if branch, err := git(r.dir, "branch", "--show-current"); err != nil || branch != r.Target {
-				return fmt.Errorf("%s: expected branch %s after checkout", r.Path, r.Target)
+				stepErr = fmt.Errorf("%s: origin moved; retry sync", r.Path)
+			} else {
+				args := []string{"checkout", "--no-recurse-submodules", "--no-overwrite-ignore", "--no-guess"}
+				_, err = git(r.dir, "show-ref", "--verify", "--quiet", "refs/heads/"+r.Target)
+				switch {
+				case noMatch(err):
+					args = append(args, "--track", "-b", r.Target, ref)
+				case err != nil:
+					stepErr = err
+				default:
+					args = append(args, r.Target, "--")
+				}
+				if stepErr == nil {
+					if _, err := git(r.dir, args...); err != nil {
+						stepErr = err
+					} else if branch, err := git(r.dir, "branch", "--show-current"); err != nil || branch != r.Target {
+						stepErr = fmt.Errorf("%s: expected branch %s after checkout", r.Path, r.Target)
+					}
+				}
 			}
 		}
-		if _, err := git(r.dir, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", target); err != nil {
-			return err
+		if stepErr == nil {
+			if _, err := git(r.dir, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", target); err != nil {
+				stepErr = err
+			}
 		}
+		if stepErr != nil {
+			report.Results = append(report.Results, repoResult{
+				Path: r.Path, Operation: "fast-forward", Status: "failed", BeforeHead: r.Head, Error: stepErr.Error(),
+			})
+			for _, rem := range queue[qi+1:] {
+				report.Results = append(report.Results, repoResult{
+					Path: rem.Path, Operation: "fast-forward", Status: "not_run", BeforeHead: rem.Head,
+				})
+			}
+			report.Error = stepErr.Error()
+			return report, stepErr
+		}
+		report.Results = append(report.Results, repoResult{
+			Path: r.Path, Operation: "fast-forward", Status: "succeeded", BeforeHead: r.Head, AfterHead: target,
+		})
 	}
-	return nil
+	report.Success = true
+	return report, nil
 }
 
 // Restore direct gitlinks first, then inspect the newly checked-out child's
@@ -245,11 +304,24 @@ func refreshContext(parent context.Context, repos []repository) error {
 }
 
 func syncBehind(repos []repository) error {
+	_, err := syncBehindWithReport(repos)
+	return err
+}
+
+func syncBehindWithReport(repos []repository) (executionReport, error) {
 	var behind []repository
+	var skipped []repoResult
 	for _, r := range repos {
 		if r.Behind > 0 && (r.Kind != "submodule" || r.Target != "") {
 			behind = append(behind, r)
+		} else {
+			skipped = append(skipped, repoResult{
+				Path: r.Path, Operation: "fast-forward", Status: "skipped", BeforeHead: r.Head, AfterHead: r.Head,
+			})
 		}
 	}
-	return syncRepos(behind)
+	report, err := syncReposWithReport(behind)
+	report.Action = "sync --behind"
+	report.Results = append(report.Results, skipped...)
+	return report, err
 }

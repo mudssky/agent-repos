@@ -71,7 +71,8 @@ var zhFlags = map[string]string{
 	"push": "提交后推送全部选中仓库的领先提交", "snapshot": "在选中的父仓记录子模块指针变化", "sync-first": "提交前先快进其他干净的落后仓库",
 	"fetch": "先刷新 origin 跟踪分支，再显示状态", "init": "同步前先初始化缺失仓库", "locked": "按父仓索引恢复子模块版本，不拉取分支", "behind": "仅快进已落后的干净跟踪分支",
 	"exact": "精确匹配仓库路径，不递归选中子仓", "files": "包含未暂存和未跟踪文件路径",
-	"check": "只检查更新，不安装", "help": "显示帮助",
+	"expect-state": "要求与 plan --json 的状态指纹一致，防止执行前状态漂移",
+	"check":        "只检查更新，不安装", "help": "显示帮助",
 }
 
 func installHelp(root *cobra.Command) {
@@ -159,6 +160,7 @@ func (l language) diagnostic(err error) string {
 	hint := "操作失败"
 	for _, item := range [][2]string{
 		{"no repositories match", "没有匹配的仓库"}, {"local changes", "请先处理本地修改"}, {"diverged", "分支已分叉，需要人工整合"}, {"unresolved conflicts", "请先处理冲突"},
+		{"state drift detected", "执行前检测到仓库状态变化，请重新查看 plan 再执行"},
 		{"no commitCommand configured", "未配置 commitCommand，请使用 commit -m 或在 repos.local.yaml 中配置外部命令"},
 		{"no resolveCommand configured", "未配置 resolveCommand，请使用 prompt 或在 repos.local.yaml 中配置外部命令"},
 		{"origin", "请检查远端和跟踪分支"}, {"no staged changes", "没有待提交的暂存内容"}, {"commit message", "请用 -m 指定提交说明或使用 --agent"},
