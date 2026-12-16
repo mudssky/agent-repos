@@ -240,6 +240,8 @@ messages:
   hooks.install_header: "Git hooks install:"
   hooks.install_dry_run_header: "Dry run · Git hooks install:"
   hooks.run_failed: "Hook %q failed.\n"
+  hooks.export_written: "Exported standalone lefthook config for %s -> %s\n"
+  hooks.export_dry_run: "# Dry run · would write standalone lefthook config for %s -> %s\n"
 
   add.dry_run_header: "Dry run · add %s (%s)\n"
   add.done_header: "Added %s (%s)\n"

@@ -240,6 +240,8 @@ messages:
   hooks.install_header: "Git Hook 安装结果："
   hooks.install_dry_run_header: "预演 · Git Hook 安装："
   hooks.run_failed: "Hook %q 执行失败。\n"
+  hooks.export_written: "已为 %s 导出独立 lefthook 配置 -> %s\n"
+  hooks.export_dry_run: "# 预演 · 将为 %s 导出独立 lefthook 配置 -> %s\n"
 
   add.dry_run_header: "预演 · 添加仓库 %s (%s)\n"
   add.done_header: "已添加仓库 %s (%s)\n"

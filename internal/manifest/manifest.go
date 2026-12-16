@@ -87,6 +87,24 @@ type HookStep struct {
 	Timeout time.Duration
 }
 
+// HookPolicyMatch defines which workspace repositories a workspace-level HookPolicy applies to.
+// When multiple positive dimensions (Tags, Groups, Paths) are specified, a repository must satisfy
+// every non-empty dimension (OR within each list, AND across dimensions). Exclude always wins.
+type HookPolicyMatch struct {
+	All     bool     `yaml:"all,omitempty"`
+	Tags    []string `yaml:"tags,omitempty"`
+	Groups  []string `yaml:"groups,omitempty"`
+	Paths   []string `yaml:"paths,omitempty"`
+	Exclude []string `yaml:"exclude,omitempty"`
+}
+
+// HookPolicy binds a workspace-level native lefthook YAML fragment to matching repositories.
+type HookPolicy struct {
+	Name     string          `yaml:"name"`
+	Match    HookPolicyMatch `yaml:"match"`
+	Lefthook string          `yaml:"lefthook"`
+}
+
 // UnmarshalYAML parses string, argv array, or structured mapping forms of a hook step.
 func (h *HookStep) UnmarshalYAML(value *yaml.Node) error {
 	switch value.Kind {
@@ -308,18 +326,19 @@ func (s *ScriptSpec) UnmarshalYAML(value *yaml.Node) error {
 
 // Manifest represents a parsed agent-repos.yaml or .agent-repos.yaml file.
 type Manifest struct {
-	Agent    map[string]string      `yaml:"agent"`
-	Version  int                    `yaml:"version"`
-	Desc     string                 `yaml:"desc,omitempty"`
-	Tags     []string               `yaml:"tags,omitempty"`
-	Defaults Defaults               `yaml:"defaults"`
-	Remotes  map[string]string      `yaml:"remotes"`
-	Lazy     []string               `yaml:"lazy"`
-	Discover []string               `yaml:"discover,omitempty"`
-	Repos    map[string]Declaration `yaml:"repos"`
-	Groups   map[string][]string    `yaml:"groups"`
-	Scripts  map[string]ScriptSpec  `yaml:"scripts"`
-	Hooks    map[string][]HookStep  `yaml:"hooks,omitempty"`
+	Agent        map[string]string      `yaml:"agent"`
+	Version      int                    `yaml:"version"`
+	Desc         string                 `yaml:"desc,omitempty"`
+	Tags         []string               `yaml:"tags,omitempty"`
+	Defaults     Defaults               `yaml:"defaults"`
+	Remotes      map[string]string      `yaml:"remotes"`
+	Lazy         []string               `yaml:"lazy"`
+	Discover     []string               `yaml:"discover,omitempty"`
+	Repos        map[string]Declaration `yaml:"repos"`
+	Groups       map[string][]string    `yaml:"groups"`
+	Scripts      map[string]ScriptSpec  `yaml:"scripts"`
+	Hooks        map[string][]HookStep  `yaml:"hooks,omitempty"`
+	HookPolicies []HookPolicy           `yaml:"hookPolicies,omitempty"`
 }
 
 // Child represents a resolved direct child repository (from manifest repos, .gitmodules, or discover).
@@ -600,7 +619,85 @@ func Load(dir string) (Manifest, error) {
 			return m, fmt.Errorf("%s: %w", file, err)
 		}
 	}
+	if err := validateHookPolicies(m.HookPolicies); err != nil {
+		return m, fmt.Errorf("%s: %w", file, err)
+	}
 	return m, nil
+}
+
+func validateHookPolicies(policies []HookPolicy) error {
+	seen := make(map[string]bool, len(policies))
+	for i := range policies {
+		p := &policies[i]
+		p.Name = strings.TrimSpace(p.Name)
+		if p.Name == "" || strings.IndexFunc(p.Name, unicode.IsSpace) >= 0 || strings.IndexFunc(p.Name, unicode.IsControl) >= 0 {
+			return fmt.Errorf("hookPolicies[%d]: invalid policy name %q", i, p.Name)
+		}
+		if seen[p.Name] {
+			return fmt.Errorf("hookPolicies: duplicate policy name %q", p.Name)
+		}
+		seen[p.Name] = true
+		p.Lefthook = strings.TrimSpace(p.Lefthook)
+		if err := validateLocalPolicyFile(p.Lefthook); err != nil {
+			return fmt.Errorf("hookPolicies[%q]: %w", p.Name, err)
+		}
+		if err := validateHookPolicyMatch(p.Name, &p.Match); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateLocalPolicyFile(rel string) error {
+	if rel == "" {
+		return errors.New("lefthook path is required")
+	}
+	cleaned := path.Clean(filepath.ToSlash(rel))
+	if !filepath.IsLocal(cleaned) || cleaned == "." || strings.ContainsAny(cleaned, "\\\x00\r\n\t") {
+		return fmt.Errorf("unsafe lefthook path %q (must be a local relative path)", rel)
+	}
+	return nil
+}
+
+func validateHookPolicyMatch(policyName string, match *HookPolicyMatch) error {
+	if !match.All && len(match.Tags) == 0 && len(match.Groups) == 0 && len(match.Paths) == 0 {
+		return fmt.Errorf("hookPolicies[%q]: match must specify all, tags, groups, or paths", policyName)
+	}
+	for _, tag := range match.Tags {
+		if err := ValidateTag(tag); err != nil {
+			return fmt.Errorf("hookPolicies[%q]: match.tags: %w", policyName, err)
+		}
+		if _, err := path.Match(strings.ToLower(strings.TrimSpace(tag)), ""); err != nil {
+			return fmt.Errorf("hookPolicies[%q]: invalid tag pattern %q: %w", policyName, tag, err)
+		}
+	}
+	for i, group := range match.Groups {
+		g := strings.TrimPrefix(strings.TrimSpace(group), "@")
+		if g == "" || strings.IndexFunc(g, unicode.IsSpace) >= 0 || strings.IndexFunc(g, unicode.IsControl) >= 0 {
+			return fmt.Errorf("hookPolicies[%q]: invalid group %q", policyName, group)
+		}
+		match.Groups[i] = g
+	}
+	for _, pat := range match.Paths {
+		if pat != "." {
+			if err := ValidateLazyPattern(pat); err != nil {
+				return fmt.Errorf("hookPolicies[%q]: match.paths: %w", policyName, err)
+			}
+		}
+	}
+	for _, ex := range match.Exclude {
+		trimmed := strings.TrimSpace(ex)
+		if trimmed == "" {
+			return fmt.Errorf("hookPolicies[%q]: match.exclude entry cannot be empty", policyName)
+		}
+		if strings.HasPrefix(trimmed, "@") || strings.HasPrefix(trimmed, "tag:") || trimmed == "." {
+			continue
+		}
+		if err := ValidateLazyPattern(trimmed); err != nil {
+			return fmt.Errorf("hookPolicies[%q]: match.exclude: %w", policyName, err)
+		}
+	}
+	return nil
 }
 
 func validateHookStage(stage string, steps []HookStep) error {

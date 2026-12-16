@@ -27,6 +27,7 @@ const (
 	managedHookMarker = "# managed by agent-repos hooks"
 
 	hookProviderGithooks = "githooks"
+	hookStatusInstalled  = "installed"
 	hookStatusSucceeded  = "succeeded"
 	hookStatusSkipped    = "skipped"
 	hookStatusFailed     = "failed"
@@ -37,11 +38,13 @@ const (
 // RepoHookStatus summarizes Git hook configuration and activation state for one repository.
 type RepoHookStatus struct {
 	Path         string   `json:"path"`
-	Provider     string   `json:"provider"` // githooks, agent-repos, husky, lefthook, custom, none, missing
+	Provider     string   `json:"provider"` // githooks, lefthook-policy, lefthook, agent-repos, husky, custom, none, missing
 	Active       bool     `json:"active"`
 	NeedsInstall bool     `json:"needsInstall,omitempty"`
 	HooksPath    string   `json:"hooksPath,omitempty"`
 	Stages       []string `json:"stages,omitempty"`
+	Policies     []string `json:"policies,omitempty"`
+	ConfigFile   string   `json:"configFile,omitempty"`
 }
 
 // HooksStatusReport aggregates hook status across selected repositories.
@@ -57,11 +60,13 @@ type HooksInstallOptions struct {
 
 // RepoHookInstallResult records the install outcome for one repository.
 type RepoHookInstallResult struct {
-	Path     string   `json:"path"`
-	Provider string   `json:"provider"`
-	Status   string   `json:"status"` // installed, unchanged, skipped, failed
-	Stages   []string `json:"stages,omitempty"`
-	Reason   string   `json:"reason,omitempty"`
+	Path       string   `json:"path"`
+	Provider   string   `json:"provider"`
+	Status     string   `json:"status"` // installed, unchanged, skipped, failed
+	Stages     []string `json:"stages,omitempty"`
+	Policies   []string `json:"policies,omitempty"`
+	ConfigFile string   `json:"configFile,omitempty"`
+	Reason     string   `json:"reason,omitempty"`
 }
 
 // HooksInstallReport aggregates per-repository hook install results.
@@ -96,15 +101,6 @@ type HookRunReport struct {
 	DryRun  bool             `json:"dryRun,omitempty"`
 	Success bool             `json:"success"`
 	Steps   []HookStepResult `json:"steps"`
-}
-
-func hasLefthookConfig(dir string) bool {
-	for _, name := range []string{"lefthook.yml", ".lefthook.yml", "lefthook.yaml", ".lefthook.yaml"} {
-		if gitx.Exists(filepath.Join(dir, name)) {
-			return true
-		}
-	}
-	return false
 }
 
 func commonGitHooksDir(ctx context.Context, dir string) (string, error) {
@@ -157,6 +153,12 @@ func InspectRepoHooks(r workspace.Repository) RepoHookStatus {
 
 // InspectRepoHooksContext inspects the Git hook provider and activation status of r honoring ctx.
 func InspectRepoHooksContext(ctx context.Context, r workspace.Repository) RepoHookStatus {
+	return InspectRepoHooksWithPoliciesContext(ctx, r, HookPolicyContext{})
+}
+
+// InspectRepoHooksWithPoliciesContext inspects r's Git hook provider and activation status,
+// including workspace-level hookPolicies when provided in policyCtx.
+func InspectRepoHooksWithPoliciesContext(ctx context.Context, r workspace.Repository, policyCtx HookPolicyContext) RepoHookStatus {
 	st := RepoHookStatus{Path: r.Path, Provider: "none"}
 	if r.Missing {
 		st.Provider = "missing"
@@ -169,13 +171,13 @@ func InspectRepoHooksContext(ctx context.Context, r workspace.Repository) RepoHo
 
 	hasGithooks := gitx.Exists(filepath.Join(r.Dir, ".githooks"))
 	hasHusky := gitx.Exists(filepath.Join(r.Dir, ".husky"))
-	hasLefthook := hasLefthookConfig(r.Dir)
+	localLefthook := findRepoLefthookConfig(r.Dir)
+	matchedPolicies := MatchHookPolicies(policyCtx, r)
 
 	m, merr := manifest.Load(r.Dir)
-	var stages []string
+	var declStages []string
 	if merr == nil {
-		stages = sortedHookStages(m.Hooks)
-		st.Stages = stages
+		declStages = sortedHookStages(m.Hooks)
 	}
 
 	switch {
@@ -191,26 +193,69 @@ func InspectRepoHooksContext(ctx context.Context, r workspace.Repository) RepoHo
 	case hasHusky:
 		st.Provider = "husky"
 		st.Active = true
-	case hasLefthook:
-		st.Provider = "lefthook"
-		st.Active = true
 	case hasGithooks:
 		st.Provider = hookProviderGithooks
 		st.Active = false
 		st.NeedsInstall = true
-	case len(stages) > 0:
+	case len(matchedPolicies) > 0:
+		inspectLefthookPolicyStatus(ctx, r, policyCtx, matchedPolicies, &st)
+	case localLefthook != "":
+		inspectStandaloneLefthookStatus(ctx, r.Dir, localLefthook, &st)
+	case len(declStages) > 0:
 		st.Provider = "agent-repos"
-		st.Active = allManagedShimsInstalled(ctx, r.Dir, stages)
+		st.Stages = declStages
+		st.Active = allManagedShimsInstalled(ctx, r.Dir, declStages)
 		st.NeedsInstall = !st.Active
 	}
 	return st
 }
 
+func inspectLefthookPolicyStatus(ctx context.Context, r workspace.Repository, policyCtx HookPolicyContext, matched []manifest.HookPolicy, st *RepoHookStatus) {
+	names, files := policyConfigFiles(policyCtx, matched, r.Dir)
+	st.Provider = hookProviderLefthookPolicy
+	st.Policies = names
+	stages, err := extractLefthookStages(files)
+	if err == nil {
+		st.Stages = stages
+	}
+	cfgPath, cerr := SynthesizedLefthookPath(policyCtx.Root, r.Path)
+	if cerr == nil {
+		st.ConfigFile = cfgPath
+	}
+	if len(st.Stages) == 0 {
+		st.Active = false
+		st.NeedsInstall = true
+		return
+	}
+	st.Active = cerr == nil && isLefthookPolicyShimActive(ctx, r.Dir, st.Stages, cfgPath)
+	st.NeedsInstall = !st.Active
+}
+
+func inspectStandaloneLefthookStatus(ctx context.Context, dir, localLefthook string, st *RepoHookStatus) {
+	st.Provider = hookProviderLefthook
+	st.ConfigFile = localLefthook
+	stages, err := extractLefthookStages([]string{localLefthook})
+	if err == nil {
+		st.Stages = stages
+	}
+	if len(st.Stages) == 0 {
+		st.Active = true
+		return
+	}
+	st.Active = isStandaloneLefthookActive(ctx, dir, st.Stages)
+	st.NeedsInstall = !st.Active
+}
+
 // RunHooksStatus inspects hook status across repos.
 func RunHooksStatus(ctx context.Context, repos []workspace.Repository) HooksStatusReport {
+	return RunHooksStatusWithPolicies(ctx, repos, HookPolicyContext{})
+}
+
+// RunHooksStatusWithPolicies inspects hook status across repos using workspace hookPolicies.
+func RunHooksStatusWithPolicies(ctx context.Context, repos []workspace.Repository, policyCtx HookPolicyContext) HooksStatusReport {
 	out := make([]RepoHookStatus, 0, len(repos))
 	for _, r := range repos {
-		out = append(out, InspectRepoHooksContext(ctx, r))
+		out = append(out, InspectRepoHooksWithPoliciesContext(ctx, r, policyCtx))
 	}
 	return HooksStatusReport{Repositories: out}
 }
@@ -232,14 +277,44 @@ func renderManagedHookShim(stage string) []byte {
 }
 
 func installManagedHookShims(ctx context.Context, dir string, stages []string, opts HooksInstallOptions) (string, string, error) {
+	return installCustomHookShims(ctx, dir, stages, opts, renderManagedHookShim)
+}
+
+func removeStaleManagedShims(hooksDir string, wantStages map[string]bool, dryRun bool) bool {
+	entries, err := os.ReadDir(hooksDir)
+	if err != nil {
+		return false
+	}
+	removed := false
+	for _, e := range entries {
+		if e.IsDir() || wantStages[e.Name()] {
+			continue
+		}
+		target := filepath.Join(hooksDir, e.Name())
+		if !isManagedHookShim(target) {
+			continue
+		}
+		removed = true
+		if !dryRun {
+			_ = os.Remove(target)
+		}
+	}
+	return removed
+}
+
+func installCustomHookShims(ctx context.Context, dir string, stages []string, opts HooksInstallOptions, render func(stage string) []byte) (string, string, error) {
 	hooksDir, err := commonGitHooksDir(ctx, dir)
 	if err != nil {
 		return hookStatusFailed, "", err
 	}
+	wantStages := make(map[string]bool, len(stages))
+	for _, s := range stages {
+		wantStages[s] = true
+	}
 	changed := false
 	for _, stage := range stages {
 		target := filepath.Join(hooksDir, stage)
-		shim := renderManagedHookShim(stage)
+		shim := render(stage)
 		if existing, rerr := os.ReadFile(target); rerr == nil {
 			if !bytes.Contains(existing, []byte(managedHookMarker)) && !opts.Force {
 				return hookStatusSkipped, fmt.Sprintf("existing unmanaged hook %q (pass --force to overwrite)", stage), nil
@@ -259,18 +334,21 @@ func installManagedHookShims(ctx context.Context, dir string, stages []string, o
 			return hookStatusFailed, "", err
 		}
 	}
+	if removeStaleManagedShims(hooksDir, wantStages, opts.DryRun) {
+		changed = true
+	}
 	if !changed {
 		return hookStatusUnchanged, "", nil
 	}
-	return "installed", "", nil
+	return hookStatusInstalled, "", nil
 }
 
-func installRepoHooks(ctx context.Context, r workspace.Repository, opts HooksInstallOptions) (RepoHookInstallResult, error) {
-	st := InspectRepoHooksContext(ctx, r)
+func installRepoHooks(ctx context.Context, r workspace.Repository, policyCtx HookPolicyContext, opts HooksInstallOptions) (RepoHookInstallResult, error) {
+	st := InspectRepoHooksWithPoliciesContext(ctx, r, policyCtx)
 	if r.Missing {
 		return RepoHookInstallResult{Path: r.Path, Provider: "missing", Status: hookStatusSkipped, Reason: hookReasonMissing}, nil
 	}
-	if (st.Provider == "husky" || st.Provider == "lefthook" || st.Provider == "custom") && !opts.Force {
+	if (st.Provider == "husky" || st.Provider == "custom") && !opts.Force {
 		return RepoHookInstallResult{
 			Path:     r.Path,
 			Provider: st.Provider,
@@ -280,7 +358,8 @@ func installRepoHooks(ctx context.Context, r workspace.Repository, opts HooksIns
 	}
 
 	hasGithooks := gitx.Exists(filepath.Join(r.Dir, ".githooks"))
-	if hasGithooks {
+	matchedPolicies := MatchHookPolicies(policyCtx, r)
+	if hasGithooks && (!opts.Force || len(matchedPolicies) == 0) {
 		if st.HooksPath == ".githooks" {
 			return RepoHookInstallResult{Path: r.Path, Provider: hookProviderGithooks, Status: hookStatusUnchanged}, nil
 		}
@@ -289,7 +368,21 @@ func installRepoHooks(ctx context.Context, r workspace.Repository, opts HooksIns
 				return RepoHookInstallResult{Path: r.Path, Provider: hookProviderGithooks, Status: hookStatusFailed, Reason: err.Error()}, err
 			}
 		}
-		return RepoHookInstallResult{Path: r.Path, Provider: hookProviderGithooks, Status: "installed"}, nil
+		return RepoHookInstallResult{Path: r.Path, Provider: hookProviderGithooks, Status: hookStatusInstalled}, nil
+	}
+
+	if len(matchedPolicies) > 0 {
+		if opts.Force && st.HooksPath != "" && !opts.DryRun {
+			_, _ = gitx.GitContext(ctx, r.Dir, "config", "--local", "--unset", "core.hooksPath")
+		}
+		return installLefthookPolicy(ctx, policyCtx, r, matchedPolicies, opts)
+	}
+
+	if hasLefthookConfig(r.Dir) {
+		if opts.Force && st.HooksPath != "" && !opts.DryRun {
+			_, _ = gitx.GitContext(ctx, r.Dir, "config", "--local", "--unset", "core.hooksPath")
+		}
+		return installStandaloneLefthook(ctx, r, st, opts)
 	}
 
 	if len(st.Stages) > 0 {
@@ -306,15 +399,21 @@ func installRepoHooks(ctx context.Context, r workspace.Repository, opts HooksIns
 		}, err
 	}
 
-	return RepoHookInstallResult{Path: r.Path, Provider: "none", Status: hookStatusSkipped, Reason: "no .githooks or manifest hooks"}, nil
+	return RepoHookInstallResult{Path: r.Path, Provider: "none", Status: hookStatusSkipped, Reason: "no .githooks, lefthook, or manifest hooks"}, nil
 }
 
-// RunHooksInstall activates `.githooks/` (via core.hooksPath) or declarative manifest `hooks:` across repos.
+// RunHooksInstall activates `.githooks/`, standalone `lefthook.yml`, or declarative manifest `hooks:` across repos.
 func RunHooksInstall(ctx context.Context, repos []workspace.Repository, opts HooksInstallOptions) (HooksInstallReport, error) {
+	return RunHooksInstallWithPolicies(ctx, repos, HookPolicyContext{}, opts)
+}
+
+// RunHooksInstallWithPolicies activates workspace hookPolicies (LEFTHOOK_CONFIG zero-pollution mode),
+// `.githooks/`, standalone `lefthook.yml`, or declarative manifest `hooks:` across repos.
+func RunHooksInstallWithPolicies(ctx context.Context, repos []workspace.Repository, policyCtx HookPolicyContext, opts HooksInstallOptions) (HooksInstallReport, error) {
 	rep := HooksInstallReport{DryRun: opts.DryRun, Results: make([]RepoHookInstallResult, 0, len(repos))}
 	var firstErr error
 	for _, r := range repos {
-		res, err := installRepoHooks(ctx, r, opts)
+		res, err := installRepoHooks(ctx, r, policyCtx, opts)
 		rep.Results = append(rep.Results, res)
 		if err != nil && firstErr == nil {
 			firstErr = err
@@ -436,22 +535,49 @@ func executeHookStep(ctx context.Context, dir string, step manifest.HookStep, la
 	return res
 }
 
-// RunHookStage executes all declarative manifest `hooks.<stage>` steps inside repoDir.
+// RunHookStage executes lefthook (policy or standalone) or declarative manifest `hooks.<stage>` steps inside repoDir.
 func RunHookStage(ctx context.Context, repoDir, stage string, hookArgs []string, opts HookRunOptions) (HookRunReport, error) {
+	if strings.TrimSpace(os.Getenv("LEFTHOOK")) == "0" {
+		return HookRunReport{
+			Stage:   stage,
+			Dir:     repoDir,
+			DryRun:  opts.DryRun,
+			Success: true,
+			Steps:   []HookStepResult{{Name: stage, Status: hookStatusSkipped, Error: "skipped via LEFTHOOK=0"}},
+		}, nil
+	}
 	m, err := manifest.Load(repoDir)
 	if err != nil {
 		return HookRunReport{}, err
 	}
 	steps := m.Hooks[stage]
+	if len(steps) == 0 {
+		if cfgPath := resolveLefthookConfigForRepoRun(ctx, repoDir); cfgPath != "" {
+			return runLefthookStage(ctx, repoDir, stage, cfgPath, hookArgs, opts)
+		}
+		return HookRunReport{
+			Stage:   stage,
+			Dir:     repoDir,
+			DryRun:  opts.DryRun,
+			Success: true,
+			Steps:   []HookStepResult{},
+		}, nil
+	}
+	if stage == "pre-commit" && isMergeOrRebaseInProgress(ctx, repoDir) {
+		return HookRunReport{
+			Stage:   stage,
+			Dir:     repoDir,
+			DryRun:  opts.DryRun,
+			Success: true,
+			Steps:   []HookStepResult{{Name: stage, Status: hookStatusSkipped, Error: "merge/rebase in progress"}},
+		}, nil
+	}
 	rep := HookRunReport{
 		Stage:   stage,
 		Dir:     repoDir,
 		DryRun:  opts.DryRun,
 		Success: true,
 		Steps:   make([]HookStepResult, 0, len(steps)),
-	}
-	if len(steps) == 0 {
-		return rep, nil
 	}
 
 	needsStaged := slices.ContainsFunc(steps, func(s manifest.HookStep) bool {
@@ -514,8 +640,11 @@ func RenderHooksStatusReport(l i18n.Language, out io.Writer, rep HooksStatusRepo
 			state = fmt.Sprintf("%s (%s)", r.Provider, l.T("hooks.state.active"))
 		}
 		extra := ""
+		if len(r.Policies) > 0 {
+			extra += " policies:" + strings.Join(r.Policies, ",")
+		}
 		if len(r.Stages) > 0 {
-			extra = " [" + strings.Join(r.Stages, ", ") + "]"
+			extra += " [" + strings.Join(r.Stages, ", ") + "]"
 		}
 		fmt.Fprintf(out, "  %-32s %-28s%s\n", r.Path, state, extra)
 	}
@@ -538,7 +667,10 @@ func RenderHooksInstallReport(l i18n.Language, out io.Writer, rep HooksInstallRe
 		if r.Status == hookStatusSkipped && r.Provider == "none" {
 			continue
 		}
-		line := fmt.Sprintf("  %-32s %-12s %s", r.Path, r.Provider, r.Status)
+		line := fmt.Sprintf("  %-32s %-16s %s", r.Path, r.Provider, r.Status)
+		if len(r.Policies) > 0 {
+			line += " policies:" + strings.Join(r.Policies, ",")
+		}
 		if len(r.Stages) > 0 {
 			line += " [" + strings.Join(r.Stages, ", ") + "]"
 		}

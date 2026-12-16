@@ -72,6 +72,7 @@ func NewCommand() *cobra.Command {
 	var logsFailed, logsAll bool
 	var logsLimit, logsKeep int
 	var logsMaxAge string
+	var hooksWrite bool
 	var diagCleanup func()
 	var rf workspace.Filter
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles bool
@@ -157,6 +158,7 @@ func NewCommand() *cobra.Command {
 				top:        topWorkspace,
 				force:      skillForce,
 				dryRun:     runDryRun,
+				writeFile:  hooksWrite,
 				asJSON:     asJSON,
 				timeout:    execTimeout,
 				localLimit: localLimit,
@@ -935,10 +937,11 @@ func NewCommand() *cobra.Command {
 			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview skill installation without writing files")
 		}
 		if item.name == "hooks" {
-			sub.Use = "hooks [status | install | run <stage>] [path|@group ...]"
-			sub.Example = "  agent-repos hooks\n  agent-repos hooks install\n  agent-repos hooks install @tools --dry-run\n  agent-repos hooks run pre-commit"
-			sub.Flags().BoolVar(&skillForce, "force", false, "overwrite existing unmanaged hooks or external hook managers")
-			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview hook installation or step execution without writing/running")
+			sub.Use = "hooks [status | install | run <stage> | export [repo]] [path|@group ...]"
+			sub.Example = "  agent-repos hooks\n  agent-repos hooks install\n  agent-repos hooks install @tools --dry-run\n  agent-repos hooks run pre-commit\n  agent-repos hooks export apps/web --write"
+			sub.Flags().BoolVar(&skillForce, "force", false, "overwrite existing unmanaged hooks, external managers, or exported lefthook.yml")
+			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview hook installation, export, or step execution without writing/running")
+			sub.Flags().BoolVar(&hooksWrite, "write", false, "write exported standalone lefthook.yml into the repository root")
 			sub.Flags().DurationVar(&execTimeout, "timeout", ops.DefaultExecTimeout, "per-step hook timeout (0 disables timeout)")
 		}
 		if item.name == "adopt" {

@@ -68,7 +68,7 @@ agent-repos mv <src> archive/<name> --drop                # Archive repo & drop 
 agent-repos adopt --dry-run                               # Discover & register unmanaged local repos
 agent-repos catalog --write README.md                     # Refresh Markdown catalog block
 agent-repos doctor --json                                 # Full read-only health check
-agent-repos hooks status / install                        # Inspect or activate worktree-safe Git hooks
+agent-repos hooks status / install / export <repo>        # Manage worktree-safe hooks (.githooks, workspace hookPolicies via LEFTHOOK_CONFIG, or export standalone lefthook.yml)
 agent-repos run -r qa --resume                            # Resume an interrupted/failed multi-repo run (auto re-runs changed repos)
 agent-repos logs last --failed                            # Inspect complete untruncated logs for failed repositories
 agent-repos skill install --global --lang en              # Install or update this skill (en / zh-CN)

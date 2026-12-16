@@ -236,16 +236,31 @@ func RunDoctor(ctx context.Context, root string, localLimit int) DoctorReport {
 					Summary: fmt.Sprintf("all %d discovered repositories are healthy", len(w.Repos)),
 				})
 			}
-			// Report repositories with inactive .githooks/ or declarative manifest hooks.
+			// Report repositories with inactive .githooks/, lefthook/hookPolicies, or declarative manifest hooks.
+			policyCtx, _ := LoadHookPolicyContext(root, w.Groups)
+			usesLefthook := len(policyCtx.Policies) > 0
 			for _, r := range w.Repos {
 				if r.Missing {
 					continue
 				}
-				if hst := InspectRepoHooksContext(ctx, r); hst.NeedsInstall {
+				hst := InspectRepoHooksWithPoliciesContext(ctx, r, policyCtx)
+				if hst.Provider == hookProviderLefthook || hst.Provider == hookProviderLefthookPolicy {
+					usesLefthook = true
+				}
+				if hst.NeedsInstall {
 					rep.add(DoctorCheck{
 						Category: "hooks", Status: "warn", Path: r.Path,
 						Summary: fmt.Sprintf("%s hooks are configured but not activated", hst.Provider),
 						Hint:    "run 'agent-repos hooks install' to activate hooks (worktree-safe)",
+					})
+				}
+			}
+			if usesLefthook {
+				if _, lerr := lefthookBinary(); lerr != nil {
+					rep.add(DoctorCheck{
+						Category: "hooks", Status: "warn", Path: ".",
+						Summary: "lefthook binary not found on PATH while workspace uses lefthook / hookPolicies",
+						Hint:    lefthookInstallHint,
 					})
 				}
 			}

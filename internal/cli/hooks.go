@@ -20,6 +20,7 @@ const (
 	hooksActionStatus  = "status"
 	hooksActionInstall = "install"
 	hooksActionRun     = "run"
+	hooksActionExport  = "export"
 )
 
 type hooksCLIConfig struct {
@@ -28,6 +29,7 @@ type hooksCLIConfig struct {
 	top        bool
 	force      bool
 	dryRun     bool
+	writeFile  bool
 	asJSON     bool
 	timeout    time.Duration
 	localLimit int
@@ -99,10 +101,14 @@ func runHooksWorkspaceCLI(ctx context.Context, l i18n.Language, cmd *cobra.Comma
 	if err != nil {
 		return err
 	}
-	if sub == hooksActionStatus {
-		return ops.RenderHooksStatusReport(l, cmd.OutOrStdout(), ops.RunHooksStatus(ctx, repos), cfg.asJSON)
+	policyCtx, err := ops.LoadHookPolicyContext(root, w.Groups)
+	if err != nil {
+		return err
 	}
-	rep, instErr := ops.RunHooksInstall(ctx, repos, ops.HooksInstallOptions{
+	if sub == hooksActionStatus {
+		return ops.RenderHooksStatusReport(l, cmd.OutOrStdout(), ops.RunHooksStatusWithPolicies(ctx, repos, policyCtx), cfg.asJSON)
+	}
+	rep, instErr := ops.RunHooksInstallWithPolicies(ctx, repos, policyCtx, ops.HooksInstallOptions{
 		Force:  cfg.force,
 		DryRun: cfg.dryRun,
 	})
@@ -116,6 +122,61 @@ func runHooksWorkspaceCLI(ctx context.Context, l i18n.Language, cmd *cobra.Comma
 		return instErr
 	}
 	return nil
+}
+
+func resolveExportTargetRepo(ctx context.Context, root string, w *workspace.Workspace, rest []string, cfg hooksCLIConfig) (workspace.Repository, error) {
+	if len(rest) == 1 {
+		matched, err := w.SelectReposWithExcludes([]string{rest[0]}, true)
+		if err != nil {
+			return workspace.Repository{}, err
+		}
+		if len(matched) != 1 {
+			return workspace.Repository{}, fmt.Errorf("hooks export expects one repository, matched %d for %q", len(matched), rest[0])
+		}
+		return matched[0], nil
+	}
+	repoDir, err := resolveCurrentGitRepo(ctx, cfg.dir, cfg.dirSet)
+	if err != nil {
+		return workspace.Repository{}, err
+	}
+	cleanDir := filepath.Clean(repoDir)
+	for _, r := range w.Repos {
+		if filepath.Clean(r.Dir) == cleanDir {
+			return r, nil
+		}
+	}
+	return workspace.Repository{}, fmt.Errorf("repository %q is not part of workspace %s", repoDir, root)
+}
+
+func runHooksExportCLI(ctx context.Context, l i18n.Language, cmd *cobra.Command, rest []string, cfg hooksCLIConfig) error {
+	if len(rest) > 1 {
+		return errors.New("usage: agent-repos hooks export [repo] [--write] [--force] [--dry-run]")
+	}
+	root, err := workspace.ResolveRootWithOptions(cfg.dir, cfg.dirSet, cfg.top)
+	if err != nil {
+		return err
+	}
+	w, err := workspace.DiscoverManifestOnly(ctx, root, cfg.localLimit)
+	if err != nil {
+		return err
+	}
+	policyCtx, err := ops.LoadHookPolicyContext(root, w.Groups)
+	if err != nil {
+		return err
+	}
+	targetRepo, err := resolveExportTargetRepo(ctx, root, w, rest, cfg)
+	if err != nil {
+		return err
+	}
+	rep, err := ops.ExportRepoLefthook(policyCtx, targetRepo, ops.HookExportOptions{
+		Write:  cfg.writeFile,
+		Force:  cfg.force,
+		DryRun: cfg.dryRun,
+	})
+	if err != nil {
+		return err
+	}
+	return ops.RenderHookExportReport(l, cmd.OutOrStdout(), rep, cfg.asJSON)
 }
 
 func executeHooksCommand(l i18n.Language, cmd *cobra.Command, args []string, cfg hooksCLIConfig) error {
@@ -141,9 +202,11 @@ func executeHooksCommand(l i18n.Language, cmd *cobra.Command, args []string, cfg
 	switch sub {
 	case hooksActionRun:
 		return runHookStageCLI(ctx, l, cmd, rest, hookArgs, cfg)
+	case hooksActionExport:
+		return runHooksExportCLI(ctx, l, cmd, rest, cfg)
 	case hooksActionStatus, hooksActionInstall:
 		return runHooksWorkspaceCLI(ctx, l, cmd, sub, rest, cfg)
 	default:
-		return fmt.Errorf("unknown hooks action %q (expected: status, install, run)", sub)
+		return fmt.Errorf("unknown hooks action %q (expected: status, install, run, export)", sub)
 	}
 }
