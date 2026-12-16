@@ -16,6 +16,7 @@ func setup(t *testing.T) string {
 	t.Setenv("LANG", "C")
 	t.Setenv("LC_ALL", "C")
 	t.Setenv("AGENT_REPOS_LANG", "")
+	t.Setenv("AGENT_REPOS_CONFIG", filepath.Join(dir, "global-config.yaml"))
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_AUTHOR_NAME", "Test")

@@ -108,18 +108,34 @@ func (a agentConfig) title(r repository, note string) (string, error) {
 	return title, r.recheck()
 }
 
-func (l language) configure(out io.Writer, root string, args []string, asJSON bool) error {
-	if err := checkout(root); err != nil {
-		return err
-	}
-	if len(args) > 0 {
-		if err := editConfig(root, args); err != nil {
+func (l language) configure(out io.Writer, root string, args []string, asJSON, global bool) error {
+	var values map[string]string
+	var file string
+	var err error
+	if global {
+		if len(args) > 0 {
+			if err := editGlobalConfig(args); err != nil {
+				return err
+			}
+		}
+		_, values, file, err = globalConfig()
+		if err != nil {
 			return err
 		}
-	}
-	values, err := settings(root)
-	if err != nil {
-		return err
+	} else {
+		if err := checkout(root); err != nil {
+			return err
+		}
+		if len(args) > 0 {
+			if err := editConfig(root, args); err != nil {
+				return err
+			}
+		}
+		values, err = settings(root)
+		if err != nil {
+			return err
+		}
+		file = filepath.Join(root, localName)
 	}
 	usesPi := values["commitCommand"] == "pi" || values["resolveCommand"] == "pi"
 	for _, action := range []string{"resolve", "commit"} {
@@ -132,12 +148,14 @@ func (l language) configure(out io.Writer, root string, args []string, asJSON bo
 	if values["model"] == "" && usesPi {
 		values["model"] = defaultModel
 	}
-	values["file"] = filepath.Join(root, localName)
+	values["file"] = file
 	if asJSON {
 		return json.NewEncoder(out).Encode(values)
 	}
 	if exists(values["file"]) {
 		fmt.Fprintln(out, values["file"])
+	} else if global {
+		fmt.Fprintln(out, l.t("agent.config_global_init_hint"), values["file"])
 	} else {
 		fmt.Fprintln(out, l.t("agent.config_init_hint"), values["file"])
 	}

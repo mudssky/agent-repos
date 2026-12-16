@@ -43,6 +43,68 @@ type workspace struct {
 	skipped   []string
 }
 
+// resolveWorkspaceRoot returns the explicit directory when -C is passed; otherwise
+// it walks up from dir to find the outermost managing workspace root (via repos.yaml
+// or .gitmodules), falling back to the nearest enclosing Git worktree root.
+func resolveWorkspaceRoot(dir string, explicit bool) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	if explicit {
+		return abs, nil
+	}
+	var gitRoots []string
+	cur := abs
+	for {
+		if exists(filepath.Join(cur, ".git")) {
+			gitRoots = append(gitRoots, cur)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	if len(gitRoots) == 0 {
+		return abs, nil
+	}
+	// Walk from outermost to innermost candidate root and pick the outermost one
+	// whose manifest or .gitmodules actually owns a prefix of the current path.
+	for i := len(gitRoots) - 1; i >= 1; i-- {
+		cand := gitRoots[i]
+		rel, err := filepath.Rel(cand, abs)
+		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+			continue
+		}
+		relSlash := filepath.ToSlash(rel)
+		if workspaceOwnsPath(cand, relSlash) {
+			return cand, nil
+		}
+	}
+	return gitRoots[0], nil
+}
+
+func workspaceOwnsPath(root, relSlash string) bool {
+	if !exists(filepath.Join(root, "repos.yaml")) && !exists(filepath.Join(root, ".gitmodules")) {
+		return false
+	}
+	m, err := loadManifest(root)
+	if err != nil {
+		return false
+	}
+	children, err := m.children(root)
+	if err != nil {
+		return false
+	}
+	for _, c := range children {
+		if relSlash == c.path || strings.HasPrefix(relSlash, c.path+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func discover(root string, init bool) (*workspace, error) {
 	return discoverWithConcurrency(context.Background(), root, init, defaultLocalConcurrency())
 }

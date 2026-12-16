@@ -46,21 +46,50 @@ func mappingValue(node *yaml.Node, key string) *yaml.Node {
 	return v
 }
 
+func globalConfigPath() (string, error) {
+	if override := strings.TrimSpace(os.Getenv("AGENT_REPOS_CONFIG")); override != "" {
+		return filepath.Abs(override)
+	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		return filepath.Join(xdg, "agent-repos", "config.yaml"), nil
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "agent-repos", "config.yaml"), nil
+}
+
+func globalConfig() (*yaml.Node, map[string]string, string, error) {
+	file, err := globalConfigPath()
+	if err != nil {
+		return nil, map[string]string{}, "", err
+	}
+	doc, values, err := readConfigFile(file, "", false)
+	return doc, values, file, err
+}
+
 // Commands and model selection must not come from a checkout.
 func localConfig(root string) (*yaml.Node, map[string]string, error) {
 	file := filepath.Join(root, localName)
+	return readConfigFile(file, root, true)
+}
+
+func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, map[string]string, error) {
 	data := localTemplate
 	info, err := os.Lstat(file)
 	if err == nil {
 		if !info.Mode().IsRegular() || info.Size() > 1<<20 {
 			return nil, nil, fmt.Errorf("unsafe %s", file)
 		}
-		tracked, err := git(root, "ls-files", "--stage", "--", localName)
-		if err != nil {
-			return nil, nil, err
-		}
-		if tracked != "" {
-			return nil, nil, fmt.Errorf("%s must be untracked", file)
+		if requireUntracked && gitRoot != "" {
+			tracked, err := git(gitRoot, "ls-files", "--stage", "--", localName)
+			if err != nil {
+				return nil, nil, err
+			}
+			if tracked != "" {
+				return nil, nil, fmt.Errorf("%s must be untracked", file)
+			}
 		}
 		data, err = os.ReadFile(file)
 		if err != nil {
@@ -130,16 +159,29 @@ func settings(root string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	localExists := exists(filepath.Join(root, localName))
+	_, globalValues, globalFile, err := globalConfig()
+	if err != nil {
+		return nil, err
+	}
+	globalExists := globalFile != "" && exists(globalFile)
 	m, err := loadManifest(root)
 	if err != nil {
 		return nil, err
 	}
 	for _, key := range keys {
-		if values[key] != "" {
+		if allowed, ok := preferences[key]; ok {
+			// When repos.local.yaml does not exist, readConfigFile parses localTemplate defaults;
+			// allow an existing user global config to supply defaults before falling back.
+			if !localExists && globalExists && globalValues[key] != "" {
+				values[key] = globalValues[key]
+			}
+			if values[key] == "" {
+				values[key] = allowed[0]
+			}
 			continue
 		}
-		if allowed, ok := preferences[key]; ok {
-			values[key] = allowed[0]
+		if values[key] != "" {
 			continue
 		}
 		old, err := git(root, "config", "--local", "--no-includes", "--default", "", "--get", "repos."+key)
@@ -147,7 +189,10 @@ func settings(root string) (map[string]string, error) {
 			return nil, err
 		}
 		values[key] = old
-		if old == "" {
+		if values[key] == "" && globalExists {
+			values[key] = globalValues[key]
+		}
+		if values[key] == "" {
 			values[key] = m.Agent[key]
 		}
 	}
@@ -182,11 +227,22 @@ func ignoreLocalConfig(root string) error {
 }
 
 func editConfig(root string, args []string) error {
-	doc, _, err := localConfig(root)
+	return editConfigFile(filepath.Join(root, localName), root, true, args)
+}
+
+func editGlobalConfig(args []string) error {
+	file, err := globalConfigPath()
 	if err != nil {
 		return err
 	}
-	file := filepath.Join(root, localName)
+	return editConfigFile(file, "", false, args)
+}
+
+func editConfigFile(file, gitRoot string, isLocal bool, args []string) error {
+	doc, _, err := readConfigFile(file, gitRoot, isLocal)
+	if err != nil {
+		return err
+	}
 	if len(args) == 1 && args[0] == "init" {
 		if exists(file) {
 			return fmt.Errorf("%s already exists", file)
@@ -230,14 +286,20 @@ func editConfig(root string, args []string) error {
 			}
 		}
 	}
-	if err := ignoreLocalConfig(root); err != nil {
-		return err
+	if isLocal {
+		if err := ignoreLocalConfig(gitRoot); err != nil {
+			return err
+		}
+	} else {
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			return err
+		}
 	}
 	data, err := yaml.Marshal(doc)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(root, ".repos-local-*")
+	tmp, err := os.CreateTemp(filepath.Dir(file), ".agent-repos-cfg-*")
 	if err != nil {
 		return err
 	}

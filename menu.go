@@ -276,7 +276,7 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose, noFetch bool) 
 	if err != nil {
 		return err
 	}
-	_, prefs, err := localConfig(root)
+	prefs, err := settings(root)
 	if err != nil {
 		return err
 	}

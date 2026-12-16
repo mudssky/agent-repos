@@ -53,6 +53,7 @@ flags:
   stream: "按 [仓库] 前缀实时逐行流式输出（与 --json 互斥）"
   recursive: "跨选中仓库受控并发执行各仓同名脚本（类似 pnpm -r）"
   dry-run: "只读预演命中的仓库与命令，不实际执行"
+  global: "查看或编辑用户级全局默认配置（~/.config/agent-repos/config.yaml）"
   check: "只检查更新，不安装"
   help: "显示帮助"
 
@@ -113,6 +114,7 @@ messages:
   help.more_info: "运行 agent-repos [命令] --help 查看详细用法。"
 
   agent.config_init_hint: "运行 agent-repos config init 创建"
+  agent.config_global_init_hint: "运行 agent-repos config --global init 创建"
 
   common.skipped: "跳过"
   common.missing: "缺少检出"

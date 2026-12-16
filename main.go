@@ -39,7 +39,7 @@ func command() *cobra.Command {
 	var expectState []string
 	var concurrency int
 	var execTimeout time.Duration
-	var failFast, stream, runRecursive, runDryRun bool
+	var failFast, stream, runRecursive, runDryRun, configGlobal bool
 	var rf repoFilter
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles bool
 	cli := &cobra.Command{Use: "agent-repos", Version: version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
@@ -67,14 +67,18 @@ func command() *cobra.Command {
 	flags.BoolVar(&asJSON, "json", false, "print machine-readable status")
 	flags.BoolVarP(&verbose, "verbose", "v", false, "show upstream and skipped repositories")
 	run := func(cmd *cobra.Command, args []string) error {
-		root, err := filepath.Abs(dir)
+		l := commandLanguage(cmd)
+		action := cmd.Name()
+		if action == "config" && configGlobal {
+			return l.configure(cmd.OutOrStdout(), "", args, asJSON, true)
+		}
+		dirExplicit := cmd.Root().PersistentFlags().Changed("directory")
+		root, err := resolveWorkspaceRoot(dir, dirExplicit)
 		if err != nil {
 			return err
 		}
-		l := commandLanguage(cmd)
-		action := cmd.Name()
 		if action == "config" {
-			return l.configure(cmd.OutOrStdout(), root, args, asJSON)
+			return l.configure(cmd.OutOrStdout(), root, args, asJSON, false)
 		}
 		selectors := args
 		var execCmdArgs []string
@@ -435,8 +439,9 @@ func command() *cobra.Command {
 		}
 		if item.name == "config" {
 			sub.Use = "config [init | set KEY VALUE | unset KEY]"
-			sub.Example = "  agent-repos config init\n  agent-repos config set ui.language zh-CN\n  agent-repos config set commitCommand '[\"claude\",\"-p\"]'"
+			sub.Example = "  agent-repos config init\n  agent-repos config --global set ui.language zh-CN\n  agent-repos config set commitCommand '[\"claude\",\"-p\"]'"
 			sub.Args = cobra.MaximumNArgs(3)
+			sub.Flags().BoolVar(&configGlobal, "global", false, "inspect or edit user-level global defaults (~/.config/agent-repos/config.yaml)")
 		}
 		if item.name == "init" || item.name == "menu" {
 			sub.Use = item.name

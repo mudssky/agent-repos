@@ -4,6 +4,7 @@ import (
 	"embed"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -95,8 +96,15 @@ func commandLanguage(cmd *cobra.Command) language {
 		value = os.Getenv("AGENT_REPOS_LANG")
 	}
 	if value == "" {
-		root, _ := flags.GetString("directory")
-		if _, cfg, err := localConfig(root); err == nil {
+		dir, _ := flags.GetString("directory")
+		if root, err := resolveWorkspaceRoot(dir, flags.Changed("directory")); err == nil && exists(filepath.Join(root, localName)) {
+			if _, cfg, err := localConfig(root); err == nil {
+				value = cfg["ui.language"]
+			}
+		}
+	}
+	if value == "" {
+		if _, cfg, gf, err := globalConfig(); err == nil && gf != "" && exists(gf) {
 			value = cfg["ui.language"]
 		}
 	}

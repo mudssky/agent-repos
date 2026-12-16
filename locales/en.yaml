@@ -53,6 +53,7 @@ flags:
   stream: "stream output line-by-line with [repo] prefixes instead of buffering"
   recursive: "run script concurrently across selected repositories (like pnpm -r)"
   dry-run: "preview target repositories and commands without executing"
+  global: "inspect or edit user-level global defaults (~/.config/agent-repos/config.yaml)"
   check: "check only, without installing"
   help: "help for command"
 
@@ -113,6 +114,7 @@ messages:
   help.more_info: "Run agent-repos [command] --help for more information about a command."
 
   agent.config_init_hint: "Run agent-repos config init to create"
+  agent.config_global_init_hint: "Run agent-repos config --global init to create"
 
   common.skipped: "skipped"
   common.missing: "missing"

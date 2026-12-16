@@ -70,3 +70,66 @@ func TestConfigBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoRootDiscoveryAndGlobalConfig(t *testing.T) {
+	d := setup(t)
+	root := seed(t, d, "workspace")
+	api := seed(t, d, "api")
+	write(t, root, "repos.yaml", "version: 1\nrepos:\n  apps/api: {url: '"+api+"', branch: main}\n")
+	run(t, root, "init")
+
+	// Nested directory inside a managed child clone auto-discovers the top workspace root.
+	nestedDir := filepath.Join(root, "apps", "api", "pkg", "sub")
+	if err := os.MkdirAll(nestedDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := resolveWorkspaceRoot(nestedDir, false)
+	if err != nil || resolved != root {
+		t.Fatalf("resolveWorkspaceRoot(nested, false) = %q, %v; want %q", resolved, err, root)
+	}
+	// Explicit -C does NOT jump upward.
+	explicitResolved, err := resolveWorkspaceRoot(filepath.Join(root, "apps", "api"), true)
+	if err != nil || explicitResolved != filepath.Join(root, "apps", "api") {
+		t.Fatalf("resolveWorkspaceRoot(explicit) = %q, %v", explicitResolved, err)
+	}
+
+	// Unrelated standalone repo outside repos.yaml should stay at its own Git root.
+	standalone := seed(t, d, "standalone")
+	if got, err := resolveWorkspaceRoot(standalone, false); err != nil || got != standalone {
+		t.Fatalf("standalone repo resolved to %q, %v", got, err)
+	}
+
+	// Global config works outside a Git repo and acts as fallback for workspace settings & language.
+	nonGit := filepath.Join(d, "non-git")
+	if err := os.MkdirAll(nonGit, 0755); err != nil {
+		t.Fatal(err)
+	}
+	c := command()
+	c.SetArgs([]string{"-C", nonGit, "config", "--global", "set", "ui.language", "zh-CN"})
+	if err := c.Execute(); err != nil {
+		t.Fatalf("config --global set outside git failed: %v", err)
+	}
+	c = command()
+	c.SetArgs([]string{"-C", nonGit, "config", "--global", "set", "commitCommand", `["claude","-p"]`})
+	if err := c.Execute(); err != nil {
+		t.Fatalf("config --global set commitCommand failed: %v", err)
+	}
+	// Workspace without repos.local.yaml inherits global defaults.
+	if got := run(t, root, "status"); !strings.Contains(got, "状态") {
+		t.Fatalf("expected global ui.language zh-CN to take effect, got:\n%s", got)
+	}
+	a, err := loadAgent(root, "commit")
+	if err != nil || len(a.args) != 2 || a.args[0] != "claude" {
+		t.Fatalf("expected global commitCommand fallback, got %+v %v", a, err)
+	}
+	// Workspace repos.local.yaml overrides global config.
+	run(t, root, "config", "set", "ui.language", "en")
+	run(t, root, "config", "set", "commitCommand", "manual")
+	if got := run(t, root, "status"); !strings.Contains(got, "STATUS") {
+		t.Fatalf("expected local ui.language override, got:\n%s", got)
+	}
+	a, err = loadAgent(root, "commit")
+	if err != nil || len(a.args) != 0 {
+		t.Fatalf("expected local manual override, got %+v %v", a, err)
+	}
+}
