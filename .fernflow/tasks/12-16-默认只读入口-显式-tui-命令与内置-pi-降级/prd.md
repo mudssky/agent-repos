@@ -36,15 +36,17 @@
 
 ## Acceptance Criteria
 
-- [ ] 无参数运行 `agent-repos` 在 TTY 和非 TTY 下均直接输出只读概览并退出，不进入 AltScreen、不发起 `git fetch` 或更新检查、不修改仓库。
-- [ ] `agent-repos --json` 仍返回仓库数组，保持向后兼容。
-- [ ] 运行 `agent-repos menu` 在交互终端进入原快捷操作菜单（支持 `--style`、`--theme`、`--no-fetch`、异步刷新、同步/提交/推送/冲突处理、设置与帮助）；在非交互环境或 `--plain` 下输出只读预览不阻塞。
-- [ ] `commitCommand` / `resolveCommand` 未配置时默认不绑定 `pi`（视为 `manual`）；显式配置为 `pi` 或 JSON 命令参数数组（如 `claude`、`codex`）时，在 `menu`、`commit --agent`、`auto` 中正常生效；未配置时执行 `commit --agent` / `auto` 返回清晰引导错误。
-- [ ] `agent-repos plan --json` 即使配置了 `resolveCommand`，在存在文本冲突时也不再推荐 `resolve` 动作，只输出确定性的只读状态与建议；人类在 `agent-repos menu` 且已配置 `resolveCommand` 时仍可看到并执行冲突辅助。
-- [ ] `repos.local.example.yaml`、`README.md`、`README.zh-CN.md` 与中英文 `--help` 准确反映新定位、无参只读概览、显式 `menu` 命令以及通用可配置 Agent CLI 命令钩子（含 `claude` / `codex` / `pi` 示例）。
+- [x] 无参数运行 `agent-repos` 在 TTY 和非 TTY 下均直接输出只读概览并退出，不进入 AltScreen、不发起 `git fetch` 或更新检查、不修改仓库。
+- [x] `agent-repos --json` 仍返回仓库数组，保持向后兼容。
+- [x] 运行 `agent-repos menu` 在交互终端进入原快捷操作菜单（支持 `--style`、`--theme`、`--no-fetch`、异步刷新、同步/提交/推送/冲突处理、设置与帮助）；在非交互环境或 `--plain` 下输出只读预览不阻塞。
+- [x] `commitCommand` / `resolveCommand` 未配置时默认不绑定 `pi`（视为 `manual`）；显式配置为 `pi` 或 JSON 命令参数数组（如 `claude`、`codex`）时，在 `menu`、`commit --agent`、`auto` 中正常生效；未配置时执行 `commit --agent` / `auto` 返回清晰引导错误。
+- [x] `agent-repos plan --json` 即使配置了 `resolveCommand`，在存在文本冲突时也不再推荐 `resolve` 动作，只输出确定性的只读状态与建议；人类在 `agent-repos menu` 且已配置 `resolveCommand` 时仍可看到并执行冲突辅助。
+- [x] `repos.local.example.yaml`、`README.md`、`README.zh-CN.md` 与中英文 `--help` 准确反映新定位、无参只读概览、显式 `menu` 命令以及通用可配置 Agent CLI 命令钩子（含 `claude` / `codex` / `pi` 示例）。
 
 ## Verification
 
-- `go test -race ./...`、`go vet ./...` 全部通过。
-- 补充/更新单元与集成测试：覆盖无参只读输出（含伪终端不进入 AltScreen）、`agent-repos menu` 交互与 `--plain` 回退、默认不绑 `pi`（未配置回退 `manual` + 显式配置 `pi`/自定义 CLI 正常）、冲突场景下 `plan --json` 与 `menu` 的行为差异。
+- `go test -race ./...` 通过（24.5s），`go vet ./...` 通过。
+- Linux 真实 PTY 实测无参 `agent-repos --lang zh-CN`：退出码 0、输出 `工作区 · 1 个仓库 · 本地记录`、未进入 AltScreen（无 `\x1b[?1049h`）。
+- 新增与更新测试：`TestMenuPreview`、`TestLocalFirst`、`TestAgentPlan`、`TestPlanDecoupledFromResolveCommand`、`TestAutoCommit`、`TestAgentSettingsAndHandoff`、`TestDashboardCommit`、`TestLanguageSelection`。
+- 规范：无需新增 — 入口边界、显式 `menu` 与可配置 Agent CLI 命令钩子行为已维护在 `README.md` / `README.zh-CN.md` 并由 Go 集成测试约束。
 
