@@ -33,13 +33,10 @@ func command() *cobra.Command {
 	var d delivery
 	var agent bool
 	var verbose, asJSON, locked, initMissing, fetch, noFetch bool
-	cli := &cobra.Command{Use: "agent-repos", Version: version, Short: "Inspect and sync a multi-repo workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
+	cli := &cobra.Command{Use: "agent-repos", Version: version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.CompletionOptions.DisableDefaultCmd = true
 	cli.Flags().Bool("version", false, "print version")
 	cli.AddCommand(updateCommand())
-	cli.Flags().String("style", "", "menu style: dashboard, compact, plain")
-	cli.Flags().String("theme", "", "color theme: auto, light, dark, mono")
-	cli.Flags().BoolVar(&noFetch, "no-fetch", false, "skip automatic remote and version checks in the menu")
 	flags := cli.PersistentFlags()
 	flags.Bool("plain", false, "disable the interactive menu and automatic checks")
 	flags.String("lang", "", "interface language: auto, zh-CN, en")
@@ -51,7 +48,7 @@ func command() *cobra.Command {
 		return nil
 	}
 	installHelp(cli)
-	cli.Example = "  agent-repos --plain\n  agent-repos plan --json\n  agent-repos status --json\n  agent-repos config set ui.language zh-CN"
+	cli.Example = "  agent-repos\n  agent-repos plan --json\n  agent-repos status --json\n  agent-repos menu\n  agent-repos config set ui.language zh-CN"
 	flags.StringVarP(&dir, "directory", "C", ".", "workspace root")
 	flags.BoolVar(&asJSON, "json", false, "print machine-readable status")
 	flags.BoolVarP(&verbose, "verbose", "v", false, "show upstream and skipped repositories")
@@ -128,7 +125,7 @@ func command() *cobra.Command {
 				return err
 			}
 			if len(a.args) == 0 {
-				return fmt.Errorf("agent disabled; use commit -m")
+				return fmt.Errorf("no commitCommand configured; use commit -m or configure commitCommand in repos.local.yaml")
 			}
 			d.agent = &a
 		}
@@ -156,6 +153,9 @@ func command() *cobra.Command {
 		}
 		out := cmd.OutOrStdout()
 		if action == cli.Name() && !asJSON {
+			return l.overview(out, w, verbose)
+		}
+		if action == "menu" && !asJSON {
 			return menu(cmd, root, w, verbose, noFetch)
 		}
 		if action == "plan" {
@@ -163,7 +163,7 @@ func command() *cobra.Command {
 			if selector == "" || selector == "." {
 				scope.skipped = w.skipped
 			}
-			choices, err := l.recommend(root, scope)
+			choices, err := l.recommend(root, scope, false)
 			if err != nil {
 				return err
 			}
@@ -204,11 +204,12 @@ func command() *cobra.Command {
 	for _, item := range []struct{ name, desc string }{
 		{"status", "Show local Git status without fetching"},
 		{"plan", "Preview recommended actions and sync blockers without fetching"},
+		{"menu", "Open the interactive quick-action menu for sync, commit, push, and conflicts"},
 		{"tree", "Show nested repository paths and branches"},
 		{"init", "Clone missing repositories and initialize submodules from trusted manifests"},
 		{"sync", "Fetch and fast-forward clean tracking branches"},
-		{"config", "Inspect or edit workspace-local agent settings"},
-		{"auto", "Resolve text conflicts first, otherwise commit staged changes"},
+		{"config", "Inspect or edit workspace-local settings and optional agent CLI commands"},
+		{"auto", "Run configured agent CLI to resolve text conflicts or commit staged changes"},
 		{"commit", "Commit staged files, optionally update snapshots and push"},
 		{"push", "Push existing ahead commits, children first"},
 		{"workspace", "Print a VS Code workspace file for the workspace root"},
@@ -217,18 +218,23 @@ func command() *cobra.Command {
 		sub := &cobra.Command{Use: item.name + " [path|@group]", Short: item.desc, Args: cobra.MaximumNArgs(1), RunE: run}
 		if item.name == "config" {
 			sub.Use = "config [init | set KEY VALUE | unset KEY]"
-			sub.Example = "  agent-repos config init\n  agent-repos config set ui.language zh-CN\n  agent-repos config set model local/glm-5.3-flash"
+			sub.Example = "  agent-repos config init\n  agent-repos config set ui.language zh-CN\n  agent-repos config set commitCommand '[\"claude\",\"-p\"]'"
 			sub.Args = cobra.MaximumNArgs(3)
 		}
-		if item.name == "init" {
+		if item.name == "init" || item.name == "menu" {
 			sub.Use = item.name
 			sub.Args = cobra.NoArgs
+		}
+		if item.name == "menu" {
+			sub.Flags().String("style", "", "menu style: dashboard, compact, plain")
+			sub.Flags().String("theme", "", "color theme: auto, light, dark, mono")
+			sub.Flags().BoolVar(&noFetch, "no-fetch", false, "skip automatic remote and version checks in the menu")
 		}
 		if item.name == "auto" || item.name == "prompt" || item.name == "commit" {
 			sub.Flags().StringVar(&d.note, "note", "", "additional agent instructions")
 		}
 		if item.name == "commit" {
-			sub.Flags().BoolVar(&agent, "agent", false, "generate a title for each staged diff")
+			sub.Flags().BoolVar(&agent, "agent", false, "generate a title for each staged diff using configured commitCommand")
 			sub.Flags().StringVarP(&d.message, "message", "m", "", "commit message")
 			sub.MarkFlagsMutuallyExclusive("message", "agent")
 			sub.Flags().BoolVar(&d.push, "push", false, "push new and existing ahead commits")

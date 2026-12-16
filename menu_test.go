@@ -20,9 +20,18 @@ func TestMenuPreview(t *testing.T) {
 	write(t, root, "one two", "stage")
 	mustGit(t, root, "add", "one two")
 	got := run(t, root, "--lang", "zh-CN")
-	for _, want := range []string{"只读预览", "输出冲突检查提示词", `冲突 "data"`, `已暂存 "one two"`} {
+	for _, want := range []string{"本地记录", `冲突 "data"`, `已暂存 "one two"`} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %s in %s", want, got)
+		}
+	}
+	if strings.Contains(got, "只读预览") || strings.Contains(got, "\x1b") {
+		t.Fatalf("bare command should print read-only overview, got %s", got)
+	}
+	menuGot := run(t, root, "menu", "--lang", "zh-CN")
+	for _, want := range []string{"只读预览", "输出冲突检查提示词", `冲突 "data"`, `已暂存 "one two"`} {
+		if !strings.Contains(menuGot, want) {
+			t.Fatalf("missing %s in %s", want, menuGot)
 		}
 	}
 	if !strings.Contains(run(t, root, "prompt"), `"data"`) {
@@ -98,7 +107,10 @@ func TestLocalFirst(t *testing.T) {
 	mustGit(t, d, "clone", src, root)
 	before := mustGit(t, root, "rev-parse", "origin/main")
 	advance(t, src, "remote changed")
-	if got := run(t, root, "--lang", "zh-CN"); !strings.Contains(got, "刷新远端") || strings.Contains(got, "↓1") {
+	if got := run(t, root, "--lang", "zh-CN"); !strings.Contains(got, "本地记录") || strings.Contains(got, "↓1") {
+		t.Fatal(got)
+	}
+	if got := run(t, root, "menu", "--lang", "zh-CN"); !strings.Contains(got, "刷新远端") || strings.Contains(got, "↓1") {
 		t.Fatal(got)
 	}
 	run(t, root, "config", "set", "sync.fetchOnStart", "true")
@@ -107,6 +119,7 @@ func TestLocalFirst(t *testing.T) {
 		t.Fatal(prefs, err)
 	}
 	run(t, root, "--lang", "zh-CN")
+	run(t, root, "menu", "--plain", "--lang", "zh-CN")
 	run(t, root, "--json")
 	if mustGit(t, root, "rev-parse", "origin/main") != before {
 		t.Fatal("preview fetched")
@@ -141,7 +154,7 @@ func TestAgentPlan(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &p); err != nil || p.Recommended != "commit-push" || p.Actions[0] != p.Recommended || len(p.Repositories) != 1 || p.SyncBlockers["."] != "local changes" || strings.Contains(got, "quit") {
 		t.Fatal(got, err)
 	}
-	if plain := run(t, root, "--plain"); strings.Contains(plain, "\x1b") || !strings.Contains(plain, "Read-only preview") {
+	if plain := run(t, root, "menu", "--plain"); strings.Contains(plain, "\x1b") || !strings.Contains(plain, "Read-only preview") {
 		t.Fatal(plain)
 	}
 	if mustGit(t, root, "rev-parse", "origin/main") != before || mustGit(t, root, "rev-parse", "HEAD") != before || mustGit(t, root, "diff", "--cached", "--name-only") != "data" {
@@ -150,5 +163,29 @@ func TestAgentPlan(t *testing.T) {
 	write(t, root, "repos.yaml", "version: 1\nrepos:\n  child: {url: https://example.org/child}\n")
 	if got := run(t, root, "plan", "child", "--json"); strings.Contains(got, `"init"`) || strings.Contains(got, `"init-sync"`) || strings.Contains(got, `"path":"."`) {
 		t.Fatal(got)
+	}
+}
+
+func TestPlanDecoupledFromResolveCommand(t *testing.T) {
+	root := conflictRepo(t)
+	fakeAgent(t, root, "resolve", `["merged"]`)
+	got := run(t, root, "plan", "--json")
+	var p struct {
+		Recommended string
+		Actions     []string
+	}
+	if err := json.Unmarshal([]byte(got), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Recommended != "prompt" || strings.Contains(got, `"resolve"`) {
+		t.Fatalf("plan should not recommend external resolve command: %s", got)
+	}
+	w, err := discover(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	choices, err := language("en").recommend(root, w, true)
+	if err != nil || len(choices) == 0 || choices[0].action != "resolve" {
+		t.Fatalf("menu should still offer configured resolve command: %v %v", choices, err)
 	}
 }

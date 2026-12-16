@@ -233,7 +233,7 @@ func interactive(cmd *cobra.Command) bool {
 	return !plain && cmd.InOrStdin() == os.Stdin && cmd.OutOrStdout() == os.Stdout && isatty.IsTerminal(os.Stdin.Fd()) && isatty.IsTerminal(os.Stdout.Fd()) && os.Getenv("TERM") != "dumb"
 }
 
-func (l language) recommend(root string, w *workspace) ([]choice, error) {
+func (l language) recommend(root string, w *workspace, includeResolve bool) ([]choice, error) {
 	choices := l.options(w.repos)
 	if !w.refreshed && slices.ContainsFunc(w.repos, canRefresh) {
 		at := len(choices) - 2
@@ -242,7 +242,7 @@ func (l language) recommend(root string, w *workspace) ([]choice, error) {
 		}
 		choices = slices.Insert(choices, at, choice{"refresh", l.text("Refresh remotes and recompute recommendations", "刷新远端并重新推荐")})
 	}
-	if choices[0].action == "prompt" {
+	if includeResolve && choices[0].action == "prompt" {
 		for _, r := range w.repos {
 			if r.Conflicts == 0 {
 				continue
@@ -300,7 +300,7 @@ func (l language) preview(out io.Writer, w *workspace, choices []choice, verbose
 func menu(cmd *cobra.Command, root string, w *workspace, verbose, noFetch bool) error {
 	l := commandLanguage(cmd)
 	out := cmd.OutOrStdout()
-	choices, err := l.recommend(root, w)
+	choices, err := l.recommend(root, w, true)
 	if err != nil {
 		return err
 	}

@@ -43,13 +43,19 @@ func fakeAgent(t *testing.T, root, action, reply string) {
 
 func TestAutoCommit(t *testing.T) {
 	root := seed(t, setup(t), "root")
-	if !strings.Contains(run(t, root, "config"), "local/glm-5.3-flash") {
-		t.Fatal("missing default")
+	cfg := run(t, root, "config")
+	if !strings.Contains(cfg, "manual") || strings.Contains(cfg, "Pi ·") {
+		t.Fatalf("expected unconfigured commands to default to manual without pi: %s", cfg)
+	}
+	stage(t, root, "data", "only staged")
+	cmd := command()
+	cmd.SetArgs([]string{"-C", root, "commit", "--agent"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "no commitCommand configured") {
+		t.Fatalf("expected unconfigured commitCommand error, got %v", err)
 	}
 	fakeAgent(t, root, "commit", "feat: 生成说明")
 	mustGit(t, root, "config", "repos.commitPrompt", "团队要求")
 	t.Setenv("WANT_INPUT", "团队要求\n额外要求\ndiff --git")
-	stage(t, root, "data", "only staged")
 	write(t, root, "data", "extra")
 	run(t, root, "auto", "--note", "额外要求")
 	if mustGit(t, root, "log", "-1", "--format=%s") != "feat: 生成说明" || mustGit(t, root, "show", "HEAD:data") != "only staged" {
@@ -93,7 +99,12 @@ func TestAgentSettingsAndHandoff(t *testing.T) {
 	root := seed(t, setup(t), "root")
 	run(t, root, "config", "set", "model", "local/other")
 	a, err := loadAgent(root, "commit")
-	if err != nil || a.args[3] != "local/other" {
+	if err != nil || len(a.args) != 0 || a.label != "manual" {
+		t.Fatalf("expected manual before explicit command config, got %+v %v", a, err)
+	}
+	run(t, root, "config", "set", "commitCommand", "pi")
+	a, err = loadAgent(root, "commit")
+	if err != nil || len(a.args) < 4 || a.args[3] != "local/other" {
 		t.Fatalf("%v %v", a, err)
 	}
 	run(t, root, "config", "set", "commitPrompt", "team commit")
@@ -106,8 +117,8 @@ func TestAgentSettingsAndHandoff(t *testing.T) {
 	if got := run(t, root, "prompt"); !strings.Contains(got, "team sync") || strings.Contains(got, "team commit") {
 		t.Fatal(got)
 	}
-	got := run(t, root, "config", "set", "commitCommand", `["custom","hidden-argument"]`, "--json")
-	if !json.Valid([]byte(got)) || strings.Contains(got, "hidden-argument") || !strings.Contains(got, "manual") {
+	got := run(t, root, "config", "set", "commitCommand", `["claude","-p","hidden-argument"]`, "--json")
+	if !json.Valid([]byte(got)) || strings.Contains(got, "hidden-argument") || !strings.Contains(got, "claude (custom)") || !strings.Contains(got, "manual") {
 		t.Fatal(got)
 	}
 	run(t, root, "config", "unset", "commitCommand")
@@ -116,6 +127,10 @@ func TestAgentSettingsAndHandoff(t *testing.T) {
 	if c.Execute() == nil {
 		t.Fatal("invalid command")
 	}
+	if got := run(t, root, "config"); strings.Contains(got, "Pi ·") || !strings.Contains(got, "manual") {
+		t.Fatal(got)
+	}
+	run(t, root, "config", "set", "commitCommand", "pi")
 	if got := run(t, root, "config"); !strings.Contains(got, "Pi · local/other") {
 		t.Fatal(got)
 	}

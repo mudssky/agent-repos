@@ -46,14 +46,15 @@ func commandLanguage(cmd *cobra.Command) language {
 }
 
 var zhCommands = map[string]string{
-	"agent-repos": "查看多仓工作区状态，选择同步、提交或推送操作",
+	"agent-repos": "面向人与编程 Agent 的多仓 Git 工作区控制面，默认只读输出工作区概览",
 	"plan":        "只读查看推荐操作及同步受阻原因，支持 --json",
+	"menu":        "打开交互式快捷操作菜单（同步、提交、推送与冲突辅助）",
 	"status":      "查看本地状态，可用 --fetch 刷新跟踪分支",
 	"tree":        "按目录层级查看仓库和分支",
 	"init":        "按受信任的清单初始化缺失仓库与子模块",
 	"sync":        "获取远端更新，只快进干净的跟踪分支",
 	"config":      "查看或编辑工作区根目录的 repos.local.yaml",
-	"auto":        "优先处理文本冲突，否则用 Agent 提交暂存内容，不推送",
+	"auto":        "调用已配置的外部 Agent CLI 优先处理文本冲突，否则提交暂存内容，不推送",
 	"commit":      "仅提交暂存内容，可显式更新快照或推送",
 	"push":        "推送已有的领先提交，先子仓后父仓",
 	"workspace":   "输出 VS Code 多根工作区配置",
@@ -66,7 +67,7 @@ var zhFlags = map[string]string{
 	"style": "界面风格，可选 dashboard、compact、plain", "theme": "配色，可选 auto、light、dark、mono",
 	"plain": "禁用交互菜单及自动检查",
 	"lang":  "界面语言，可选 auto、zh-CN、en", "no-fetch": "跳过自动刷新和版本检查", "version": "显示版本",
-	"note": "本次额外的 Agent 要求", "agent": "由 Agent 根据各仓暂存差异生成提交说明", "message": "手动提交说明",
+	"note": "本次额外的 Agent 要求", "agent": "调用已配置的 commitCommand 根据各仓暂存差异生成提交说明", "message": "手动提交说明",
 	"push": "提交后推送全部选中仓库的领先提交", "snapshot": "在选中的父仓记录子模块指针变化", "sync-first": "提交前先快进其他干净的落后仓库",
 	"fetch": "先刷新 origin 跟踪分支，再显示状态", "init": "同步前先初始化缺失仓库", "locked": "按父仓索引恢复子模块版本，不拉取分支",
 	"check": "只检查更新，不安装", "help": "显示帮助",
@@ -157,6 +158,8 @@ func (l language) diagnostic(err error) string {
 	hint := "操作失败"
 	for _, item := range [][2]string{
 		{"no repositories match", "没有匹配的仓库"}, {"local changes", "请先处理本地修改"}, {"diverged", "分支已分叉，需要人工整合"}, {"unresolved conflicts", "请先处理冲突"},
+		{"no commitCommand configured", "未配置 commitCommand，请使用 commit -m 或在 repos.local.yaml 中配置外部命令"},
+		{"no resolveCommand configured", "未配置 resolveCommand，请使用 prompt 或在 repos.local.yaml 中配置外部命令"},
 		{"origin", "请检查远端和跟踪分支"}, {"no staged changes", "没有待提交的暂存内容"}, {"commit message", "请用 -m 指定提交说明或使用 --agent"},
 		{"unknown command", "未知命令，请运行 agent-repos --help"}, {"unknown flag", "未知选项"}, {"already exists", "配置文件已存在"}, {"must be untracked", "请勿将本机配置加入版本控制"},
 		{"not a git repository", "请在 Git 工作区根目录运行，或使用 -C 指定目录"}, {"invalid", "请检查参数与配置"}, {"--lang", "语言应为 auto、zh-CN 或 en"},

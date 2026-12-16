@@ -37,30 +37,26 @@ func loadAgent(root, action string) (agentConfig, error) {
 
 func configuredAgent(values map[string]string, action string) (agentConfig, error) {
 	key := action + "Command"
-	cmd := values[key]
-	if action == "resolve" && cmd == "" && values["commitCommand"] != "" && values["commitCommand"] != "pi" {
-		cmd = "manual"
-	}
-	return makeAgent(key, cmd, values["model"], values[action+"Prompt"])
+	return makeAgent(key, values[key], values["model"], values[action+"Prompt"])
 }
 
 func makeAgent(key, cmd, model, extra string) (agentConfig, error) {
 	a := agentConfig{prompt: extra}
-	if model == "" {
-		model = defaultModel
-	}
-	if strings.HasPrefix(model, "-") || strings.IndexFunc(model, unicode.IsSpace) >= 0 || strings.IndexFunc(model, unicode.IsControl) >= 0 {
+	if model != "" && (strings.HasPrefix(model, "-") || strings.IndexFunc(model, unicode.IsSpace) >= 0 || strings.IndexFunc(model, unicode.IsControl) >= 0) {
 		return a, errors.New("invalid repos.model")
 	}
 	switch cmd {
-	case "manual":
+	case "", "manual":
 		a.label = "manual"
-	case "", "pi":
+	case "pi":
+		if model == "" {
+			model = defaultModel
+		}
 		a.args = []string{"pi", "-p", "--model", model, "--no-tools", "--no-extensions", "--no-mcp", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session", "--no-approve", "--offline"}
 		a.label = "Pi · " + a.args[3]
 	default:
 		if json.Unmarshal([]byte(cmd), &a.args) != nil || len(a.args) == 0 || a.args[0] == "" || strings.ContainsRune(strings.Join(a.args, ""), 0) {
-			return a, fmt.Errorf("repos.%s: expected pi, manual or a JSON argument array", key)
+			return a, fmt.Errorf("repos.%s: expected manual, pi or a JSON argument array", key)
 		}
 		a.label = filepath.Base(a.args[0]) + " (custom)"
 	}
@@ -69,7 +65,7 @@ func makeAgent(key, cmd, model, extra string) (agentConfig, error) {
 
 func (a agentConfig) ask(dir, task, note, data string) (string, error) {
 	if len(a.args) == 0 {
-		return "", errors.New("agent disabled; use manual mode")
+		return "", errors.New("no agent command configured; use manual mode or configure commitCommand/resolveCommand")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -125,6 +121,7 @@ func (l language) configure(out io.Writer, root string, args []string, asJSON bo
 	if err != nil {
 		return err
 	}
+	usesPi := values["commitCommand"] == "pi" || values["resolveCommand"] == "pi"
 	for _, action := range []string{"resolve", "commit"} {
 		a, err := configuredAgent(values, action)
 		if err != nil {
@@ -132,7 +129,7 @@ func (l language) configure(out io.Writer, root string, args []string, asJSON bo
 		}
 		values[action+"Command"] = a.label
 	}
-	if values["model"] == "" {
+	if values["model"] == "" && usesPi {
 		values["model"] = defaultModel
 	}
 	values["file"] = filepath.Join(root, localName)

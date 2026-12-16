@@ -81,7 +81,7 @@ func (m *dashboard) startRefresh() tea.Cmd {
 
 func (m *dashboard) resetChoices() tea.Cmd {
 	m.cursor, m.scroll, m.page = 0, 0, ""
-	m.choices, m.err = m.l.recommend(m.root, m.w)
+	m.choices, m.err = m.l.recommend(m.root, m.w, true)
 	if m.err != nil {
 		return tea.Quit
 	}

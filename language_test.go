@@ -8,7 +8,7 @@ import (
 func TestLanguageSelection(t *testing.T) {
 	root := seed(t, setup(t), "workspace")
 	run(t, root, "config", "set", "ui.language", "zh-CN")
-	for _, args := range [][]string{{"--help"}, {"help", "sync"}, {"commit", "--help"}, {"config", "-h"}, {"update", "--help"}} {
+	for _, args := range [][]string{{"--help"}, {"help", "sync"}, {"menu", "--help"}, {"commit", "--help"}, {"config", "-h"}, {"update", "--help"}} {
 		got := run(t, root, args...)
 		if !strings.Contains(got, "用法") || !strings.Contains(got, "界面语言") {
 			t.Fatal(got)

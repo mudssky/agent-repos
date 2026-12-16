@@ -1,8 +1,9 @@
 # Local to this workspace. Never commit repos.local.yaml.
-# A blank value inherits Git config, then project prompts, then built-in defaults.
-model: # local/glm-5.3-flash
-commitCommand: # pi, manual, or ["my-title-tool", "--stdin"]
-resolveCommand: # pi, manual, or a separate command array
+# Commands default to manual (disabled) unless explicitly configured.
+# Configure any trusted CLI (e.g. ["claude", "-p"], ["codex", "exec", "-"], or the pi preset).
+model: # optional model name used by the pi preset
+commitCommand: # manual, pi, or ["claude", "-p"]
+resolveCommand: # manual, pi, or a separate CLI argument array
 commitPrompt:
 resolvePrompt:
 syncPrompt:

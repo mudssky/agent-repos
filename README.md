@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-A Go CLI for developers and coding agents working across Git repositories.
+A deterministic Go CLI control plane for developers and coding agents working across Git repositories: inspect workspace scope, preview read-only plans, and safely sync, commit, or push explicit changes.
 
 Keep your workspace root as an ordinary Git repository. Declare independent
 clones in `repos.yaml`, keep existing submodules in `.gitmodules`, and let each
@@ -29,19 +29,25 @@ Run from a Git worktree root or pass `-C <directory>`. For an existing
 submodule project, use these commands directly. No manifest is required.
 
 ```sh
-agent-repos                 # review local status and choose an action
+agent-repos                 # print a local, read-only workspace overview
+agent-repos menu            # open the interactive quick-action menu
 agent-repos tree -v         # show upstreams and skipped paths
 agent-repos init            # populate missing checkouts
 agent-repos sync            # fetch and fast-forward tracking branches
 ```
 
-The menu opens on local data. Choose refresh to fetch tracking branches
-in parallel and recompute the recommendations. To fetch on startup use
+Running `agent-repos` with no subcommand prints a local, read-only overview and
+exits immediately—it never enters fullscreen mode, fetches remotes, checks for
+updates, or modifies repositories. Use `agent-repos menu` when you want the
+interactive quick-action menu.
+
+`menu` opens on local data. Choose refresh to fetch tracking branches
+in parallel and recompute the recommendations. To fetch on menu startup use
 `agent-repos config set sync.fetchOnStart true`. Use ↑↓ to choose, Enter to run,
-or Ctrl+C to cancel. Use `agent-repos --no-fetch` to skip remote checks.
+or Ctrl+C to cancel. Use `agent-repos menu --no-fetch` to skip remote checks.
 `status` stays local unless you request `status --fetch`. A fetch updates
 remote-tracking refs without moving a checkout.
-With redirected input or output the menu is a read-only preview. Use
+With redirected input or output `menu` falls back to a read-only preview. Use
 `status` for a table, `-v` for diagnostics, and `--json` for automation.
 
 Choose `sync --init` to initialize missing repositories before a full
@@ -55,10 +61,10 @@ manifest clones and their descendants, and accepts no selector.
 
 ## Menu styles
 
-Choose `--style dashboard` for a workspace summary with repository rows,
-`--style compact` for totals and actions, or `--style plain` for a read-only
-preview. Use `--theme auto|light|dark|mono`. Auto uses the terminal palette.
-`NO_COLOR` disables color. Save preferences with
+With `agent-repos menu`, choose `--style dashboard` for a workspace summary with
+repository rows, `--style compact` for totals and actions, or `--style plain`
+for a read-only preview. Use `--theme auto|light|dark|mono`. Auto uses the
+terminal palette. `NO_COLOR` disables color. Save preferences with
 `agent-repos config set ui.style compact` and `agent-repos config set ui.theme dark`.
 Use j/k or arrows to move, PgUp/PgDn to scroll rows, d to print full
 diagnostics and Esc to cancel. The selected action wraps on narrow screens.
@@ -74,14 +80,17 @@ group to limit the scope, e.g. `agent-repos plan @product --json`.
 The result includes `source`, `repositories`, `syncBlockers` by path,
 `skipped` (whole workspace only), ordered `actions` and `recommended`
 (the first action or an empty string). IDs are suggestions, never commands
-or authorization. For example, `refresh` means `status --fetch` followed by a
-new plan. Review staged files and obtain push approval before using
-`commit -m "..." --push` for `commit-push`. Repeat the selector on every command.
+or authorization. `plan --json` stays purely deterministic and does not
+recommend external command hooks such as `resolve`, so coding agents do not
+recursively invoke another CLI. For example, `refresh` means `status --fetch`
+followed by a new plan. Review staged files and obtain push approval before
+using `commit -m "..." --push` for `commit-push`. Repeat the selector on every
+command.
 
 `status --json` and bare `--json` keep the repository array format.
-`--plain` gives a text preview even on a pseudo-terminal. These previews
-never launch the agent, fetch, check for updates or prompt. Explicit
-write commands still perform their requested actions.
+`agent-repos menu --plain` gives a text preview even on a pseudo-terminal.
+These previews never launch external commands, fetch, check for updates or
+prompt. Explicit write commands still perform their requested actions.
 
 ## Language
 
@@ -193,7 +202,7 @@ Review newly synced revisions separately before using `--snapshot`.
 A failed push stops later pushes. Local commits and successful pushes
 remain in place. Inspect status before retrying with `push`.
 
-## Agent-assisted commits
+## Optional agent CLI assistance
 
 ```sh
 agent-repos config
@@ -202,14 +211,18 @@ agent-repos auto apps/api
 agent-repos commit --agent --push
 ```
 
-The menu accepts a manual title or, when left empty, an agent-generated
-title with optional instructions. `prompt` prints a read-only handoff.
-`auto` never pushes. Only request `--push` to publish commits.
+When driving `agent-repos` from a coding agent (such as Claude Code or Codex),
+prefer explicit `commit -m "..."` directly using the agent's own context.
+For human terminal workflows (`agent-repos menu`, `commit --agent`, `auto`),
+you can optionally configure an external agent CLI command hook (`claude`,
+`codex`, `pi`, or any trusted local command) to draft commit titles or assist
+with standard text conflicts. `prompt` prints a read-only handoff. `auto` never
+pushes. Only request `--push` to publish commits.
 
-The default command is Pi with model `local/glm-5.3-flash`, tools disabled.
-Configure it in the workspace root. A custom command
-receives the prompt and staged diff on stdin and must output a single
-title. Arguments are passed directly without a shell.
+Both `commitCommand` and `resolveCommand` default to `manual` (disabled) until
+explicitly configured in the workspace root. A configured command receives the
+prompt and staged diff (or conflict blocks) on stdin and returns the result on
+stdout. Arguments are passed directly without a shell.
 
 ### Configuration files
 
@@ -220,9 +233,12 @@ This works with a submodule-only workspace too.
 
 ```yaml
 # repos.local.yaml — personal settings
-model: local/glm-5.3-flash
-commitCommand: pi
-resolveCommand: pi
+commitCommand: ["claude", "-p"]
+# Or use Codex / Pi preset:
+# commitCommand: ["codex", "exec", "-"]
+# commitCommand: pi
+# model: local/glm-5.3-flash
+resolveCommand: manual
 commitPrompt: "Preserve package names"
 syncPrompt: "Explain the order of updates"
 ```
@@ -231,12 +247,13 @@ Use [`repos.yaml`](repos.yaml) for shared project instructions. Its
 `agent` mapping accepts only `commitPrompt`, `resolvePrompt` and
 `syncPrompt`. Only the root workspace supplies agent settings. A tracked
 or symlinked `repos.local.yaml` is rejected. Keep credentials outside both
-files. A local command can be `pi`, `manual` or a YAML argument array.
+files. A local command can be `manual`, `pi` (optional preset), or a YAML/JSON
+argument array.
 
 ```sh
 agent-repos config init
-agent-repos config set model local/glm-5.3-flash
-agent-repos config set commitCommand '["my-title-tool","--stdin"]'
+agent-repos config set commitCommand '["claude","-p"]'
+agent-repos config set resolveCommand '["codex","exec","-"]'
 agent-repos config set commitPrompt "Use English"
 agent-repos config set syncPrompt "Explain divergence before proposing a merge"
 agent-repos config set commitCommand manual
@@ -245,13 +262,13 @@ agent-repos config unset commitCommand
 
 `config set` and `config unset` edit `repos.local.yaml`. Empty keys inherit,
 in order, the root's existing local Git `repos.*` settings from v0.1.0,
-shared project prompts and built-in defaults. Use `config` or
+shared project prompts, and defaults (`manual` for commands). Use `config` or
 `config --json` to inspect the file location and effective settings. Custom command arguments are
 hidden. `prompt` prioritizes conflict instructions, then synchronization,
 then commit review. Saved instructions supplement the built-in prompt.
 Use `--note` for one-off instructions.
 
-Review staged content and conflict blocks before using an agent.
+Review staged content and conflict blocks before using an external CLI command.
 These are sent to the configured provider. Common sensitive paths and oversized diffs are rejected, but
 filename checks cannot detect secrets in ordinary files. Use `commit -m`
 to keep the diff local. Only configure commands you trust.
@@ -260,20 +277,19 @@ to keep the diff local. Only configure commands you trust.
 
 When the selection contains unresolved conflicts, `auto` only handles
 conflicts. It sends standard two-sided text blocks to the configured
-agent. The agent returns a JSON array with one string per block. The CLI
+`resolveCommand`. The command returns a JSON array with one string per block. The CLI
 preserves surrounding text, checks the source and unmerged index entries
 again and stages only the resolved paths. Review `git diff --cached` and
 continue your Git operation yourself. Other staged files stay staged.
 
 ```sh
-agent-repos config set resolveCommand pi
+agent-repos config set resolveCommand '["claude","-p"]'
 agent-repos config set resolvePrompt "Preserve public API compatibility"
 agent-repos auto --note "Keep both supported formats"
 ```
 
-Set `resolveCommand` to `manual` to disable this step, or use a
-separate JSON command array. A custom or disabled commit command also
-disables automatic conflict resolution until you configure it explicitly.
+Leave `resolveCommand` unset or set it to `manual` to keep conflict resolution
+manual. Setting `commitCommand` does not implicitly enable `resolveCommand`.
 Binary files, symlinks, gitlinks and nonstandard conflict markers require
 manual review. Use `prompt` for a read-only handoff.
 

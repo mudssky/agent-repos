@@ -37,10 +37,19 @@ func TestDashboardCommit(t *testing.T) {
 	root := seed(t, setup(t), "root")
 	m := dashboard{root: root, choices: []choice{{"commit-push", "Commit and push"}}, width: 80}
 	enter := tea.KeyMsg{Type: tea.KeyEnter}
+	// Without a configured commitCommand, blank title stays on title input.
 	m.Update(enter)
 	m.Update(enter)
-	if m.page != "note" || m.action != "" {
-		t.Fatal(m.page)
+	if m.page != "title" || m.action != "" || m.d.agent != nil {
+		t.Fatalf("unexpected blank submit without agent: page=%s action=%s agent=%v", m.page, m.action, m.d.agent)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	// With an explicit commitCommand configured, blank title enters optional note page.
+	run(t, root, "config", "set", "commitCommand", `["claude","-p"]`)
+	m.Update(enter)
+	m.Update(enter)
+	if m.page != "note" || m.action != "" || m.d.agent == nil {
+		t.Fatalf("expected note page with configured commitCommand: page=%s agent=%v", m.page, m.d.agent)
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m.Update(enter)

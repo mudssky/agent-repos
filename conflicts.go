@@ -141,7 +141,7 @@ func resolveConflicts(root string, repos []repository, note string) error {
 		return err
 	}
 	if len(a.args) == 0 {
-		return errors.New("agent resolution disabled; use prompt")
+		return errors.New("no resolveCommand configured; use prompt or configure resolveCommand in repos.local.yaml")
 	}
 	var edits []conflictEdit
 	for _, r := range repos {
