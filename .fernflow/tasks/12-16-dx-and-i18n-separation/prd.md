@@ -24,6 +24,13 @@
 
 ## Integration Acceptance
 
-- [ ] 5 个子任务全部独立验收并分批本地提交。
-- [ ] 端到端验证：在子仓目录内不传 `-C` 运行 `status`/`list`/`doctor --json`/`sync --dry-run --json`，校验全局配置回退、动态补全与中英文语言包完整覆盖。
-- [ ] `go test -race ./...`、`go vet ./...` 与跨平台编译通过，中英文文档同步更新。
+- [x] 5 个子任务全部独立验收并分批本地提交。
+- [x] 端到端验证：在子仓目录内不传 `-C` 运行 `status`/`list`/`doctor --json`/`sync --dry-run --json`，校验全局配置回退、动态补全与中英文语言包完整覆盖。
+- [x] `go test -race ./...`、`go vet ./...` 与跨平台编译通过，中英文文档同步更新。
+
+## Verification
+
+- 全部 5 个子任务已独立验收并分批提交（`3449b46`、`50ebb0e`、`c42aaf9`、`91fadda`、`cf7a5f3`）。
+- 端到端实测（`DX_PARENT_E2E_OK`）：在非 Git 目录执行 `config --global set ui.language zh-CN`，进入受管子仓深层目录 `apps/api/pkg` 不传 `-C` 依次验证 `st`（中文输出 + 自动寻根）、`ls`、`doctor --json`、`sync --dry-run --json` 与 `__complete run ""`（补全脚本 `ping`）。
+- `go test -race ./...`（39.3s，含 `TestLocaleCompletenessAndCobraCoverage` 全量语言包门禁）、`go vet ./...` 与 `linux/amd64` / `darwin/arm64` / `windows/amd64` 交叉编译通过。
+- 规范：无需新增 — 语言包完整性与全部新命令/标志已由自动化测试与中英文 README 约束。
