@@ -15,10 +15,12 @@
 
 ## Acceptance Criteria
 
-- [ ] 业务源码中不再存在硬编码双语 `l.text(en, zh)`，全部文案收敛到 `locales/en.yaml` 和 `locales/zh-CN.yaml`。
-- [ ] 保持单二进制零外部文件依赖、零新增第三方包，中英文界面/帮助/诊断输出与既有测试行为兼容。
-- [ ] 完整性门禁测试覆盖 key 对齐、占位符匹配及全部 Cobra 命令/标志。
+- [x] 业务源码中不再存在硬编码双语 `l.text(en, zh)`，全部文案收敛到 `locales/en.yaml` 和 `locales/zh-CN.yaml`。
+- [x] 保持单二进制零外部文件依赖、零新增第三方包，中英文界面/帮助/诊断输出与既有测试行为兼容。
+- [x] 完整性门禁测试覆盖 key 对齐、占位符匹配及全部 Cobra 命令/标志。
 
 ## Verification
 
-- `go test -race ./...`、`go vet ./...`。
+- `go test -race ./...` 通过（40.8s），`go vet ./...` 通过。
+- 新增门禁测试 `TestLocaleCompletenessAndCobraCoverage`（`language_test.go`）：校验 `locales/en.yaml` 与 `locales/zh-CN.yaml` 的 `commands`/`flags`/`reasons`/`messages` key 对齐与 `fmt` 占位符匹配、覆盖全部 Cobra 可见子命令与 flag，并静态扫描非测试 `.go` 文件断言零 `.text(` 残留且全部 `l.t`/`l.tf` key 存在。
+- 规范：无需新增 — 语言包目录与门禁测试本身即强制约束后续改动。
