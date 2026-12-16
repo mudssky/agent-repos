@@ -6,7 +6,22 @@
 
 ## 快速开始
 
-从 [GitHub Releases](https://github.com/mudssky/agent-repos/releases/latest) 下载对应系统和架构的文件并核对 `SHA256SUMS`。重命名为 `agent-repos`（Windows 下为 `agent-repos.exe`），放到 PATH。Linux 和 macOS 需要执行权限。也可以在源码目录运行 `go build .`。
+支持通过 Homebrew（macOS/Linux）、Scoop（Windows）、一键 SHA-256 校验安装脚本（同时提供 `agent-repos` 与短命令 `repos`）或 [GitHub Releases](https://github.com/mudssky/agent-repos/releases/latest) 安装，也可在源码目录运行 `go build .`：
+
+```sh
+# Homebrew（macOS / Linux，同时安装 agent-repos 与短名 repos）
+brew install mudssky/tap/agent-repos
+
+# Linux / macOS 一键校验安装脚本
+curl -fsSL https://raw.githubusercontent.com/mudssky/agent-repos/main/scripts/install.sh | sh
+
+# Windows PowerShell 一键校验安装脚本（附带 repos.cmd 短命令）
+irm https://raw.githubusercontent.com/mudssky/agent-repos/main/scripts/install.ps1 | iex
+
+# Windows Scoop
+scoop bucket add mudssky https://github.com/mudssky/scoop-bucket
+scoop install agent-repos
+```
 
 ```sh
 agent-repos

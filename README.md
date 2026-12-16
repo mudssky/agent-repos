@@ -11,11 +11,22 @@ required lock file.
 
 ## Quick start
 
-Keep Git on your PATH. Download a binary from [GitHub Releases](https://github.com/mudssky/agent-repos/releases/latest)
-for Linux, macOS (`darwin`) or Windows and your architecture (`amd64` or
-`arm64`). Check the file against `SHA256SUMS`, rename it to `agent-repos`
-(`agent-repos.exe` on Windows) and place it on PATH. On Unix make it
-executable with `chmod +x`.
+Keep Git on your PATH. Install via Homebrew (macOS/Linux), Scoop (Windows), one-line verified installer scripts (installs both `agent-repos` and the short `repos` alias), or download a binary from [GitHub Releases](https://github.com/mudssky/agent-repos/releases/latest):
+
+```sh
+# Homebrew (macOS / Linux) — installs both `agent-repos` and `repos`
+brew install mudssky/tap/agent-repos
+
+# Linux / macOS one-line installer (SHA-256 verified)
+curl -fsSL https://raw.githubusercontent.com/mudssky/agent-repos/main/scripts/install.sh | sh
+
+# Windows PowerShell installer (SHA-256 verified, adds `repos.cmd` shim)
+irm https://raw.githubusercontent.com/mudssky/agent-repos/main/scripts/install.ps1 | iex
+
+# Windows Scoop
+scoop bucket add mudssky https://github.com/mudssky/scoop-bucket
+scoop install agent-repos
+```
 
 Alternatively, install with Go 1.24 or newer.
 

@@ -91,14 +91,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-      - name: Build standalone binaries and checksums
-        run: bash scripts/release.sh "$GITHUB_REF_NAME"
-      - name: Verify embedded version
-        run: test "$(dist/agent-repos_linux_amd64 --version)" = "agent-repos version $GITHUB_REF_NAME"
       - name: Download the previous stable CLI for the upgrade test
         env:
           GH_TOKEN: ${{ github.token }}
@@ -111,11 +108,17 @@ jobs:
             sha256sum -c SHA256SUMS --ignore-missing
             chmod +x agent-repos_linux_amd64
           fi
-      - name: Publish GitHub Release
+      - name: Build and publish via GoReleaser (GitHub Releases, Homebrew Tap, Scoop Bucket)
+        uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: release --clean
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "agent-repos $GITHUB_REF_NAME" --generate-notes
-
+          GITHUB_TOKEN: ${{ github.token }}
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+      - name: Verify embedded version
+        run: test "$(dist/agent-repos_linux_amd64 --version)" = "agent-repos version $GITHUB_REF_NAME"
       - name: Verify self-update against the public release
         run: |
           if [[ -x previous/agent-repos_linux_amd64 ]]; then

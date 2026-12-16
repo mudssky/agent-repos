@@ -50,6 +50,7 @@ type SkillInstallReport struct {
 	Status       string `json:"status"` // installed, updated, unchanged
 	ClaudeLink   string `json:"claudeLink,omitempty"`
 	ClaudeLinked bool   `json:"claudeLinked,omitempty"`
+	ClaudeCopied bool   `json:"claudeCopied,omitempty"`
 	ReplacedLink bool   `json:"replacedSymlink,omitempty"`
 }
 
@@ -200,7 +201,15 @@ func RunSkillInstall(opts SkillInstallOptions) (SkillInstallReport, error) {
 	if shouldLinkClaude {
 		_ = os.Remove(linkPath)
 		if err := os.Symlink(linkTarget, linkPath); err != nil {
-			return SkillInstallReport{}, fmt.Errorf("create Claude Code skill symlink %s: %w", linkPath, err)
+			// Fall back to copying SKILL.md on platforms where symlink creation requires elevated privileges (e.g. Windows).
+			if mkErr := os.MkdirAll(linkPath, 0o750); mkErr != nil {
+				return SkillInstallReport{}, fmt.Errorf("create Claude Code skill dir %s (symlink failed: %w): %w", linkPath, err, mkErr)
+			}
+			if cpErr := gitx.AtomicWriteFile(filepath.Join(linkPath, "SKILL.md"), content, 0o644); cpErr != nil {
+				return SkillInstallReport{}, fmt.Errorf("copy Claude Code skill %s: %w", linkPath, cpErr)
+			}
+			rep.ClaudeLinked = false
+			rep.ClaudeCopied = true
 		}
 	}
 	return rep, nil

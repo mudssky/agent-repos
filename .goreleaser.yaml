@@ -1,0 +1,88 @@
+version: 2
+
+project_name: agent-repos
+
+before:
+  hooks:
+    - go mod verify
+
+builds:
+  - id: agent-repos
+    main: .
+    binary: agent-repos
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Tag }}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  # Compressed archives for Homebrew Tap and Scoop Bucket.
+  - id: archive
+    ids: [agent-repos]
+    name_template: "agent-repos_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+      - README.zh-CN.md
+      - agent-repos.local.example.yaml
+      - skills/agent-repos/SKILL.md
+      - skills/agent-repos/SKILL.zh-CN.md
+  # Bare binaries matching `agent-repos update` and install.sh/install.ps1 asset names.
+  - id: binary
+    ids: [agent-repos]
+    formats: [binary]
+    name_template: "agent-repos_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+
+release:
+  github:
+    owner: mudssky
+    name: agent-repos
+  name_template: "agent-repos {{ .Tag }}"
+
+brews:
+  - name: agent-repos
+    ids: [archive]
+    repository:
+      owner: mudssky
+      name: homebrew-tap
+      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+    skip_upload: '{{ if eq .Env.TAP_GITHUB_TOKEN "" }}true{{ else }}false{{ end }}'
+    homepage: https://github.com/mudssky/agent-repos
+    description: Deterministic Go CLI/TUI control plane for multi-repo Git workspaces (also installs short `repos` alias)
+    license: MIT
+    install: |
+      bin.install "agent-repos"
+      bin.install_symlink "agent-repos" => "repos"
+    test: |
+      assert_match version.to_s, shell_output("#{bin}/agent-repos --version")
+      assert_match version.to_s, shell_output("#{bin}/repos --version")
+
+scoops:
+  - name: agent-repos
+    ids: [archive]
+    repository:
+      owner: mudssky
+      name: scoop-bucket
+      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+    skip_upload: '{{ if eq .Env.TAP_GITHUB_TOKEN "" }}true{{ else }}false{{ end }}'
+    homepage: https://github.com/mudssky/agent-repos
+    description: Deterministic Go CLI/TUI control plane for multi-repo Git workspaces (also installs short `repos` shim)
+    license: MIT
+    # Scoop generates a native `repos.exe` shim without requiring Windows symlink privileges.
+    persist: []

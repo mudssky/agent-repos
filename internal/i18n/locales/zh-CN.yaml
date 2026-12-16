@@ -218,7 +218,7 @@ messages:
   skill.state.not_installed: "未安装"
   skill.install_dry_run: "预演 · Skill (%s) -> %s（%s）\n"
   skill.install_unchanged: "Skill (%s) 已是最新：%s\n"
-  skill.install_done: "Skill (%s) %s：%s\n"
+  skill.install_done: "Skill (%s) -> %s（%s）\n"
   skill.claude_linked: "  + 已为 Claude Code 创建软链：%s\n"
 
   add.dry_run_header: "预演 · 添加仓库 %s (%s)\n"
