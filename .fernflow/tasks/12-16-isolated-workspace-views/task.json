@@ -1,0 +1,31 @@
+{
+  "id": "isolated-workspace-views",
+  "name": "isolated-workspace-views",
+  "title": "Agent 无关的隔离视图工作区（view / worktree 投影 / 可选 bwrap 沙箱与防向上穿透）",
+  "description": "面向大型多仓父工作区场景，提供与具体 Agent CLI 无关的子集隔离视图能力：基于 repos.yaml 选择器按需投影 2~N 个仓库组成独立工作区（默认 git worktree，可选 symlink 或 Linux bwrap bind-mount 硬隔离），并支持边界锁死以阻止子仓/视图内调用 agent-repos 时向上穿透父仓。",
+  "status": "planning",
+  "dev_type": "feature",
+  "scope": "workspace-isolation",
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "workspace.go",
+    "manifest.go",
+    "filter.go",
+    "config.go"
+  ],
+  "notes": "来自 dev-workspace 多仓治理讨论，优先级排在 lazy/mv/列定制与 adopt 之后。",
+  "meta": {}
+}

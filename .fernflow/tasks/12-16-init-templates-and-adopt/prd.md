@@ -35,7 +35,8 @@
 - 面向“本机已有几十个仓库、不想手工抄 URL”的痛点：
   1. 扫描工作区下直接未纳管的本地 `.git` 仓库（遇到已是 `.gitmodules` 的路径自动跳过，遇到子仓 `.git` 后**停止向下渗透**以尊重直接父仓归属原则）；
   2. 自动读取各仓 `remote.origin.url` 与当前分支，聚类高频远端前缀为 `remotes` 别名（如 `gitea`、`github`），按顶层目录自动建议 `groups`；
-  3. 默认支持 `--dry-run [--json]` 预览将写入的 `repos.yaml` 与 `.gitignore` diff，确认后再原子写入。
+  3. 默认支持 `--dry-run [--json]` 预览将写入的 `repos.yaml` 与 `.gitignore` diff，确认后再原子写入；
+  4. **与 `doctor` 联动**：`agent-repos doctor` 增加只读检查项，发现工作区下存在未在 `repos.yaml` / `.gitmodules` 中登记的本地 `.git` 目录时给出提示（引导执行 `adopt` 纳管或清理临时目录）。
 
 ## 议题三：增量加仓（`agent-repos add`）
 
