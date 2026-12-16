@@ -1,0 +1,32 @@
+{
+  "id": "agent-commit",
+  "name": "agent-commit",
+  "title": "03 Agent 提交说明与提示词交接",
+  "description": "复用已验证的提交与推送流程。支持本地配置 Pi 或自定义命令、补充提示词、只打印提示词及手动回退。拒绝发送敏感路径和使用过期差异。",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-16-multi-repo-workspace-cli",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "fernflow": {
+      "depends_on": [
+        "12-16-git-actions"
+      ]
+    }
+  }
+}

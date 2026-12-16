@@ -1,0 +1,32 @@
+{
+  "id": "agent-conflicts",
+  "name": "agent-conflicts",
+  "title": "04 Agent 安全处理文本冲突",
+  "description": "复用 Agent 调用与配置。冲突优先，仅接受标准文本冲突块的有效替换，校验输入未变，复查并保留人工确认，不自动继续合并或推送。",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-16-multi-repo-workspace-cli",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "fernflow": {
+      "depends_on": [
+        "12-16-agent-commit"
+      ]
+    }
+  }
+}

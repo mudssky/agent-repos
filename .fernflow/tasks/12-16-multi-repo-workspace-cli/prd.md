@@ -60,3 +60,14 @@
 - [Mani](https://github.com/alajmo/mani) 的清单、标签和任务执行。
 - [Mars](https://github.com/dean0x/mars) 的跨仓分支操作。
 - [Orbit](https://github.com/orbcli/orbit) 的任务级 worktree 组合与 [Nemus](https://github.com/me-public/nemus) 的独立 clone 和 Agent 接口。仅做设计参考，尚未实测。
+
+## 开发顺序
+
+已交付的发现、初始化、快进同步与锁定恢复保留在父任务。以下任务按前置依赖顺序实施，每项独立验证。
+
+1. [工作区概览与交互推荐](../12-16-workspace-menu/prd.md)
+2. [安全提交、推送和显式更新快照](../12-16-git-actions/prd.md)
+3. [Agent 提交说明与提示词交接](../12-16-agent-commit/prd.md)
+4. [Agent 安全处理文本冲突](../12-16-agent-conflicts/prd.md)
+
+父任务集成验收覆盖混合工作区的冲突优先、提交范围、推送失败恢复和快照保护。所有操作均需显式选择，非交互预览不得修改仓库。

@@ -18,7 +18,12 @@
   "commit": null,
   "pr_url": null,
   "subtasks": [],
-  "children": [],
+  "children": [
+    "12-16-workspace-menu",
+    "12-16-git-actions",
+    "12-16-agent-commit",
+    "12-16-agent-conflicts"
+  ],
   "parent": null,
   "relatedFiles": [],
   "notes": "",
