@@ -5,15 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mudssky/agent-repos/internal/config"
+	"github.com/mudssky/agent-repos/internal/diag"
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/ops"
@@ -24,8 +28,10 @@ import (
 // Execute initializes version info and runs the root Cobra CLI, returning an exit code.
 func Execute(version string) int {
 	ops.SetVersion(version)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	cli := NewCommand()
-	if err := cli.Execute(); err != nil {
+	if err := cli.ExecuteContext(ctx); err != nil {
 		if asJSON, _ := cli.PersistentFlags().GetBool("json"); asJSON {
 			if !workspace.IsReportedError(err) {
 				_ = json.NewEncoder(os.Stderr).Encode(map[string]string{"error": err.Error()})
@@ -59,6 +65,14 @@ func NewCommand() *cobra.Command {
 	var topWorkspace, workspaceRootOnly bool
 	var skillGlobal, skillForce bool
 	var skillDir string
+	var debugLog bool
+	var logFile string
+	var resumeRef, retryFailedRef string
+	var noVerifyDirty, noProgress, noRecord bool
+	var logsFailed, logsAll bool
+	var logsLimit, logsKeep int
+	var logsMaxAge string
+	var diagCleanup func()
 	var rf workspace.Filter
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles bool
 
@@ -70,7 +84,19 @@ func NewCommand() *cobra.Command {
 	flags.Bool("plain", false, "disable the interactive menu and automatic checks")
 	flags.String("lang", "", "interface language: auto, zh-CN, en")
 	flags.IntVarP(&concurrency, "concurrency", "j", 0, "override worker concurrency limit (1-32; 0 uses safe tiered defaults)")
+	flags.BoolVar(&debugLog, "debug", false, "enable structured CLI diagnostic logs on stderr (or --log-file)")
+	flags.StringVar(&logFile, "log-file", "", "write structured CLI diagnostic logs to file (0600)")
 	cli.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		cleanup, err := diag.Configure(diag.Options{
+			Debug:    debugLog,
+			EnvLevel: os.Getenv("AGENT_REPOS_LOG"),
+			LogFile:  logFile,
+			Stderr:   cmd.ErrOrStderr(),
+		})
+		if err != nil {
+			return err
+		}
+		diagCleanup = cleanup
 		v, _ := cmd.Flags().GetString("lang")
 		if err := config.ValidatePref("ui.language", v); err != nil {
 			return fmt.Errorf("--lang: %w", err)
@@ -78,7 +104,18 @@ func NewCommand() *cobra.Command {
 		if _, err := gitx.ResolveConcurrency(concurrency, cmd.Flags().Changed("concurrency"), gitx.DefaultLocalConcurrency()); err != nil {
 			return err
 		}
+		diag.Logger().Debug("cli_start",
+			slog.String("command", cmd.Name()),
+			slog.String("dir", dir),
+			slog.Bool("json", asJSON),
+		)
 		return nil
+	}
+	cli.PersistentPostRun = func(_ *cobra.Command, _ []string) {
+		if diagCleanup != nil {
+			diagCleanup()
+			diagCleanup = nil
+		}
 	}
 	installHelp(cli)
 	cli.Example = "  agent-repos\n  agent-repos plan --json\n  agent-repos status --json\n  agent-repos menu\n  agent-repos config set ui.language zh-CN"
@@ -92,6 +129,22 @@ func NewCommand() *cobra.Command {
 		action := cmd.Name()
 		if action == "config" && configGlobal {
 			return config.Configure(l, cmd.OutOrStdout(), "", args, asJSON, true)
+		}
+		if action == "logs" {
+			return executeLogsCommand(l, cmd, args, logsCLIConfig{
+				dir:        dir,
+				dirSet:     cmd.Root().PersistentFlags().Changed("directory"),
+				top:        topWorkspace,
+				asJSON:     asJSON,
+				failedOnly: logsFailed,
+				all:        logsAll,
+				dryRun:     runDryRun,
+				limit:      logsLimit,
+				keep:       logsKeep,
+				keepSet:    cmd.Flags().Changed("keep"),
+				maxAge:     logsMaxAge,
+				maxAgeSet:  cmd.Flags().Changed("max-age"),
+			})
 		}
 		if action == "hooks" {
 			localLimit, err := gitx.ResolveConcurrency(concurrency, cmd.Flags().Changed("concurrency"), gitx.DefaultLocalConcurrency())
@@ -430,6 +483,12 @@ func NewCommand() *cobra.Command {
 				TimeoutSet:        cmd.Flags().Changed("timeout"),
 				FailFast:          failFast,
 				FailFastSet:       cmd.Flags().Changed("fail-fast"),
+				Record:            !noRecord,
+				ResumeRef:         resumeRef,
+				RetryFailedRef:    retryFailedRef,
+				NoVerifyDirty:     noVerifyDirty,
+				Progress:          !noProgress,
+				Retention:         config.LogRetention(root),
 			})
 		}
 		repos, err := w.SelectAndFilter(ctx, selectors, rf, localLimit)
@@ -523,14 +582,23 @@ func NewCommand() *cobra.Command {
 				return err
 			}
 			rep, execErr := ops.RunExecInRepos(ctx, repos, ops.ExecOptions{
-				Command:     execCmdArgs,
-				Concurrency: execLimit,
-				Timeout:     execTimeout,
-				FailFast:    failFast,
-				Stream:      stream,
-				StreamOut:   out,
-				StreamErr:   cmd.ErrOrStderr(),
-				AllowExit:   allowCodes,
+				Command:        execCmdArgs,
+				WorkspaceRoot:  root,
+				Kind:           "exec",
+				Concurrency:    execLimit,
+				Timeout:        execTimeout,
+				FailFast:       failFast,
+				Stream:         stream,
+				StreamOut:      out,
+				StreamErr:      cmd.ErrOrStderr(),
+				AllowExit:      allowCodes,
+				Record:         !noRecord,
+				ResumeRef:      resumeRef,
+				RetryFailedRef: retryFailedRef,
+				NoVerifyDirty:  noVerifyDirty,
+				Progress:       !noProgress && !asJSON && !stream,
+				ProgressOut:    cmd.ErrOrStderr(),
+				Retention:      config.LogRetention(root),
 			})
 			if renderErr := ops.RenderExecReport(l, out, rep, asJSON, stream); renderErr != nil {
 				return renderErr
@@ -800,6 +868,7 @@ func NewCommand() *cobra.Command {
 		{"exec", "Run a command concurrently across selected repositories with a safe worker limit"},
 		{"search", "Search code across selected repositories concurrently using ripgrep (rg)"},
 		{"run", "List or run named scripts declared in agent-repos.yaml (root by default, -r across repositories)"},
+		{"logs", "Inspect or prune persisted exec/run checkpoints and per-repository job logs"},
 		{"workspace", "Print a VS Code workspace file for the workspace root"},
 		{"root", "Print the resolved enclosing workspace root directory (use --top for outermost)"},
 		{"skill", "Inspect, print, or install the bundled agent-repos skill (en / zh-CN)"},
@@ -812,12 +881,13 @@ func NewCommand() *cobra.Command {
 		}
 		if item.name == "exec" {
 			sub.Use = "exec [path|@group ...] -- <command> [args...]"
-			sub.Example = "  agent-repos exec -- git status -s\n  agent-repos exec -w -- pnpm test\n  agent-repos exec --since 30d '!@docs' -- go test ./...\n  agent-repos exec --allow-exit 1 @apps -- rg -l TODO\n  agent-repos exec --stream @product -- make test"
+			sub.Example = "  agent-repos exec -- git status -s\n  agent-repos exec -w -- pnpm test\n  agent-repos exec --since 30d '!@docs' -- go test ./...\n  agent-repos exec --allow-exit 1 @apps -- rg -l TODO\n  agent-repos exec --resume @apps -- go test ./...\n  agent-repos exec --stream @product -- make test"
 			sub.Flags().BoolVarP(&workspaceRootOnly, "workspace-root", "w", false, "run command in the resolved workspace root only (like pnpm -w exec)")
 			sub.Flags().DurationVar(&execTimeout, "timeout", ops.DefaultExecTimeout, "per-repository command timeout (0 disables timeout)")
 			sub.Flags().BoolVar(&failFast, "fail-fast", false, "cancel remaining repositories after the first failure")
 			sub.Flags().BoolVar(&stream, "stream", false, "stream output line-by-line with [repo] prefixes instead of buffering")
 			sub.Flags().StringSliceVar(&execAllowExit, "allow-exit", nil, "non-zero exit codes treated as succeeded (e.g. 1 or 0,1 for grep/diff)")
+			bindExecRunStateFlags(sub, &resumeRef, &retryFailedRef, &noVerifyDirty, &noProgress, &noRecord)
 		}
 		if item.name == "search" {
 			sub.Use = "search [path|@group ...] -- <rg-args...>"
@@ -828,7 +898,7 @@ func NewCommand() *cobra.Command {
 		}
 		if item.name == "run" {
 			sub.Use = "run [script] [path|@group ...] [-- args...]"
-			sub.Example = "  agent-repos run\n  agent-repos run -l @tools\n  agent-repos run -l --tag go --json\n  agent-repos run check\n  agent-repos run -w catalog\n  agent-repos run -r test --since 30d --stream\n  agent-repos run -r test --dry-run --json"
+			sub.Example = "  agent-repos run\n  agent-repos run -l @tools\n  agent-repos run -l --tag go --json\n  agent-repos run check\n  agent-repos run -w catalog\n  agent-repos run -r test --since 30d --stream\n  agent-repos run -r qa --resume\n  agent-repos run -r test --dry-run --json"
 			sub.Flags().BoolVarP(&runList, "list", "l", false, "list available scripts across selected repositories (supports path/@group/--tag filters)")
 			sub.Flags().BoolVarP(&workspaceRootOnly, "workspace-root", "w", false, "run or list scripts in the resolved workspace root only (mirrors pnpm -w)")
 			sub.Flags().BoolVarP(&runRecursive, "recursive", "r", false, "run script concurrently across selected repositories (like pnpm -r)")
@@ -836,6 +906,18 @@ func NewCommand() *cobra.Command {
 			sub.Flags().DurationVar(&execTimeout, "timeout", ops.DefaultExecTimeout, "per-repository command timeout (0 disables timeout)")
 			sub.Flags().BoolVar(&failFast, "fail-fast", false, "cancel remaining repositories after the first failure")
 			sub.Flags().BoolVar(&stream, "stream", false, "stream output line-by-line with [repo] prefixes instead of buffering")
+			bindExecRunStateFlags(sub, &resumeRef, &retryFailedRef, &noVerifyDirty, &noProgress, &noRecord)
+		}
+		if item.name == "logs" {
+			sub.Use = "logs [run-id|last [repo] | prune]"
+			sub.Example = "  agent-repos logs\n  agent-repos logs last\n  agent-repos logs last --failed\n  agent-repos logs last apps/sitehub\n  agent-repos logs prune --keep 20 --max-age 14d"
+			sub.Args = cobra.MaximumNArgs(2)
+			sub.Flags().BoolVar(&logsFailed, "failed", false, "show failed, timed out, or interrupted repositories and their full logs")
+			sub.Flags().BoolVar(&logsAll, "all", false, "include runs across all workspaces instead of only the current workspace")
+			sub.Flags().IntVar(&logsLimit, "limit", 20, "maximum number of runs to list (0 shows all)")
+			sub.Flags().IntVar(&logsKeep, "keep", 0, "override retained run count for logs prune")
+			sub.Flags().StringVar(&logsMaxAge, "max-age", "", "override max retention age for logs prune (e.g. 14d, 24h, 0)")
+			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview runs to remove in logs prune without deleting")
 		}
 		if item.name == "config" {
 			sub.Use = "config [init | set KEY VALUE | unset KEY]"
@@ -902,7 +984,7 @@ func NewCommand() *cobra.Command {
 			sub.Use = item.name
 			sub.Args = cobra.NoArgs
 		}
-		if item.name != "config" && item.name != "init" && item.name != "adopt" && item.name != "add" && item.name != "mv" && item.name != "menu" && item.name != "doctor" && item.name != "root" && item.name != "skill" {
+		if item.name != "config" && item.name != "init" && item.name != "adopt" && item.name != "add" && item.name != "mv" && item.name != "menu" && item.name != "doctor" && item.name != "root" && item.name != "skill" && item.name != "logs" {
 			if item.name == "run" {
 				sub.ValidArgsFunction = completeRunArgs
 			} else {

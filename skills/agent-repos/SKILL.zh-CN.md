@@ -71,6 +71,9 @@ agent-repos mv <src> archive/<name> --drop                # 移动/归档并安�
 agent-repos adopt --dry-run                               # 扫描并纳管未登记的本地仓库
 agent-repos catalog --write README.md                     # 自动刷新 README.md 仓库目录区块
 agent-repos doctor --json                                 # 只读体检工作区、清单与配置
+agent-repos hooks status / install                        # 查看或激活 worktree 友好的 Git Hook
+agent-repos run -r qa --resume                            # 从上次中断/失败的批处理任务断点续跑（改过代码的仓自动重跑）
+agent-repos logs last --failed                            # 回查上次失败仓库的完整不截断日志（也支持 logs last <repo> / prune）
 agent-repos skill install --global --lang zh-CN           # 安装或更新本 Skill（支持 zh-CN / en）
 ```
 

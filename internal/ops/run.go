@@ -15,6 +15,7 @@ import (
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/manifest"
+	"github.com/mudssky/agent-repos/internal/runstate"
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
@@ -176,6 +177,12 @@ type RunRequest struct {
 	TimeoutSet        bool
 	FailFast          bool
 	FailFastSet       bool
+	Record            bool
+	ResumeRef         string
+	RetryFailedRef    string
+	NoVerifyDirty     bool
+	Progress          bool
+	Retention         runstate.RetentionPolicy
 }
 
 func findRepoByPath(w *workspace.Workspace, p string) (workspace.Repository, bool) {
@@ -388,12 +395,23 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 	}
 
 	rep, execErr := RunExecTasks(ctx, tasks, ExecOptions{
-		Concurrency: effectiveConcurrency,
-		Timeout:     timeout,
-		FailFast:    failFast,
-		Stream:      req.Stream,
-		StreamOut:   out,
-		StreamErr:   errOut,
+		Command:        req.ExtraArgs,
+		WorkspaceRoot:  req.Root,
+		Kind:           "run",
+		Script:         req.ScriptName,
+		Concurrency:    effectiveConcurrency,
+		Timeout:        timeout,
+		FailFast:       failFast,
+		Stream:         req.Stream,
+		StreamOut:      out,
+		StreamErr:      errOut,
+		Record:         req.Record,
+		ResumeRef:      req.ResumeRef,
+		RetryFailedRef: req.RetryFailedRef,
+		NoVerifyDirty:  req.NoVerifyDirty,
+		Progress:       req.Progress && !req.AsJSON && !req.Stream,
+		ProgressOut:    errOut,
+		Retention:      req.Retention,
 	})
 	rep.Script = req.ScriptName
 	if renderErr := RenderExecReport(l, out, rep, req.AsJSON, req.Stream); renderErr != nil {

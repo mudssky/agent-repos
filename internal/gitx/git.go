@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mudssky/agent-repos/internal/diag"
 )
 
 // Exists reports whether a filesystem entry (including a broken symlink) exists.
@@ -40,6 +43,11 @@ func Git(dir string, args ...string) (string, error) {
 
 // GitContext executes a git command in dir honoring ctx cancellation/deadlines.
 func GitContext(ctx context.Context, dir string, args ...string) (string, error) {
+	debugEnabled := diag.Enabled(slog.LevelDebug)
+	var started time.Time
+	if debugEnabled {
+		started = time.Now()
+	}
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--literal-pathspecs", "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = CleanGitEnv()
@@ -50,6 +58,17 @@ func GitContext(ctx context.Context, dir string, args ...string) (string, error)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	b, err := cmd.Output()
+	if debugEnabled {
+		attrs := []slog.Attr{
+			slog.String("dir", dir),
+			slog.String("args", strings.Join(diag.SanitizeArgs(args), " ")),
+			slog.Int64("duration_ms", time.Since(started).Milliseconds()),
+		}
+		if err != nil {
+			attrs = append(attrs, slog.String("error", diag.SanitizeString(err.Error())))
+		}
+		diag.Logger().LogAttrs(ctx, slog.LevelDebug, "git_command", attrs...)
+	}
 	if err != nil {
 		return "", fmt.Errorf("%s: git %s: %w %s", dir, args[0], err, strings.TrimSpace(stderr.String()))
 	}

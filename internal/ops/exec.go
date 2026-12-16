@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"slices"
@@ -15,8 +16,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mudssky/agent-repos/internal/diag"
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/i18n"
+	"github.com/mudssky/agent-repos/internal/runstate"
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
@@ -29,14 +32,24 @@ const (
 
 // ExecOptions configures concurrent multi-repo command execution.
 type ExecOptions struct {
-	Command     []string
-	Concurrency int
-	Timeout     time.Duration
-	FailFast    bool
-	Stream      bool
-	StreamOut   io.Writer
-	StreamErr   io.Writer
-	AllowExit   []int
+	Command        []string
+	WorkspaceRoot  string
+	Kind           string // "exec" or "run"
+	Script         string
+	Concurrency    int
+	Timeout        time.Duration
+	FailFast       bool
+	Stream         bool
+	StreamOut      io.Writer
+	StreamErr      io.Writer
+	AllowExit      []int
+	Record         bool
+	ResumeRef      string
+	RetryFailedRef string
+	NoVerifyDirty  bool
+	Progress       bool
+	ProgressOut    io.Writer
+	Retention      runstate.RetentionPolicy
 }
 
 // ParseAllowExit parses comma-separated or repeated exit code tokens (e.g. "1" or "0,1")
@@ -78,11 +91,14 @@ type ExecResult struct {
 	Stdout     string   `json:"stdout,omitempty"`
 	Stderr     string   `json:"stderr,omitempty"`
 	Truncated  bool     `json:"truncated,omitempty"`
+	LogFile    string   `json:"logFile,omitempty"`
 	Error      string   `json:"error,omitempty"`
 }
 
 // ExecReport aggregates per-repository ExecResults.
 type ExecReport struct {
+	RunID       string       `json:"runId,omitempty"`
+	ResumedFrom string       `json:"resumedFrom,omitempty"`
 	Script      string       `json:"script,omitempty"`
 	Command     []string     `json:"command,omitempty"`
 	Concurrency int          `json:"concurrency"`
@@ -174,6 +190,207 @@ func RunExecInRepos(parentCtx context.Context, repos []workspace.Repository, opt
 	return RunExecTasks(parentCtx, tasks, opts)
 }
 
+func wireExecCommandStreams(
+	cmd *exec.Cmd,
+	repoPath string,
+	opts ExecOptions,
+	streamMu *sync.Mutex,
+	logWriter io.Writer,
+) (*limitedBuffer, *limitedBuffer, func()) {
+	stdout := &limitedBuffer{limit: MaxExecOutputBytes}
+	stderr := &limitedBuffer{limit: MaxExecOutputBytes}
+	outWriters := []io.Writer{stdout}
+	errWriters := []io.Writer{stderr}
+	if logWriter != nil {
+		outWriters = append(outWriters, logWriter)
+		errWriters = append(errWriters, logWriter)
+	}
+	var flush func()
+	if opts.Stream {
+		outDest := opts.StreamOut
+		if outDest == nil {
+			outDest = os.Stdout
+		}
+		errDest := opts.StreamErr
+		if errDest == nil {
+			errDest = outDest
+		}
+		outStream := &prefixLineWriter{mu: streamMu, out: outDest, prefix: repoPath}
+		errStream := &prefixLineWriter{mu: streamMu, out: errDest, prefix: repoPath}
+		outWriters = append(outWriters, outStream)
+		errWriters = append(errWriters, errStream)
+		flush = func() {
+			outStream.Flush()
+			errStream.Flush()
+		}
+	}
+	cmd.Stdout = io.MultiWriter(outWriters...)
+	cmd.Stderr = io.MultiWriter(errWriters...)
+	return stdout, stderr, flush
+}
+
+func executeSingleRepoTask(
+	workerCtx context.Context,
+	idx int,
+	task RepoExecTask,
+	opts ExecOptions,
+	env []string,
+	streamMu *sync.Mutex,
+	recorder *runstate.Recorder,
+	prog *execProgress,
+	cancel context.CancelFunc,
+) ExecResult {
+	r := task.Repo
+	if skipRes, skipped := skippedRepoResult(workerCtx, idx, task, recorder); skipped {
+		return skipRes
+	}
+
+	prog.StartRepo(r.Path)
+	cmdStart := time.Now()
+	var logWriter *runstate.SyncLogWriter
+	var logFile string
+	if recorder != nil {
+		beforeHead, beforeDirty := runstate.RepoFingerprint(workerCtx, r.Dir)
+		if lw, lp, lerr := recorder.OpenRepoLog(r.Path, formatRepoLogHeader(r.Path, task.Command, cmdStart)); lerr == nil {
+			logWriter, logFile = lw, lp
+		}
+		_ = recorder.MarkRunning(idx, logFile, beforeHead, beforeDirty)
+	}
+
+	repoCtx := workerCtx
+	var repoCancel context.CancelFunc
+	if opts.Timeout > 0 {
+		repoCtx, repoCancel = context.WithTimeout(workerCtx, opts.Timeout)
+		defer repoCancel()
+	}
+
+	cmd := exec.CommandContext(repoCtx, task.Command[0], task.Command[1:]...) //nolint:gosec // executes user-requested command in repository
+	cmd.Dir = r.Dir
+	cmd.Env = env
+	cmd.WaitDelay = time.Second
+	var logOut io.Writer
+	if logWriter != nil {
+		logOut = logWriter
+	}
+	stdout, stderr, flushStreams := wireExecCommandStreams(cmd, r.Path, opts, streamMu, logOut)
+	if flushStreams != nil {
+		defer flushStreams()
+	}
+
+	err := cmd.Run()
+	res := ExecResult{
+		Path:       r.Path,
+		Command:    append([]string(nil), task.Command...),
+		DurationMs: time.Since(cmdStart).Milliseconds(),
+		Stdout:     stdout.buf.String(),
+		Stderr:     stderr.buf.String(),
+		Truncated:  stdout.truncated || stderr.truncated,
+		LogFile:    logFile,
+	}
+	classifyExecResult(workerCtx, repoCtx, opts, err, &res)
+
+	finishRepoRecording(workerCtx, idx, r.Dir, res, logWriter, recorder, prog)
+	if res.Status != runstate.StatusSucceeded && opts.FailFast {
+		cancel()
+	}
+	return res
+}
+
+func skippedRepoResult(workerCtx context.Context, idx int, task RepoExecTask, recorder *runstate.Recorder) (ExecResult, bool) {
+	r := task.Repo
+	switch {
+	case task.SkipReason != "":
+		return ExecResult{Path: r.Path, Status: runstate.StatusSkipped, Error: task.SkipReason}, true
+	case r.Missing:
+		return ExecResult{Path: r.Path, Status: runstate.StatusSkipped, Error: hookReasonMissing}, true
+	case len(task.Command) == 0 || strings.TrimSpace(task.Command[0]) == "":
+		return ExecResult{Path: r.Path, Status: runstate.StatusSkipped, Error: "no command configured"}, true
+	case workerCtx.Err() != nil:
+		res := ExecResult{
+			Path:     r.Path,
+			Command:  append([]string(nil), task.Command...),
+			Status:   runstate.StatusCanceled,
+			ExitCode: -1,
+			Error:    workerCtx.Err().Error(),
+		}
+		if recorder != nil {
+			_ = recorder.MarkFinished(idx, runstate.RepoFinish{Status: res.Status, ExitCode: res.ExitCode, Error: res.Error})
+		}
+		return res, true
+	default:
+		return ExecResult{}, false
+	}
+}
+
+func finishRepoRecording(
+	workerCtx context.Context,
+	idx int,
+	repoDir string,
+	res ExecResult,
+	logWriter *runstate.SyncLogWriter,
+	recorder *runstate.Recorder,
+	prog *execProgress,
+) {
+	if logWriter != nil {
+		_, _ = io.WriteString(logWriter, formatRepoLogFooter(res))
+		_ = logWriter.Close()
+	}
+	if recorder != nil {
+		var afterHead, afterDirty string
+		if res.Status == runstate.StatusSucceeded {
+			afterHead, afterDirty = runstate.RepoFingerprint(context.WithoutCancel(workerCtx), repoDir)
+		}
+		_ = recorder.MarkFinished(idx, runstate.RepoFinish{
+			Status:      res.Status,
+			ExitCode:    res.ExitCode,
+			DurationMs:  res.DurationMs,
+			LogFile:     res.LogFile,
+			Error:       res.Error,
+			Head:        afterHead,
+			DirtyDigest: afterDirty,
+		})
+	}
+	prog.FinishRepo(res.Path, res.Status, res.ExitCode, res.DurationMs)
+	diag.Logger().Debug("exec_repo_done",
+		slog.String("repo", res.Path),
+		slog.String("status", res.Status),
+		slog.Int("exit_code", res.ExitCode),
+		slog.Int64("duration_ms", res.DurationMs),
+		slog.String("log_file", res.LogFile),
+	)
+}
+
+func classifyExecResult(workerCtx, repoCtx context.Context, opts ExecOptions, err error, res *ExecResult) {
+	if err == nil {
+		res.Status = runstate.StatusSucceeded
+		res.ExitCode = 0
+		return
+	}
+	switch {
+	case errors.Is(repoCtx.Err(), context.DeadlineExceeded):
+		res.Status = runstate.StatusTimedOut
+		res.ExitCode = -1
+		res.Error = fmt.Sprintf("command timed out after %s", opts.Timeout)
+	case errors.Is(workerCtx.Err(), context.Canceled):
+		res.Status = runstate.StatusCanceled
+		res.ExitCode = -1
+		res.Error = runstate.StatusCanceled
+	default:
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			res.ExitCode = exitErr.ExitCode()
+			if slices.Contains(opts.AllowExit, res.ExitCode) {
+				res.Status = runstate.StatusSucceeded
+				return
+			}
+		} else {
+			res.ExitCode = -1
+		}
+		res.Status = runstate.StatusFailed
+		res.Error = err.Error()
+	}
+}
+
 // RunExecTasks executes heterogeneous per-repository tasks under bounded concurrency.
 func RunExecTasks(parentCtx context.Context, tasks []RepoExecTask, opts ExecOptions) (ExecReport, error) {
 	if opts.Timeout < 0 {
@@ -183,6 +400,24 @@ func RunExecTasks(parentCtx context.Context, tasks []RepoExecTask, opts ExecOpti
 	if limit <= 0 {
 		limit = gitx.DefaultExecConcurrency()
 	}
+	kind := opts.Kind
+	if kind == "" {
+		kind = "exec"
+	}
+	sig := runstate.ComputeSignature(kind, opts.Script, opts.Command, opts.AllowExit)
+	tasks, prep, err := prepareResumeTasks(parentCtx, tasks, opts, kind, sig)
+	if err != nil {
+		return ExecReport{}, err
+	}
+
+	recorder := startRunRecorder(tasks, opts, kind, sig, limit, prep)
+	prog := newExecProgress(ProgressOptions{
+		Enabled:      opts.Progress && !opts.Stream,
+		Writer:       opts.ProgressOut,
+		Total:        countRunnableTasks(tasks),
+		CommandLabel: execProgressLabel(opts),
+	})
+	defer prog.Finish()
 
 	startedAt := time.Now()
 	ctx, cancel := context.WithCancel(parentCtx)
@@ -191,129 +426,25 @@ func RunExecTasks(parentCtx context.Context, tasks []RepoExecTask, opts ExecOpti
 	var streamMu sync.Mutex
 	env := gitx.CleanGitEnv()
 	results, _ := gitx.RunBounded(ctx, len(tasks), limit, func(workerCtx context.Context, idx int) (ExecResult, error) {
-		task := tasks[idx]
-		r := task.Repo
-		if task.SkipReason != "" {
-			return ExecResult{
-				Path:   r.Path,
-				Status: "skipped",
-				Error:  task.SkipReason,
-			}, nil
-		}
-		if r.Missing {
-			return ExecResult{
-				Path:   r.Path,
-				Status: "skipped",
-				Error:  "missing checkout",
-			}, nil
-		}
-		if len(task.Command) == 0 || strings.TrimSpace(task.Command[0]) == "" {
-			return ExecResult{
-				Path:   r.Path,
-				Status: "skipped",
-				Error:  "no command configured",
-			}, nil
-		}
-		if workerCtx.Err() != nil {
-			return ExecResult{
-				Path:     r.Path,
-				Command:  append([]string(nil), task.Command...),
-				Status:   "canceled",
-				ExitCode: -1,
-				Error:    workerCtx.Err().Error(),
-			}, nil
-		}
-
-		repoCtx := workerCtx
-		var repoCancel context.CancelFunc
-		if opts.Timeout > 0 {
-			repoCtx, repoCancel = context.WithTimeout(workerCtx, opts.Timeout)
-			defer repoCancel()
-		}
-
-		cmdStart := time.Now()
-		cmd := exec.CommandContext(repoCtx, task.Command[0], task.Command[1:]...)
-		cmd.Dir = r.Dir
-		cmd.Env = env
-		cmd.WaitDelay = time.Second
-		stdout := &limitedBuffer{limit: MaxExecOutputBytes}
-		stderr := &limitedBuffer{limit: MaxExecOutputBytes}
-		if opts.Stream {
-			outDest := opts.StreamOut
-			if outDest == nil {
-				outDest = os.Stdout
-			}
-			errDest := opts.StreamErr
-			if errDest == nil {
-				errDest = outDest
-			}
-			outStream := &prefixLineWriter{mu: &streamMu, out: outDest, prefix: r.Path}
-			errStream := &prefixLineWriter{mu: &streamMu, out: errDest, prefix: r.Path}
-			cmd.Stdout = io.MultiWriter(stdout, outStream)
-			cmd.Stderr = io.MultiWriter(stderr, errStream)
-			defer outStream.Flush()
-			defer errStream.Flush()
-		} else {
-			cmd.Stdout = stdout
-			cmd.Stderr = stderr
-		}
-
-		err := cmd.Run()
-		dur := time.Since(cmdStart).Milliseconds()
-		res := ExecResult{
-			Path:       r.Path,
-			Command:    append([]string(nil), task.Command...),
-			DurationMs: dur,
-			Stdout:     stdout.buf.String(),
-			Stderr:     stderr.buf.String(),
-			Truncated:  stdout.truncated || stderr.truncated,
-		}
-		if err == nil {
-			res.Status = "succeeded"
-			res.ExitCode = 0
-			return res, nil
-		}
-
-		switch {
-		case errors.Is(repoCtx.Err(), context.DeadlineExceeded):
-			res.Status = "timed_out"
-			res.ExitCode = -1
-			res.Error = fmt.Sprintf("command timed out after %s", opts.Timeout)
-		case errors.Is(workerCtx.Err(), context.Canceled):
-			res.Status = "canceled"
-			res.ExitCode = -1
-			res.Error = "canceled"
-		default:
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) {
-				res.ExitCode = exitErr.ExitCode()
-				if slices.Contains(opts.AllowExit, res.ExitCode) {
-					res.Status = "succeeded"
-					return res, nil
-				}
-			} else {
-				res.ExitCode = -1
-			}
-			res.Status = "failed"
-			res.Error = err.Error()
-		}
-		if opts.FailFast {
-			cancel()
-		}
-		return res, nil
+		return executeSingleRepoTask(workerCtx, idx, tasks[idx], opts, env, &streamMu, recorder, prog, cancel), nil
 	})
+	prog.Finish()
 
 	// Fill any slot skipped by RunBounded when workerCtx was already canceled before invocation.
 	for i := range results {
 		if results[i].Path == "" {
 			task := tasks[i]
 			r := task.Repo
-			if task.SkipReason != "" {
-				results[i] = ExecResult{Path: r.Path, Status: "skipped", Error: task.SkipReason}
-			} else if r.Missing {
-				results[i] = ExecResult{Path: r.Path, Status: "skipped", Error: "missing checkout"}
-			} else {
-				results[i] = ExecResult{Path: r.Path, Command: append([]string(nil), task.Command...), Status: "canceled", ExitCode: -1, Error: "canceled"}
+			switch {
+			case task.SkipReason != "":
+				results[i] = ExecResult{Path: r.Path, Status: runstate.StatusSkipped, Error: task.SkipReason}
+			case r.Missing:
+				results[i] = ExecResult{Path: r.Path, Status: runstate.StatusSkipped, Error: "missing checkout"}
+			default:
+				results[i] = ExecResult{Path: r.Path, Command: append([]string(nil), task.Command...), Status: runstate.StatusCanceled, ExitCode: -1, Error: runstate.StatusCanceled}
+				if recorder != nil {
+					_ = recorder.MarkFinished(i, runstate.RepoFinish{Status: runstate.StatusCanceled, ExitCode: -1, Error: runstate.StatusCanceled})
+				}
 			}
 		}
 	}
@@ -322,22 +453,32 @@ func RunExecTasks(parentCtx context.Context, tasks []RepoExecTask, opts ExecOpti
 		results = []ExecResult{}
 	}
 	report := ExecReport{
+		ResumedFrom: prep.resumedFrom,
+		Script:      opts.Script,
 		Command:     append([]string(nil), opts.Command...),
 		Concurrency: limit,
 		DurationMs:  time.Since(startedAt).Milliseconds(),
 		Results:     results,
 	}
+	if recorder != nil {
+		report.RunID = recorder.RunID()
+		policy := opts.Retention
+		if policy.Keep == 0 && policy.MaxAge == 0 {
+			policy = runstate.RetentionPolicy{Keep: runstate.DefaultKeepRuns, MaxAge: runstate.DefaultMaxAge}
+		}
+		_, _ = recorder.Finalize(policy)
+	}
 	for _, res := range results {
 		switch res.Status {
-		case "succeeded":
+		case runstate.StatusSucceeded:
 			report.Succeeded++
-		case "skipped":
+		case runstate.StatusSkipped:
 			report.Skipped++
-		case "failed":
+		case runstate.StatusFailed:
 			report.Failed++
-		case "canceled":
+		case runstate.StatusCanceled:
 			report.Canceled++
-		case "timed_out":
+		case runstate.StatusTimedOut:
 			report.TimedOut++
 		}
 	}
@@ -382,19 +523,33 @@ func RenderExecReport(l i18n.Language, out io.Writer, report ExecReport, asJSON 
 				}
 			}
 			if res.Truncated {
-				fmt.Fprintln(out, l.T("exec.output_truncated"))
+				if res.LogFile != "" {
+					fmt.Fprintf(out, "%s (%s)\n", l.T("exec.output_truncated"), res.LogFile)
+				} else {
+					fmt.Fprintln(out, l.T("exec.output_truncated"))
+				}
 			}
 			if res.Error != "" && res.Stderr == "" && res.Status != "succeeded" {
 				fmt.Fprintln(out, res.Error)
+			}
+			if res.Status != "succeeded" && res.LogFile != "" {
+				fmt.Fprintf(out, l.T("exec.log_file_hint"), res.LogFile)
 			}
 		}
 	} else {
 		for _, res := range report.Results {
 			if res.Status == "failed" || res.Status == "timed_out" || res.Status == "canceled" {
-				fmt.Fprintf(out, "[%s] %s: %s\n", res.Path, res.Status, res.Error)
+				if res.LogFile != "" {
+					fmt.Fprintf(out, "[%s] %s: %s (log: %s)\n", res.Path, res.Status, res.Error, res.LogFile)
+				} else {
+					fmt.Fprintf(out, "[%s] %s: %s\n", res.Path, res.Status, res.Error)
+				}
 			}
 		}
 	}
 	fmt.Fprintf(out, l.T("exec.summary"), report.Succeeded, report.Failed, report.TimedOut, report.Canceled, report.Skipped, report.Concurrency, report.DurationMs)
+	if !report.Success && report.RunID != "" {
+		fmt.Fprintf(out, l.T("exec.resume_hint"), report.RunID, report.RunID)
+	}
 	return nil
 }

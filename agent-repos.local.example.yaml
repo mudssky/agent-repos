@@ -11,6 +11,9 @@ sync:
   fetchOnStart: false
 exec:
   concurrency: auto # auto or 1-32 (default concurrency for exec / run -r)
+logs:
+  keep: 20 # number of recent exec/run histories kept (1-500)
+  maxAge: 14d # max retention age (e.g. 14d, 2w, 24h, or 0 to disable)
 ui:
   language: auto # auto, zh-CN, en
   style: dashboard # dashboard, compact, plain

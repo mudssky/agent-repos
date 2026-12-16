@@ -20,16 +20,21 @@ import (
 
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/manifest"
+	"github.com/mudssky/agent-repos/internal/runstate"
 )
 
 // LocalName is the untracked workspace-local configuration filename.
-const LocalName = "agent-repos.local.yaml"
+const (
+	LocalName     = "agent-repos.local.yaml"
+	keyLogsKeep   = "logs.keep"
+	keyLogsMaxAge = "logs.maxAge"
+)
 
 //go:embed agent-repos.local.example.yaml
 var localTemplate []byte
 
 // Keys lists all supported configuration keys for config get/set/unset.
-var Keys = []string{"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt", "sync.fetchOnStart", "exec.concurrency", "ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns"}
+var Keys = []string{"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt", "sync.fetchOnStart", "exec.concurrency", keyLogsKeep, keyLogsMaxAge, "ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns"}
 
 // Preferences maps enum preference keys to their allowed values (first value is default).
 var Preferences = map[string][]string{
@@ -56,6 +61,23 @@ func ValidatePref(key, value string) error {
 		}
 		return nil
 	}
+	if key == keyLogsKeep {
+		v := strings.TrimSpace(value)
+		if v == "" {
+			return nil
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 500 {
+			return fmt.Errorf("%s: expected integer between 1 and 500", key)
+		}
+		return nil
+	}
+	if key == keyLogsMaxAge {
+		if _, err := runstate.ParseMaxAge(value); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		return nil
+	}
 	if allowed, ok := Preferences[key]; ok && value != "" && !slices.Contains(allowed, value) {
 		return fmt.Errorf("%s: expected %s", key, strings.Join(allowed, ", "))
 	}
@@ -73,6 +95,29 @@ func ExecConcurrency(root string) int {
 		}
 	}
 	return gitx.DefaultExecConcurrency()
+}
+
+// LogRetention returns the configured retention policy for exec/run checkpoints and job logs.
+func LogRetention(root string) runstate.RetentionPolicy {
+	policy := runstate.RetentionPolicy{
+		Keep:   runstate.DefaultKeepRuns,
+		MaxAge: runstate.DefaultMaxAge,
+	}
+	values, err := Settings(root)
+	if err != nil {
+		return policy
+	}
+	if raw := strings.TrimSpace(values[keyLogsKeep]); raw != "" {
+		if n, perr := strconv.Atoi(raw); perr == nil && n >= 1 && n <= 500 {
+			policy.Keep = n
+		}
+	}
+	if raw := strings.TrimSpace(values[keyLogsMaxAge]); raw != "" {
+		if d, perr := runstate.ParseMaxAge(raw); perr == nil {
+			policy.MaxAge = d
+		}
+	}
+	return policy
 }
 
 // GlobalConfigPath resolves the user-level global configuration file path.
@@ -290,7 +335,7 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 	sections := map[string]bool{}
 	for i := 0; i < len(fields); i += 2 {
 		key, value := fields[i].Value, fields[i+1]
-		if key == "sync" || key == "exec" || key == "ui" {
+		if key == "sync" || key == "exec" || key == "logs" || key == "ui" {
 			if sections[key] || value.Kind != yaml.MappingNode {
 				return nil, nil, fmt.Errorf("%s: expected one %s mapping", file, key)
 			}
@@ -298,7 +343,7 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 			for j := 0; j < len(value.Content); j += 2 {
 				k, v := key+"."+value.Content[j].Value, value.Content[j+1]
 				_, known := Preferences[k]
-				if k == "ui.columns" || k == "exec.concurrency" {
+				if k == "ui.columns" || k == "exec.concurrency" || k == keyLogsKeep || k == keyLogsMaxAge {
 					known = true
 				}
 				if _, seen := values[k]; seen || !known || v.Kind != yaml.ScalarNode {
@@ -372,6 +417,19 @@ func Settings(root string) (map[string]string, error) {
 			}
 			if values[key] == "" {
 				values[key] = "auto"
+			}
+			continue
+		}
+		if key == keyLogsKeep || key == keyLogsMaxAge {
+			if !localExists && globalExists && globalValues[key] != "" {
+				values[key] = globalValues[key]
+			}
+			if values[key] == "" {
+				if key == keyLogsKeep {
+					values[key] = strconv.Itoa(runstate.DefaultKeepRuns)
+				} else {
+					values[key] = "14d"
+				}
 			}
 			continue
 		}
