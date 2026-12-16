@@ -6,10 +6,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 type repository struct {
+	Operation          string   `json:"operation,omitempty"`
 	Path               string   `json:"path"`
 	Kind               string   `json:"kind"`
 	Missing            bool     `json:"missing,omitempty"`
@@ -78,6 +80,9 @@ func (w *workspace) visit(r repository, init bool, depth int) error {
 		}
 		if len(w.repos) >= 1024 {
 			return errors.New("workspace exceeds 1024 repositories")
+		}
+		if !init && slices.Contains(r.ConflictFiles, c.path) {
+			continue
 		}
 		pin, err := indexPin(r.dir, c)
 		if err != nil {

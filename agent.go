@@ -37,6 +37,15 @@ func loadAgent(root, action string) (agentConfig, error) {
 	if err != nil {
 		return a, err
 	}
+	if action == "resolve" && cmd == "" {
+		commit, err := setting(root, "commitCommand")
+		if err != nil {
+			return a, err
+		}
+		if commit != "" && commit != "pi" {
+			cmd = "manual"
+		}
+	}
 	extra, err := setting(root, action+"Prompt")
 	if err != nil {
 		return a, err
@@ -103,10 +112,14 @@ func (a agentConfig) title(r repository, note string) (string, error) {
 }
 
 func showAgent(out io.Writer, root string) error {
-	a, err := loadAgent(root, "commit")
-	if err != nil {
-		return err
+	for _, item := range []struct{ name, prompt string }{{"commit", titlePrompt}, {"resolve", resolvePrompt}} {
+		a, err := loadAgent(root, item.name)
+		if err != nil {
+			return err
+		}
+		if _, err = fmt.Fprintf(out, "repos.%sCommand  %s\n%s\nrepos.%sPrompt  %s\n", item.name, a.label, item.prompt, item.name, a.prompt); err != nil {
+			return err
+		}
 	}
-	_, err = fmt.Fprintf(out, "repos.commitCommand  %s\n%s\nrepos.commitPrompt  %s\n", a.label, titlePrompt, a.prompt)
-	return err
+	return nil
 }

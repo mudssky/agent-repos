@@ -88,6 +88,9 @@ func overview(out io.Writer, w *workspace, verbose bool) error {
 			conflicts += r.Conflicts
 			state = append(state, "冲突 "+names(r.ConflictFiles))
 		}
+		if r.Operation != "" {
+			state = append(state, "进行中 "+r.Operation)
+		}
 		if r.Staged {
 			staged += len(r.StagedFiles)
 			state = append(state, "已暂存 "+names(r.StagedFiles))
@@ -107,7 +110,7 @@ func overview(out io.Writer, w *workspace, verbose bool) error {
 			behind++
 			state = append(state, fmt.Sprintf("↓%d", r.Behind))
 		}
-		if !r.Missing && !r.Staged && r.Changes == 0 && r.Conflicts == 0 {
+		if r.Operation == "" && !r.Missing && !r.Staged && r.Changes == 0 && r.Conflicts == 0 {
 			if reason := r.blocker(); reason != "" && reason != "diverged history" {
 				state = append(state, reason)
 			}
@@ -169,6 +172,21 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 		return err
 	}
 	choices := options(w.repos)
+	if choices[0].action == "prompt" {
+		for _, r := range w.repos {
+			if r.Conflicts == 0 {
+				continue
+			}
+			a, err := loadAgent(root, "resolve")
+			if err != nil {
+				return err
+			}
+			if len(a.args) > 0 {
+				choices = append([]choice{{"resolve", a.label + " 处理文本冲突并暂存"}}, choices...)
+			}
+			break
+		}
+	}
 	labels := make([]string, len(choices))
 	for i, c := range choices {
 		labels[i] = c.label
@@ -204,6 +222,18 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 			return err
 		}
 		return handoff(out, w.repos, note)
+	case "resolve":
+		note, inputErr := input("补充要求（留空使用默认提示词）")
+		if cancelled(inputErr) {
+			return nil
+		}
+		if inputErr != nil {
+			return inputErr
+		}
+		err = resolveConflicts(root, w.repos, note)
+		if err == nil {
+			fmt.Fprintln(out, "已暂存冲突处理结果，请复核后手动继续 Git 操作。")
+		}
 	case "sync":
 		err = syncRepos(w.repos)
 	case "init":

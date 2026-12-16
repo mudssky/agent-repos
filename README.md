@@ -115,7 +115,8 @@ automatic Git discovery in VS Code.
   precedence. Modules without a branch are left alone by normal sync.
   Modules marked `update=none` are skipped.
 - Updates across repositories are not atomic. After a failure, inspect
-  `status -v` before retrying. Inspect and sync commands never stage, commit or push. No database or MCP server is needed.
+  `status -v` before retrying. Inspect and sync commands never stage,
+  commit or push. No database or MCP server is needed.
 
 ## Deliver staged changes
 
@@ -162,7 +163,28 @@ git config --local repos.commitCommand manual
 git config --local repos.commitCommand pi
 ```
 
-Review staged content before using an agent. It is sent to the configured
-provider. Common sensitive paths and oversized diffs are rejected, but
+Review staged content and conflict blocks before using an agent.
+These are sent to the configured provider. Common sensitive paths and oversized diffs are rejected, but
 filename checks cannot detect secrets in ordinary files. Use `commit -m`
 to keep the diff local. Only configure commands you trust.
+
+## Conflicts take priority
+
+When the selection contains unresolved conflicts, `auto` only handles
+conflicts. It sends standard two-sided text blocks to the configured
+agent. The agent returns a JSON array with one string per block. The CLI
+preserves surrounding text, checks the source and unmerged index entries
+again and stages only the resolved paths. Review `git diff --cached` and
+continue your Git operation yourself. Other staged files stay staged.
+
+```sh
+git config --local repos.resolveCommand pi
+git config --local repos.resolvePrompt "Preserve public API compatibility"
+agent-repos auto --note "Keep both supported formats"
+```
+
+Set `repos.resolveCommand` to `manual` to disable this step, or use a
+separate JSON command array. A custom or disabled commit command also
+disables automatic conflict resolution until you configure it explicitly.
+Binary files, symlinks, gitlinks and nonstandard conflict markers require
+manual review. Use `prompt` for a read-only handoff.

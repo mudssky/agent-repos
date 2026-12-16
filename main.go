@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -84,7 +85,8 @@ func command() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if agent || action == "auto" {
+		resolve := action == "auto" && slices.ContainsFunc(repos, func(r repository) bool { return r.Conflicts > 0 })
+		if agent || (action == "auto" && !resolve) {
 			a, err := loadAgent(root, "commit")
 			if err != nil {
 				return err
@@ -95,7 +97,9 @@ func command() *cobra.Command {
 			d.agent = &a
 		}
 		if action == "auto" || action == "commit" || action == "push" || (action == "sync" && !locked) {
-			if action == "sync" {
+			if resolve {
+				err = resolveConflicts(root, repos, d.note)
+			} else if action == "sync" {
 				err = syncRepos(repos)
 			} else {
 				d.pushOnly = action == "push"
@@ -137,6 +141,9 @@ func command() *cobra.Command {
 		if asJSON {
 			return encoder.Encode(repos)
 		}
+		if resolve {
+			fmt.Fprintln(out, "已暂存冲突处理结果，请复核后手动继续 Git 操作。")
+		}
 		if action == "prompt" {
 			return handoff(out, repos, d.note)
 		}
@@ -149,7 +156,7 @@ func command() *cobra.Command {
 		{"init", "Clone missing repositories and initialize submodules from trusted manifests"},
 		{"sync", "Fetch and fast-forward clean tracking branches"},
 		{"config", "Show local agent settings without command arguments"},
-		{"auto", "Ask an agent to commit staged changes without pushing"},
+		{"auto", "Resolve text conflicts first, otherwise commit staged changes"},
 		{"commit", "Commit staged files, optionally update snapshots and push"},
 		{"push", "Push existing ahead commits, children first"},
 		{"workspace", "Print a VS Code workspace file for the workspace root"},
@@ -202,6 +209,9 @@ func display(out io.Writer, repos []repository, tree, verbose bool) error {
 			name = strings.Repeat("  ", len(parts)+1) + path.Base(name)
 		}
 		states := []string{}
+		if r.Operation != "" {
+			states = append(states, r.Operation)
+		}
 		if r.Missing {
 			states = append(states, "missing")
 		}

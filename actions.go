@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -34,6 +33,9 @@ func (d delivery) plan(repos []repository) ([]change, error) {
 	var changes []change
 	for i := len(repos) - 1; i >= 0; i-- {
 		r := repos[i]
+		if r.Operation != "" {
+			return nil, fmt.Errorf("%s: finish %s first", r.Path, r.Operation)
+		}
 		if r.Conflicts > 0 {
 			return nil, fmt.Errorf("%s: unresolved conflicts", r.Path)
 		}
@@ -75,14 +77,8 @@ func (r repository) recheck() error {
 	if current.Head != r.Head || current.Branch != r.Branch || current.Upstream != r.Upstream || current.index != r.index || current.Conflicts != 0 || current.Behind > 0 {
 		return fmt.Errorf("%s: branch or index changed; review status", r.Path)
 	}
-	dir, err := git(r.dir, "rev-parse", "--absolute-git-dir")
-	if err != nil {
-		return err
-	}
-	for _, name := range []string{"MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"} {
-		if exists(filepath.Join(dir, name)) {
-			return fmt.Errorf("%s: finish the current Git operation first", r.Path)
-		}
+	if current.Operation != "" {
+		return fmt.Errorf("%s: finish %s first", r.Path, current.Operation)
 	}
 	return nil
 }

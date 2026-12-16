@@ -16,6 +16,8 @@ func (r repository) blocker() string {
 		return "missing checkout; run init"
 	case r.Conflicts > 0:
 		return "unresolved conflicts"
+	case r.Operation != "":
+		return "finish " + r.Operation + " first"
 	case r.Staged || r.Changes > 0:
 		return "local changes"
 	case r.Target == ".":
@@ -184,7 +186,7 @@ func restorePins(dir string, depth int) error {
 				return err
 			}
 			if r.Head != pin {
-				if r.Changes > 0 || r.Conflicts > 0 || r.Staged {
+				if r.Changes > 0 || r.Conflicts > 0 || r.Staged || r.Operation != "" {
 					return fmt.Errorf("%s: refusing to replace local changes", childDir)
 				}
 				if r.Branch == "(detached)" {

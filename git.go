@@ -152,33 +152,41 @@ func (r *repository) inspect() error {
 				return err
 			}
 		case strings.HasPrefix(line, "u "):
-			r.Conflicts++
+			// Count below, including unmerged gitlinks hidden by status.
 		case line != "" && !strings.HasPrefix(line, "#"):
 			r.Changes++
 		}
 	}
 	// A changed gitlink is not a file edit. A staged pointer still blocks sync.
-	staged, err := git(r.dir, "diff", "--cached", "--raw", "--no-abbrev", "-z", "--no-renames", "--diff-filter=u", "--ignore-submodules=none")
+	staged, err := git(r.dir, "diff", "--cached", "--raw", "--no-abbrev", "-z", "--no-renames", "--ignore-submodules=none")
 	if err != nil {
 		return err
 	}
-	r.Staged = staged != ""
-	if r.Staged {
+	if staged != "" {
 		r.index = staged
 		fields := strings.Split(strings.TrimSuffix(staged, "\x00"), "\x00")
 		if len(fields)%2 != 0 {
 			return errors.New("invalid Git index output")
 		}
 		for i := 1; i < len(fields); i += 2 {
-			r.StagedFiles = append(r.StagedFiles, fields[i])
+			if strings.HasSuffix(fields[i-1], " U") {
+				r.ConflictFiles = append(r.ConflictFiles, fields[i])
+			} else {
+				r.StagedFiles = append(r.StagedFiles, fields[i])
+			}
 		}
 	}
-	if r.Conflicts > 0 {
-		files, err := git(r.dir, "diff", "--name-only", "-z", "--diff-filter=U", "--ignore-submodules=none")
-		if err != nil {
-			return err
+	r.Staged = len(r.StagedFiles) > 0
+	r.Conflicts = len(r.ConflictFiles)
+	dir, err := git(r.dir, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"} {
+		if exists(filepath.Join(dir, name)) {
+			r.Operation = name
+			break
 		}
-		r.ConflictFiles = strings.Split(strings.TrimSuffix(files, "\x00"), "\x00")
 	}
 	return nil
 }

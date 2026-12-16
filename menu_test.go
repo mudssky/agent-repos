@@ -19,7 +19,7 @@ func TestMenuPreview(t *testing.T) {
 	write(t, root, "one two", "stage")
 	mustGit(t, root, "add", "one two")
 	got := run(t, root)
-	for _, want := range []string{"只读预览", "输出冲突检查提示词（推荐）", `冲突 "data"`, `已暂存 "one two"`} {
+	for _, want := range []string{"只读预览", "输出冲突检查提示词", `冲突 "data"`, `已暂存 "one two"`} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %s in %s", want, got)
 		}
