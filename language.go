@@ -58,6 +58,7 @@ var zhCommands = map[string]string{
 	"commit":      "仅提交暂存内容，可显式更新快照或推送",
 	"push":        "推送已有的领先提交，先子仓后父仓",
 	"exec":        "在选中仓库中受控并发执行命令，按仓归拢输出",
+	"run":         "列出或执行 repos.yaml 中声明的命名脚本（默认根仓，-r 跨仓多态并发）",
 	"workspace":   "输出 VS Code 多根工作区配置",
 	"prompt":      "生成供 Agent 只读检查的提示词",
 	"update":      "检查或安装 GitHub 最新稳定版",
@@ -83,6 +84,9 @@ var zhFlags = map[string]string{
 	"concurrency":  "覆盖并发 worker 上限（1-32；默认按操作类型使用安全上限）",
 	"timeout":      "单仓命令超时时间（如 2m、30s；0 表示不限时）",
 	"fail-fast":    "首个仓库失败后取消其余未完成仓库",
+	"stream":       "按 [仓库] 前缀实时逐行流式输出（与 --json 互斥）",
+	"recursive":    "跨选中仓库受控并发执行各仓同名脚本（类似 pnpm -r）",
+	"dry-run":      "只读预演命中的仓库与命令，不实际执行",
 	"check":        "只检查更新，不安装", "help": "显示帮助",
 }
 

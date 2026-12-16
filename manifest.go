@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 
 	"go.yaml.in/yaml/v3"
@@ -26,6 +27,107 @@ type declaration struct {
 	URL      string `yaml:"url"`
 }
 
+type scriptSpec struct {
+	Desc     string
+	Shell    string
+	Args     []string
+	Scope    []string
+	Timeout  time.Duration
+	FailFast bool
+}
+
+func (s *scriptSpec) UnmarshalYAML(value *yaml.Node) error {
+	switch value.Kind {
+	case yaml.ScalarNode:
+		if value.Tag != "!!str" || strings.TrimSpace(value.Value) == "" {
+			return errors.New("script must be a non-empty string, string array, or mapping")
+		}
+		s.Shell = value.Value
+		return nil
+	case yaml.SequenceNode:
+		var args []string
+		for _, item := range value.Content {
+			if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+				return errors.New("script command array must contain strings")
+			}
+			args = append(args, item.Value)
+		}
+		if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+			return errors.New("script command array cannot be empty")
+		}
+		s.Args = args
+		return nil
+	case yaml.MappingNode:
+		seen := map[string]bool{}
+		for i := 0; i < len(value.Content); i += 2 {
+			k, v := value.Content[i].Value, value.Content[i+1]
+			if seen[k] {
+				return fmt.Errorf("duplicate script field %q", k)
+			}
+			seen[k] = true
+			switch k {
+			case "desc":
+				if v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
+					return errors.New("script desc must be a string")
+				}
+				s.Desc = v.Value
+			case "cmd":
+				switch v.Kind {
+				case yaml.ScalarNode:
+					if v.Tag != "!!str" || strings.TrimSpace(v.Value) == "" {
+						return errors.New("script cmd must be a non-empty string or string array")
+					}
+					s.Shell = v.Value
+				case yaml.SequenceNode:
+					for _, item := range v.Content {
+						if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+							return errors.New("script cmd array must contain strings")
+						}
+						s.Args = append(s.Args, item.Value)
+					}
+					if len(s.Args) == 0 || strings.TrimSpace(s.Args[0]) == "" {
+						return errors.New("script cmd array cannot be empty")
+					}
+				default:
+					return errors.New("script cmd must be a string or string array")
+				}
+			case "scope":
+				if v.Kind != yaml.SequenceNode {
+					return errors.New("script scope must be a string array")
+				}
+				for _, item := range v.Content {
+					if item.Kind != yaml.ScalarNode || item.Tag != "!!str" || strings.TrimSpace(item.Value) == "" {
+						return errors.New("script scope entries must be non-empty strings")
+					}
+					s.Scope = append(s.Scope, item.Value)
+				}
+			case "timeout":
+				if v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
+					return errors.New("script timeout must be a duration string")
+				}
+				d, err := time.ParseDuration(v.Value)
+				if err != nil || d < 0 {
+					return fmt.Errorf("invalid script timeout %q", v.Value)
+				}
+				s.Timeout = d
+			case "failFast":
+				if v.Kind != yaml.ScalarNode || v.Tag != "!!bool" {
+					return errors.New("script failFast must be a boolean")
+				}
+				s.FailFast = v.Value == "true"
+			default:
+				return fmt.Errorf("unknown script field %q", k)
+			}
+		}
+		if s.Shell == "" && len(s.Args) == 0 {
+			return errors.New("script mapping requires cmd")
+		}
+		return nil
+	default:
+		return errors.New("script must be a string, string array, or mapping")
+	}
+}
+
 type manifest struct {
 	Agent    map[string]string      `yaml:"agent"`
 	Version  int                    `yaml:"version"`
@@ -33,6 +135,7 @@ type manifest struct {
 	Remotes  map[string]string      `yaml:"remotes"`
 	Repos    map[string]declaration `yaml:"repos"`
 	Groups   map[string][]string    `yaml:"groups"`
+	Scripts  map[string]scriptSpec  `yaml:"scripts"`
 }
 
 type child struct {
@@ -68,6 +171,11 @@ func loadManifest(dir string) (manifest, error) {
 	for key := range m.Agent {
 		if key != "commitPrompt" && key != "resolvePrompt" && key != "syncPrompt" {
 			return m, fmt.Errorf("%s: %s is not a shared prompt, use repos.local.yaml for commands and model", file, key)
+		}
+	}
+	for name := range m.Scripts {
+		if strings.TrimSpace(name) == "" || strings.IndexFunc(name, unicode.IsSpace) >= 0 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			return m, fmt.Errorf("%s: invalid script name %q", file, name)
 		}
 	}
 	return m, nil

@@ -174,10 +174,41 @@ Prefix any path, glob, or `@group` with `!` to exclude it (`!.` excludes only th
 (without implicit shell string concatenation) across selected repositories using
 a conservative default worker limit (`max(2, min(NumCPU/2, 4))`, overridable
 with `-j`/`--concurrency N`). Output is grouped per repository so logs never
-interleave; missing checkouts are skipped and reported. Use `--timeout`
-(default `5m`, `0` disables), `--fail-fast`, and `--json` for per-repo exit
-codes, durations, and bounded stdout/stderr excerpts. Ambient `GIT_*` variables
-are stripped so commands execute cleanly inside each repository.
+interleave; add `--stream` for real-time `[repo]`-prefixed line streaming
+(mutually exclusive with `--json`). Missing checkouts are skipped and reported.
+Use `--timeout` (default `5m`, `0` disables), `--fail-fast`, and `--json` for
+per-repo exit codes, durations, and bounded stdout/stderr excerpts. Ambient
+`GIT_*` variables are stripped so commands execute cleanly inside each
+repository.
+
+### Workspace scripts (`run`)
+
+Declare named scripts in `repos.yaml` (ideal when a workspace root has no
+`package.json`), using a shell string, an argument array, or an object with
+`desc`, `cmd`, `scope`, `timeout`, and `failFast`:
+
+```yaml
+version: 1
+scripts:
+  check: "go test -race ./... && go vet ./..."
+  lint:
+    desc: "Run lint across product repos"
+    scope: ["@product"]
+    cmd: ["make", "lint"]
+```
+
+```sh
+agent-repos run                              # list root scripts (add -r to list across repos)
+agent-repos run check                        # run in the workspace root by default
+agent-repos run -r test --since 30d '!@docs' # run each repo's own 'test' script concurrently
+agent-repos run -r test --dry-run --json     # preview matched repos and commands without running
+agent-repos run -r test --stream             # stream prefixed lines in real time
+```
+
+Scripts never run implicitly during read-only or Git commands—only when you
+explicitly invoke `agent-repos run`. With `-r`, each selected repository runs
+its own `scripts.<name>` declaration if present (skipping repos that do not
+define it, like `pnpm -r --if-present run`). Pass extra arguments after `--`.
 
 Group patterns use slash-separated paths relative to their manifest.
 `*` matches within one path component. Select a child manifest's group

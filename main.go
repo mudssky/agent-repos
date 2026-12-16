@@ -39,7 +39,7 @@ func command() *cobra.Command {
 	var expectState []string
 	var concurrency int
 	var execTimeout time.Duration
-	var failFast bool
+	var failFast, stream, runRecursive, runDryRun bool
 	var rf repoFilter
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles bool
 	cli := &cobra.Command{Use: "agent-repos", Version: version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
@@ -78,6 +78,7 @@ func command() *cobra.Command {
 		}
 		selectors := args
 		var execCmdArgs []string
+		var runScriptName string
 		if action == "exec" {
 			dash := cmd.ArgsLenAtDash()
 			if dash < 0 || dash >= len(args) {
@@ -85,6 +86,20 @@ func command() *cobra.Command {
 			}
 			selectors = args[:dash]
 			execCmdArgs = args[dash:]
+		}
+		if action == "run" {
+			dash := cmd.ArgsLenAtDash()
+			head := args
+			if dash >= 0 {
+				head = args[:dash]
+				execCmdArgs = args[dash:]
+			}
+			if len(head) > 0 {
+				runScriptName = head[0]
+				selectors = head[1:]
+			} else {
+				selectors = nil
+			}
 		}
 		if action == "init" {
 			if err := checkout(root); err != nil {
@@ -133,6 +148,31 @@ func command() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		out := cmd.OutOrStdout()
+		if action == "run" {
+			execLimit, err := resolveConcurrency(concurrency, concurrencyChanged, defaultExecConcurrency())
+			if err != nil {
+				return err
+			}
+			return l.executeRunCommand(ctx, out, cmd.ErrOrStderr(), runRequest{
+				Root:        root,
+				Workspace:   w,
+				ScriptName:  runScriptName,
+				Selectors:   selectors,
+				ExtraArgs:   execCmdArgs,
+				Filter:      rf,
+				Recursive:   runRecursive,
+				DryRun:      runDryRun,
+				Stream:      stream,
+				AsJSON:      asJSON,
+				LocalLimit:  localLimit,
+				ExecLimit:   execLimit,
+				Timeout:     execTimeout,
+				TimeoutSet:  cmd.Flags().Changed("timeout"),
+				FailFast:    failFast,
+				FailFastSet: cmd.Flags().Changed("fail-fast"),
+			})
+		}
 		repos, err := w.selectAndFilter(ctx, selectors, rf, localLimit)
 		if err != nil {
 			return err
@@ -140,8 +180,10 @@ func command() *cobra.Command {
 		if repos == nil {
 			repos = []repository{}
 		}
-		out := cmd.OutOrStdout()
 		if action == "exec" {
+			if stream && asJSON {
+				return fmt.Errorf("--stream and --json cannot be combined")
+			}
 			execLimit, err := resolveConcurrency(concurrency, concurrencyChanged, defaultExecConcurrency())
 			if err != nil {
 				return err
@@ -151,8 +193,11 @@ func command() *cobra.Command {
 				Concurrency: execLimit,
 				Timeout:     execTimeout,
 				FailFast:    failFast,
+				Stream:      stream,
+				StreamOut:   out,
+				StreamErr:   cmd.ErrOrStderr(),
 			})
-			if renderErr := l.renderExecReport(out, rep, asJSON); renderErr != nil {
+			if renderErr := l.renderExecReport(out, rep, asJSON, stream); renderErr != nil {
 				return renderErr
 			}
 			if execErr != nil {
@@ -367,15 +412,26 @@ func command() *cobra.Command {
 		{"commit", "Commit staged files, optionally update snapshots and push"},
 		{"push", "Push existing ahead commits, children first"},
 		{"exec", "Run a command concurrently across selected repositories with a safe worker limit"},
+		{"run", "List or run named scripts declared in repos.yaml (root by default, -r across repositories)"},
 		{"workspace", "Print a VS Code workspace file for the workspace root"},
 		{"prompt", "Print a read-only handoff for a coding agent"},
 	} {
 		sub := &cobra.Command{Use: item.name + " [path|@group ...]", Short: item.desc, Args: cobra.ArbitraryArgs, RunE: run}
 		if item.name == "exec" {
 			sub.Use = "exec [path|@group ...] -- <command> [args...]"
-			sub.Example = "  agent-repos exec -- git status -s\n  agent-repos exec @product -- go test ./...\n  agent-repos exec --exact . apps/api --timeout 2m --fail-fast -- make test"
+			sub.Example = "  agent-repos exec -- git status -s\n  agent-repos exec --since 30d '!@docs' -- go test ./...\n  agent-repos exec --stream @product -- make test"
 			sub.Flags().DurationVar(&execTimeout, "timeout", defaultExecTimeout, "per-repository command timeout (0 disables timeout)")
 			sub.Flags().BoolVar(&failFast, "fail-fast", false, "cancel remaining repositories after the first failure")
+			sub.Flags().BoolVar(&stream, "stream", false, "stream output line-by-line with [repo] prefixes instead of buffering")
+		}
+		if item.name == "run" {
+			sub.Use = "run [script] [path|@group ...] [-- args...]"
+			sub.Example = "  agent-repos run\n  agent-repos run check\n  agent-repos run -r test --since 30d --stream\n  agent-repos run -r test --dry-run --json"
+			sub.Flags().BoolVarP(&runRecursive, "recursive", "r", false, "run script concurrently across selected repositories (like pnpm -r)")
+			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview target repositories and commands without executing")
+			sub.Flags().DurationVar(&execTimeout, "timeout", defaultExecTimeout, "per-repository command timeout (0 disables timeout)")
+			sub.Flags().BoolVar(&failFast, "fail-fast", false, "cancel remaining repositories after the first failure")
+			sub.Flags().BoolVar(&stream, "stream", false, "stream output line-by-line with [repo] prefixes instead of buffering")
 		}
 		if item.name == "config" {
 			sub.Use = "config [init | set KEY VALUE | unset KEY]"
