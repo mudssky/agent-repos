@@ -36,7 +36,10 @@ agent-repos menu            # open the interactive quick-action menu
 agent-repos list            # print matching repository paths (alias: ls; supports --abs)
 agent-repos doctor          # run read-only diagnostics on Git, manifests, ignore rules & config
 agent-repos tree -v         # show upstreams and skipped paths
-agent-repos init            # populate missing checkouts
+agent-repos init            # populate non-lazy checkouts (supports --template, --git-init, --scan, --include-lazy)
+agent-repos adopt --dry-run # scan unmanaged local Git repos into repos.yaml and .gitignore
+agent-repos add <url> [dir] # clone or adopt a single repository (supports --remote, --branch, --lazy)
+agent-repos mv <src> <dst>  # move or archive a manifest clone and sync repos.yaml & .gitignore (optional --drop)
 agent-repos sync --dry-run  # preview fast-forward sync without modifying repositories
 agent-repos sync            # fetch and fast-forward tracking branches
 ```
@@ -77,7 +80,9 @@ With `agent-repos menu`, choose `--style dashboard` for a workspace summary with
 repository rows, `--style compact` for totals and actions, or `--style plain`
 for a read-only preview. Use `--theme auto|light|dark|mono`. Auto uses the
 terminal palette. `NO_COLOR` disables color. Save preferences with
-`agent-repos config set ui.style compact` and `agent-repos config set ui.theme dark`.
+`agent-repos config set ui.style compact`, `agent-repos config set ui.theme dark`,
+`agent-repos config set ui.icons nerdfont` (`auto|nerdfont|unicode|ascii`), and
+`agent-repos config set ui.columns path,remote,branch,status` (`auto` or any comma-separated subset of `path,remote,source,branch,status`).
 Use j/k or arrows to move, PgUp/PgDn to scroll rows, d to print full
 diagnostics and Esc to cancel. The selected action wraps on narrow screens.
 Press ? for help, s for settings or r to refresh remote-tracking branches.
@@ -138,12 +143,18 @@ defaults:
   branch: main
 remotes:
   team: https://github.com/example
+lazy:
+  - archive/*
 repos:
   apps/api: {repo: backend}
   apps/web: {}
+  archive/old: {}
 groups:
   product: [apps/*, shared]
+  archive: [archive/*]
 ```
+
+Entries matching `lazy` path patterns (or `lazy: true` per repo) are skipped by default during `init`/`sync` and folded in `status` without triggering `missing` warnings; pass `init <path>` or `init --include-lazy` to clone on demand, and `status --all` to inspect them. Cross-directory local repositories outside the workspace root can be attached via untracked `repos.local.yaml` under `links:` (`kind: "linked"`), without touching shared `repos.yaml` or `.gitignore`.
 
 The key is the checkout path. For example, `apps/api` maps to
 `https://github.com/example/backend.git`. A checkout without an explicit

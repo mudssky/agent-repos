@@ -315,6 +315,10 @@ func buildActionPlan(action string, w *workspace, scope planScope, recommended b
 				p.Skipped = append(p.Skipped, planIssue{Path: r.Path, Reason: "lazy (not cloned)"})
 				continue
 			}
+			if r.Kind == "linked" && r.Missing {
+				p.Skipped = append(p.Skipped, planIssue{Path: r.Path, Reason: "linked repository is not cloned by init"})
+				continue
+			}
 			if r.Missing {
 				order++
 				p.Targets = append(p.Targets, planTarget{

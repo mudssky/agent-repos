@@ -66,8 +66,8 @@ func (f repoFilter) validate() error {
 	if f.Dirty && f.Clean {
 		return errors.New("--dirty and --clean cannot be combined")
 	}
-	if f.Kind != "" && f.Kind != "root" && f.Kind != "clone" && f.Kind != "submodule" {
-		return fmt.Errorf("--kind: expected root, clone, or submodule, got %q", f.Kind)
+	if f.Kind != "" && f.Kind != "root" && f.Kind != "clone" && f.Kind != "submodule" && f.Kind != "linked" {
+		return fmt.Errorf("--kind: expected root, clone, submodule, or linked, got %q", f.Kind)
 	}
 	if f.Branch != "" {
 		if _, err := path.Match(f.Branch, ""); err != nil {

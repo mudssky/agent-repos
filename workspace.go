@@ -141,15 +141,70 @@ func discoverWithConcurrency(ctx context.Context, root string, init bool, limit 
 
 func discoverWithOptions(ctx context.Context, root string, init bool, opts initOptions, limit int) (*workspace, error) {
 	w := &workspace{groups: map[string][]string{}}
+	var err error
 	if init || limit <= 1 {
 		if err := ctx.Err(); err != nil {
 			return w, err
 		}
-		err := w.visit(repository{Path: ".", Kind: "root", dir: root}, init, opts, 0)
+		err = w.visit(repository{Path: ".", Kind: "root", dir: root}, init, opts, 0)
+	} else {
+		err = w.discoverConcurrent(ctx, root, limit)
+	}
+	if err != nil {
 		return w, err
 	}
-	err := w.discoverConcurrent(ctx, root, limit)
-	return w, err
+	if err := w.appendLocalLinks(root); err != nil {
+		return w, err
+	}
+	return w, nil
+}
+
+// appendLocalLinks attaches cross-directory external repositories declared in untracked
+// repos.local.yaml. Linked repositories participate in status/sync/commit/push/exec/run
+// but never trigger parent init cloning or .gitignore writes.
+func (w *workspace) appendLocalLinks(root string) error {
+	links, err := loadLocalLinks(root)
+	if err != nil {
+		return err
+	}
+	if len(links) == 0 {
+		return nil
+	}
+	existing := map[string]bool{}
+	for _, r := range w.repos {
+		existing[r.Path] = true
+	}
+	rootManifest, _ := loadManifest(root)
+	for _, lk := range links {
+		if existing[lk.Key] {
+			return fmt.Errorf("%s: link %q conflicts with workspace repository path", localName, lk.Key)
+		}
+		if len(w.repos) >= 1024 {
+			return errors.New("workspace exceeds 1024 repositories")
+		}
+		r := repository{
+			Path:   lk.Key,
+			dir:    lk.Dir,
+			Kind:   "linked",
+			Remote: lk.Remote,
+			Target: lk.Branch,
+		}
+		if !exists(filepath.Join(lk.Dir, ".git")) {
+			r.Missing = true
+			w.repos = append(w.repos, r)
+			existing[lk.Key] = true
+			continue
+		}
+		if err := r.inspect(); err != nil {
+			return fmt.Errorf("%s (%s): %w", lk.Key, lk.Dir, err)
+		}
+		if r.Remote == "" {
+			r.Remote = rootManifest.matchRemoteAlias(r.effectiveURL())
+		}
+		w.repos = append(w.repos, r)
+		existing[lk.Key] = true
+	}
+	return nil
 }
 
 type scanEntry struct {

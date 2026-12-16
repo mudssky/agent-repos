@@ -259,6 +259,16 @@ func runDoctor(ctx context.Context, root string, localLimit int) doctorReport {
 					Summary: fmt.Sprintf("all %d discovered repositories are healthy", len(w.repos)),
 				})
 			}
+			// 检测工作区下未在 repos.yaml 或 .gitmodules 登记的本地 .git 仓库（只读提醒）。
+			if unmanaged, uerr := scanUnmanagedRepos(root); uerr == nil {
+				for _, u := range unmanaged {
+					rep.add(doctorCheck{
+						Category: "unmanaged", Status: "warn", Path: u.Path,
+						Summary: "unmanaged local Git repository not declared in repos.yaml or .gitmodules",
+						Hint:    "run 'agent-repos adopt --dry-run' to adopt it, or remove temporary checkouts",
+					})
+				}
+			}
 		}
 	}
 

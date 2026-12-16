@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -79,6 +82,131 @@ func localConfig(root string) (*yaml.Node, map[string]string, error) {
 	return readConfigFile(file, root, true)
 }
 
+// localLink describes an external local repository mounted via untracked repos.local.yaml.
+// Links are strictly local and never written to shared repos.yaml or .gitignore.
+type localLink struct {
+	Key    string // Virtual workspace-relative display/selector path (e.g. "external/other-repo")
+	Dir    string // Resolved absolute filesystem path on this machine
+	Branch string // Optional expected branch
+	Remote string // Optional remote alias/label override
+}
+
+func expandHomePath(p string) (string, error) {
+	p = strings.TrimSpace(p)
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		if p == "~" {
+			return home, nil
+		}
+		return filepath.Join(home, filepath.FromSlash(p[2:])), nil
+	}
+	return p, nil
+}
+
+func validateLinkKey(key string) error {
+	if strings.IndexFunc(key, unicode.IsControl) >= 0 || !filepath.IsLocal(key) || path.Clean(key) != key || key == "." || strings.ContainsAny(key, "\\:*?[]\x00\r\n\t") || strings.HasPrefix(key, "@") || strings.HasPrefix(key, "!") {
+		return fmt.Errorf("unsafe link key %q", key)
+	}
+	for _, part := range strings.Split(key, "/") {
+		if strings.EqualFold(part, ".git") || strings.TrimSpace(part) != part {
+			return fmt.Errorf("unsafe link key segment %q", part)
+		}
+	}
+	return nil
+}
+
+func parseLinksNode(file string, node *yaml.Node) ([]localLink, error) {
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!null" {
+		return nil, nil
+	}
+	if node.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%s: links must be a mapping", file)
+	}
+	seen := map[string]bool{}
+	var links []localLink
+	for i := 0; i < len(node.Content); i += 2 {
+		kNode, vNode := node.Content[i], node.Content[i+1]
+		key := strings.TrimSpace(kNode.Value)
+		if err := validateLinkKey(key); err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
+		if seen[key] {
+			return nil, fmt.Errorf("%s: duplicate link %q", file, key)
+		}
+		seen[key] = true
+
+		var rawPath, branch, remote string
+		switch vNode.Kind {
+		case yaml.ScalarNode:
+			if vNode.Tag != "!!str" || strings.TrimSpace(vNode.Value) == "" {
+				return nil, fmt.Errorf("%s: link %q must specify an absolute path", file, key)
+			}
+			rawPath = vNode.Value
+		case yaml.MappingNode:
+			fieldSeen := map[string]bool{}
+			for j := 0; j < len(vNode.Content); j += 2 {
+				fk, fv := vNode.Content[j].Value, vNode.Content[j+1]
+				if fieldSeen[fk] {
+					return nil, fmt.Errorf("%s: link %q duplicate field %q", file, key, fk)
+				}
+				fieldSeen[fk] = true
+				if fv.Kind != yaml.ScalarNode || fv.Tag != "!!str" {
+					return nil, fmt.Errorf("%s: link %q field %q must be a string", file, key, fk)
+				}
+				switch fk {
+				case "path":
+					rawPath = fv.Value
+				case "branch":
+					branch = strings.TrimSpace(fv.Value)
+				case "remote":
+					remote = strings.TrimSpace(fv.Value)
+				default:
+					return nil, fmt.Errorf("%s: link %q unknown field %q", file, key, fk)
+				}
+			}
+		default:
+			return nil, fmt.Errorf("%s: link %q must be a path string or mapping", file, key)
+		}
+
+		expanded, err := expandHomePath(rawPath)
+		if err != nil {
+			return nil, fmt.Errorf("%s: link %q: %w", file, key, err)
+		}
+		if !filepath.IsAbs(expanded) {
+			return nil, fmt.Errorf("%s: link %q path %q must be an absolute path", file, key, rawPath)
+		}
+		links = append(links, localLink{
+			Key:    key,
+			Dir:    filepath.Clean(expanded),
+			Branch: branch,
+			Remote: remote,
+		})
+	}
+	sort.Slice(links, func(i, j int) bool { return links[i].Key < links[j].Key })
+	return links, nil
+}
+
+// loadLocalLinks reads validated cross-directory external links from the workspace's
+// untracked repos.local.yaml. Returns nil when repos.local.yaml does not exist.
+func loadLocalLinks(root string) ([]localLink, error) {
+	file := filepath.Join(root, localName)
+	if !exists(file) {
+		return nil, nil
+	}
+	doc, _, err := localConfig(root)
+	if err != nil {
+		return nil, err
+	}
+	node := findMappingNode(doc.Content[0], "links")
+	if node == nil {
+		return nil, nil
+	}
+	return parseLinksNode(file, node)
+}
+
 func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, map[string]string, error) {
 	data := localTemplate
 	info, err := os.Lstat(file)
@@ -133,6 +261,19 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 					return nil, nil, err
 				}
 				values[k] = v.Value
+			}
+			continue
+		}
+		if key == "links" {
+			if !requireUntracked {
+				return nil, nil, fmt.Errorf("%s: links is only supported in workspace repos.local.yaml", file)
+			}
+			if sections[key] {
+				return nil, nil, fmt.Errorf("%s: duplicate key %q", file, key)
+			}
+			sections[key] = true
+			if _, err := parseLinksNode(file, value); err != nil {
+				return nil, nil, err
 			}
 			continue
 		}

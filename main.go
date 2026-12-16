@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -41,6 +40,10 @@ func command() *cobra.Command {
 	var execTimeout time.Duration
 	var failFast, stream, runRecursive, runDryRun, configGlobal, listAbs bool
 	var includeLazy, showAll, mvDrop bool
+	var initTemplate string
+	var initGitInit, initScan bool
+	var addBranch, addRemote string
+	var addLazy bool
 	var rf repoFilter
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles bool
 	cli := &cobra.Command{Use: "agent-repos", Version: version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
@@ -86,6 +89,31 @@ func command() *cobra.Command {
 				return err
 			}
 			return l.renderMoveReport(cmd.OutOrStdout(), rep, asJSON)
+		}
+		if action == "adopt" {
+			rep, err := runAdopt(root, adoptOptions{DryRun: runDryRun, Selectors: args})
+			if err != nil {
+				return err
+			}
+			return l.renderAdoptReport(cmd.OutOrStdout(), rep, asJSON)
+		}
+		if action == "add" {
+			targetPath := ""
+			if len(args) > 1 {
+				targetPath = args[1]
+			}
+			rep, err := runAddRepo(root, addRepoOptions{
+				Target: args[0],
+				Path:   targetPath,
+				Branch: addBranch,
+				Remote: addRemote,
+				Lazy:   addLazy,
+				DryRun: runDryRun,
+			})
+			if err != nil {
+				return err
+			}
+			return l.renderAddReport(cmd.OutOrStdout(), rep, asJSON)
 		}
 		if action == "doctor" {
 			concurrencyChanged := cmd.Flags().Changed("concurrency")
@@ -136,22 +164,15 @@ func command() *cobra.Command {
 			}
 		}
 		if action == "init" {
-			if err := checkout(root); err != nil {
+			if _, err := scaffoldWorkspace(root, initTemplate, cmd.Flags().Changed("template"), initGitInit); err != nil {
 				return err
 			}
-			file := filepath.Join(root, "repos.yaml")
-			if !exists(file) && !exists(filepath.Join(root, ".gitmodules")) {
-				f, err := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+			if initScan {
+				rep, err := runAdopt(root, adoptOptions{DryRun: runDryRun, Selectors: selectors})
 				if err != nil {
 					return err
 				}
-				_, err = fmt.Fprintln(f, "version: 1\nrepos: {}")
-				if closeErr := f.Close(); closeErr != nil {
-					return closeErr
-				}
-				if err != nil {
-					return err
-				}
+				return l.renderAdoptReport(cmd.OutOrStdout(), rep, asJSON)
 			}
 		}
 		if initMissing && (len(selectors) > 0 || rf.Exact || rf.hasDynamic()) {
@@ -522,7 +543,11 @@ func command() *cobra.Command {
 			folders := []map[string]string{{"path": ".", "name": "root"}}
 			for _, r := range repos {
 				if r.Path != "." && !r.Missing {
-					folders = append(folders, map[string]string{"path": r.Path, "name": r.Path})
+					folderPath := r.Path
+					if r.Kind == "linked" {
+						folderPath = r.dir
+					}
+					folders = append(folders, map[string]string{"path": folderPath, "name": r.Path})
 				}
 			}
 			return encoder.Encode(map[string]any{"folders": folders, "settings": map[string]bool{"git.autoRepositoryDetection": false, "git.detectSubmodules": false}})
@@ -554,6 +579,8 @@ func command() *cobra.Command {
 		{"menu", "Open the interactive quick-action menu for sync, commit, push, and conflicts"},
 		{"tree", "Show nested repository paths and branches"},
 		{"init", "Clone missing repositories and initialize submodules from trusted manifests"},
+		{"adopt", "Scan unmanaged local Git repositories and add them to repos.yaml and .gitignore"},
+		{"add", "Clone or adopt a single repository and record it in repos.yaml and .gitignore"},
 		{"mv", "Move or archive a manifest-declared repository and update repos.yaml and .gitignore"},
 		{"sync", "Fetch and fast-forward clean tracking branches"},
 		{"config", "Inspect or edit workspace-local settings and optional agent CLI commands"},
@@ -592,6 +619,21 @@ func command() *cobra.Command {
 			sub.Args = cobra.MaximumNArgs(3)
 			sub.Flags().BoolVar(&configGlobal, "global", false, "inspect or edit user-level global defaults (~/.config/agent-repos/config.yaml)")
 		}
+		if item.name == "adopt" {
+			sub.Use = "adopt [path ...]"
+			sub.Example = "  agent-repos adopt --dry-run\n  agent-repos adopt\n  agent-repos adopt apps tools --json"
+			sub.Args = cobra.ArbitraryArgs
+			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview repositories, remotes, groups, and .gitignore rules without writing")
+		}
+		if item.name == "add" {
+			sub.Use = "add <url|repo> [path]"
+			sub.Example = "  agent-repos add https://github.com/org/tool.git tools/tool\n  agent-repos add api apps/api --remote team --branch main\n  agent-repos add old archive/old --lazy --dry-run"
+			sub.Args = cobra.RangeArgs(1, 2)
+			sub.Flags().StringVar(&addBranch, "branch", "", "expected branch name for the added repository")
+			sub.Flags().StringVar(&addRemote, "remote", "", "remote alias from repos.yaml when passing a short repository name")
+			sub.Flags().BoolVar(&addLazy, "lazy", false, "mark the added repository as lazy (do not clone now)")
+			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview manifest and clone changes without modifying files")
+		}
 		if item.name == "mv" {
 			sub.Use = "mv <src> <dst>"
 			sub.Example = "  agent-repos mv apps/old archive/old\n  agent-repos mv apps/old archive/old --dry-run --json\n  agent-repos mv apps/old archive/old --drop"
@@ -605,12 +647,16 @@ func command() *cobra.Command {
 			sub.Args = cobra.ArbitraryArgs
 			sub.ValidArgsFunction = completeSelectors
 			sub.Flags().BoolVar(&includeLazy, "include-lazy", false, "also clone lazy/archive repositories when no selector is given")
+			sub.Flags().StringVar(&initTemplate, "template", "", "scaffold template for a new repos.yaml: minimal, workspace, hybrid-submodules, monorepo-hub")
+			sub.Flags().BoolVar(&initGitInit, "git-init", false, "initialize a Git repository if the workspace root is not yet one")
+			sub.Flags().BoolVar(&initScan, "scan", false, "scan and adopt unmanaged local Git repositories into repos.yaml (same as adopt)")
+			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview scan/adopt changes without writing (used with --scan)")
 		}
 		if item.name == "menu" || item.name == "doctor" {
 			sub.Use = item.name
 			sub.Args = cobra.NoArgs
 		}
-		if item.name != "config" && item.name != "init" && item.name != "mv" && item.name != "menu" && item.name != "doctor" {
+		if item.name != "config" && item.name != "init" && item.name != "adopt" && item.name != "add" && item.name != "mv" && item.name != "menu" && item.name != "doctor" {
 			if item.name == "run" {
 				sub.ValidArgsFunction = completeRunArgs
 			} else {
@@ -623,7 +669,7 @@ func command() *cobra.Command {
 			sub.Flags().BoolVar(&rf.Staged, "staged", false, "include only repositories with staged changes")
 			sub.Flags().BoolVar(&rf.Ahead, "ahead", false, "include only repositories ahead of upstream")
 			sub.Flags().StringVar(&rf.Branch, "branch", "", "include only repositories whose branch matches pattern (exact or glob)")
-			sub.Flags().StringVar(&rf.Kind, "kind", "", "include only repositories of kind: root, clone, submodule")
+			sub.Flags().StringVar(&rf.Kind, "kind", "", "include only repositories of kind: root, clone, submodule, linked")
 			sub.Flags().StringVar(&rf.Remote, "remote", "", "include only repositories matching remote alias or platform (e.g. github, gitea)")
 			if item.name != "sync" {
 				sub.Flags().BoolVar(&rf.Behind, "behind", false, "include only repositories behind upstream")

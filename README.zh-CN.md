@@ -38,7 +38,10 @@ agent-repos sync --help
 | 精确选中根仓或多个路径 | `agent-repos status --exact . apps/api` |
 | 排除与动态筛选（如近 30 天活跃仓） | `agent-repos status --since 30d '!@docs' --dirty` |
 | 刷新远端跟踪引用，不移动工作区 | `agent-repos status --fetch` |
-| 初始化受信任的工作区 | `agent-repos init` |
+| 初始化受信任的工作区（支持模板、按需路径与扫描） | `agent-repos init` / `init --template workspace --git-init` / `init archive/old` |
+| 扫描纳管已有本地仓库（支持 `--dry-run`） | `agent-repos adopt --dry-run` / `agent-repos init --scan` |
+| 增量克隆或纳管单个仓库 | `agent-repos add <url\|repo> [path] [--remote alias] [--lazy]` |
+| 移动或归档受管仓库（同步清单与 `.gitignore`） | `agent-repos mv apps/old archive/old [--drop]` |
 | 预演写命令影响（不改仓库不联网） | `agent-repos sync --dry-run` / `commit --dry-run` / `push --dry-run` |
 | 快进干净的同名跟踪分支 | `agent-repos sync` |
 | 仅快进已落后的干净仓库 | `agent-repos sync --behind` |
@@ -52,7 +55,9 @@ agent-repos sync --help
 
 在 `repos.yaml` 中可通过 `scripts` 声明命名脚本（支持 shell 字符串、参数数组或 `{desc, cmd, scope, timeout, failFast}` 对象），解决根仓无 `package.json` 的场景：`agent-repos run <脚本>` 默认在根仓执行一次，`agent-repos run -r <脚本> [选择器/筛选标志]` 跨选中仓库受控并发执行（子仓各自 `repos.yaml` 定义的同名脚本多态生效，未定义仓自动跳过，类似 `pnpm -r --if-present run`），支持 `--dry-run [--json]` 预演与 `-- <额外参数>` 透传；脚本仅在显式运行 `run` 时执行，只读与常规 Git 命令绝不隐式触发。
 
-所有多仓命令共用同一套筛选器：支持 `!` 前缀排除（如 `!.`、`!@docs`、`!apps/legacy`）与动态标志 `--since 30d` / `--since 2026-11-16`（按最近提交时间筛选活跃仓）、`--dirty`、`--clean`、`--staged`、`--ahead`、`--behind`（非 `sync` 命令）、`--branch <模式>`、`--kind <root|clone|submodule>`。
+所有多仓命令共用同一套筛选器：支持 `!` 前缀排除（如 `!.`、`!@docs`、`!apps/legacy`）与动态标志 `--since 30d` / `--since 2026-11-16`（按最近提交时间筛选活跃仓）、`--dirty`、`--clean`、`--staged`、`--ahead`、`--behind`（非 `sync` 命令）、`--branch <模式>`、`--kind <root|clone|submodule|linked>`、`--remote <别名或平台>`。
+
+`status` 与 `menu` TUI 支持按需定制展示列（`agent-repos config set ui.columns path,remote,branch,status` 或隐藏 `remote`/`source` 列）以及远端平台图标模式（`ui.icons`: `auto`、`nerdfont`、`unicode`、`ascii`，也支持 `AGENT_REPOS_ICONS` / `NERD_FONT=0|1` / `NO_COLOR` 降级）。
 
 子模块未配置分支时默认固定版本，`update=none` 会跳过。“快照差异”表示子模块当前提交与父仓索引中的指针不同，日常开发可以保留这种差异。本地只读扫描（默认上限 `min(NumCPU, 6)`）与远端拉取/同步预检（默认上限 `4`）均使用受控并发池并保持确定性顺序，实际写操作严格按先子后父串行执行；可用 `-j` / `--concurrency N`（1–32）显式覆盖（如 `--concurrency 1` 退回串行排错）。
 
@@ -80,14 +85,17 @@ agent-repos sync --help
 version: 1
 defaults: {remote: team, branch: main}
 remotes: {team: https://github.com/example}
+lazy: ["archive/*"]
 repos:
   apps/api: {repo: backend}
   apps/web: {}
+  archive/old: {}
 groups:
   product: ["apps/*"]
+  archive: ["archive/*"]
 ```
 
-键是相对检出路径，也可通过 `url` 指定完整地址。已由 `.gitmodules` 管理的路径无需重复声明。初始化会核对已有 clone 的 origin，并为独立子仓写入直接父仓的忽略规则。按目录或分组选取仓库，例如 `agent-repos status apps`、`agent-repos status @product`。
+键是相对检出路径，也可通过 `url` 指定完整地址。已由 `.gitmodules` 管理的路径无需重复声明。初始化会核对已有 clone 的 origin，并为独立子仓写入直接父仓的忽略规则。通过顶层 `lazy` 路径模式或单仓 `lazy: true` 声明的归档/低频仓默认不被 `init`/`sync` 拉取，也不在 `status`/`doctor` 中报 `missing`（可用 `status --all` 查看、`init <path>` 或 `init --include-lazy` 按需拉取）。跨父目录的本机外部仓库可在未跟踪的 `repos.local.yaml` 中通过 `links` 外挂（`kind: "linked"`），不写入共享 `repos.yaml` 或 `.gitignore`。按目录或分组选取仓库，例如 `agent-repos status apps`、`agent-repos status @product`。
 
 ## 提交与可选外部 Agent CLI 辅助
 

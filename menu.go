@@ -29,7 +29,7 @@ func (l language) options(repos []repository) []choice {
 		}
 		pins = pins || r.PointerChanged
 		conflict = conflict || r.Conflicts > 0
-		missing = missing || r.Missing
+		missing = missing || (r.Missing && r.Kind != "linked")
 		dirty = dirty || r.Staged || r.Changes > 0
 		blocked = blocked || r.blocker() != ""
 		tracked = tracked || r.Kind != "submodule" || r.Target != ""

@@ -16,6 +16,8 @@ func (r repository) blocker() string {
 	switch {
 	case r.isLazyUncloned():
 		return ""
+	case r.Missing && r.Kind == "linked":
+		return "linked repository path not found"
 	case r.Missing:
 		return "missing checkout; run init"
 	case r.Conflicts > 0:
