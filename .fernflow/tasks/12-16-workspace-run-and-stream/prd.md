@@ -34,13 +34,14 @@
 
 ## Acceptance Criteria
 
-- [ ] `repos.yaml` 支持字符串、参数数组和对象三种 `scripts` 声明；非法字段或空命令明确报错。
-- [ ] `agent-repos run` 无参列出可用脚本；`agent-repos run <name>` 默认在根仓执行一次；`agent-repos run <name> --dry-run [--json]` 只读预览目标仓库与命令不执行。
-- [ ] `agent-repos run -r <name> [selectors/filters...]` 支持子仓多态同名脚本与集中 `scope` 脚本，复用到 `--since`、`--dirty`、`!` 排除与保守默认安全并发上限，未声明脚本的仓库跳过并标注。
-- [ ] `agent-repos exec` 与 `agent-repos run` 支持 `--stream` 实时带 `[repo]` 前缀输出且整行不撕裂，同时保持默认归拢模式与 `--json` 回执不变。
-- [ ] 只读命令（无参概览、`status`、`plan`、`init`）绝不触发任何 `scripts` 执行。
+- [x] `repos.yaml` 支持字符串、参数数组和对象三种 `scripts` 声明；非法字段或空命令明确报错。
+- [x] `agent-repos run` 无参列出可用脚本；`agent-repos run <name>` 默认在根仓执行一次；`agent-repos run <name> --dry-run [--json]` 只读预览目标仓库与命令不执行。
+- [x] `agent-repos run -r <name> [selectors/filters...]` 支持子仓多态同名脚本与集中 `scope` 脚本，复用到 `--since`、`--dirty`、`!` 排除与保守默认安全并发上限，未声明脚本的仓库跳过并标注。
+- [x] `agent-repos exec` 与 `agent-repos run` 支持 `--stream` 实时带 `[repo]` 前缀输出且整行不撕裂，同时保持默认归拢模式与 `--json` 回执不变。
+- [x] 只读命令（无参概览、`status`、`plan`、`init`）绝不触发任何 `scripts` 执行。
 
 ## Verification
 
-- `go test -race ./...`、`go vet ./...`。
-- 集成测试覆盖：根仓脚本（字符串与数组 + 透传 `-- extra-args`）、跨仓多态脚本（Go 仓与 Node 仓各自 `repos.yaml` 定义同名 `test`，无定义仓跳过）、结合 `--since 30d !@docs` 筛选执行、`--dry-run --json` 只读预演、`--stream` 并发整行输出无竞态。
+- `go test -race ./...` 通过（38.9s），`go vet ./...` 通过，Linux/macOS/Windows 交叉编译通过。
+- 新增集成测试 `run_test.go`：`TestRunRootAndPolymorphicScriptsWithFilters`（无参列脚本、根仓字符串/数组脚本与 `-- extra-args` 透传、集中 `scope` 脚本、`-r` 跨仓多态脚本与未定义仓跳过、`--since 30d !@docs --dry-run --json` 只读预演、未知脚本报错）和 `TestStreamOutputAndInvalidScriptSchema`（`run --stream` 与 `exec --stream` 并发 `[repo]` 前缀整行流式输出、`--stream --json` 互斥校验，以及 5 类非法 `scripts` 声明拒绝）。
+- 规范：无需新增 — `repos.yaml` 的 `scripts` 声明、`run` 显式执行信任边界与 `--stream` 行为已记录在 `README.md` / `README.zh-CN.md` 并由 `run_test.go` 回归约束。
