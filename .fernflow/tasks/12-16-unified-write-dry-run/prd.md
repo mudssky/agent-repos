@@ -12,11 +12,12 @@
 
 ## Acceptance Criteria
 
-- [ ] `sync --dry-run`、`sync --behind --dry-run`、`commit --dry-run`（含 `--push`/`--snapshot`/`--sync-first`）、`push --dry-run`（含 `--sync-first`）均可输出对应动作的精确预演（文本与 `--json`）。
-- [ ] `--dry-run` 全程严格只读，不改变 `HEAD`、暂存区或远端跟踪引用。
-- [ ] 即使动作因本地改动/未暂存等受阻，`--dry-run --json` 仍返回结构化预演并清晰标出 `available: false` 与阻塞原因。
+- [x] `sync --dry-run`、`sync --behind --dry-run`、`commit --dry-run`（含 `--push`/`--snapshot`/`--sync-first`）、`push --dry-run`（含 `--sync-first`）均可输出对应动作的精确预演（文本与 `--json`）。
+- [x] `--dry-run` 全程严格只读，不改变 `HEAD`、暂存区或远端跟踪引用。
+- [x] 即使动作因本地改动/未暂存等受阻，`--dry-run --json` 仍返回结构化预演并清晰标出 `available: false` 与阻塞原因。
 
 ## Verification
 
-- `go test -race ./...`、`go vet ./...`。
-- 集成测试覆盖各类写命令 `--dry-run` 文本/JSON 预演准确性与只读不变性。
+- `go test -race ./...` 通过（40.1s），`go vet ./...` 通过。
+- 新增集成测试 `TestWriteCommandsDryRun`（`plan_test.go`）：验证 `sync --dry-run`（受阻根仓 `available: false`）、`sync --behind --dry-run`（目标 `lib`）、`commit --sync-first --push --dry-run`（`sync-commit-push` 与指纹）、`push --dry-run` 中文文本输出及只读不变性。
+- 规范：无需新增 — 均由 `plan_test.go` 与语言包完整性门禁约束。
