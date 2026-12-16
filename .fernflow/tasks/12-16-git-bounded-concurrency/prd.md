@@ -25,12 +25,13 @@
 
 ## Acceptance Criteria
 
-- [ ] `discover`（只读路径）与 `sync` 预检均通过受控 worker pool 并发执行，默认并发严格受限于分级安全上限（本地 `min(NumCPU, 6)`、远端 `4`）。
-- [ ] 支持显式指定 `--concurrency N`（含 `--concurrency 1` 串行模式），非法值（`<= 0`）明确报错。
-- [ ] 无论并发度为 `1` 还是 `N`，`status`、`tree`、`plan` 的仓库排序、`skipped` 列表、指针差异计算与错误汇总均完全一致且稳定。
-- [ ] `go test -race ./...` 无数据竞争，`sync` 写阶段仍严格遵守“先子后父”。
+- [x] `discover`（只读路径）与 `sync` 预检均通过受控 worker pool 并发执行，默认并发严格受限于分级安全上限（本地 `min(NumCPU, 6)`、远端 `4`）。
+- [x] 支持显式指定 `--concurrency N`（含 `--concurrency 1` 串行模式），非法值（`<= 0`）明确报错。
+- [x] 无论并发度为 `1` 还是 `N`，`status`、`tree`、`plan` 的仓库排序、`skipped` 列表、指针差异计算与错误汇总均完全一致且稳定。
+- [x] `go test -race ./...` 无数据竞争，`sync` 写阶段仍严格遵守“先子后父”。
 
 ## Verification
 
-- `go test -race ./...`、`go vet ./...`。
-- 补充并发竞态与并发上限验证测试（验证同时运行数不超过设定上限、多仓混合工作区下 `--concurrency 1` 与默认并发输出逐字段一致、`context` 取消可及时中止）。
+- `go test -race ./...` 通过（33.2s），`go vet ./...` 通过。
+- 新增测试 `concurrency_test.go`：`TestRunBoundedRespectsLimitAndOrder`（断言并发峰值不超过设定上限且结果按输入索引有序）、`TestRunBoundedCancellationAndValidation`（断言 `context` 取消及时中止、分级默认上限与非法 `--concurrency` 拒绝）、`TestConcurrentDiscoveryAndSyncMatchesSerial`（6 仓 + 跳过子模块混合工作区验证 `--concurrency 1` 与 `--concurrency 4` 下 `status --json` / `tree -v` / `plan --json` 逐字节一致，并发预检 + 串行先子后父同步通过）。
+- 规范：无需新增 — 分级默认安全并发上限与 `-j`/`--concurrency` 行为已记录在 `README.md` / `README.zh-CN.md` 并由 `concurrency_test.go` 回归约束。
