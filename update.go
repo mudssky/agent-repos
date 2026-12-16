@@ -24,11 +24,14 @@ const downloads = "https://github.com/mudssky/agent-repos/releases/download/"
 
 var stableTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
-func installedVersion() string {
-	if info, ok := debug.ReadBuildInfo(); ok && stableTag.MatchString(info.Main.Version) {
-		return info.Main.Version
+// Release builds set version via -ldflags. Go installs provide the module version.
+func init() {
+	if version != "dev" {
+		return
 	}
-	return "dev"
+	if info, ok := debug.ReadBuildInfo(); ok && stableTag.MatchString(info.Main.Version) {
+		version = info.Main.Version
+	}
 }
 
 type asset struct {

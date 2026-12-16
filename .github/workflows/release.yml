@@ -40,6 +40,8 @@ jobs:
           go-version: stable
       - name: Build standalone binaries and checksums
         run: bash scripts/release.sh "$GITHUB_REF_NAME"
+      - name: Verify embedded version
+        run: test "$(dist/agent-repos_linux_amd64 --version)" = "agent-repos version $GITHUB_REF_NAME"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

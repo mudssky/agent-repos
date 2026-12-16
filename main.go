@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var version = installedVersion()
+var version = "dev"
 
 func main() {
 	cli := command()
