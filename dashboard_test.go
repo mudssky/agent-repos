@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -47,5 +48,75 @@ func TestDashboardCommit(t *testing.T) {
 	m.Update(enter)
 	if m.action != "commit-push" || !m.d.push || m.d.message != "fix: 示例" || m.d.agent != nil {
 		t.Fatalf("%+v", m.d)
+	}
+}
+
+func TestMenuPreferences(t *testing.T) {
+	root := seed(t, setup(t), "root")
+	run(t, root, "config", "set", "model", "my/model")
+	cmd := command()
+	if err := cmd.PersistentFlags().Set("directory", root); err != nil {
+		t.Fatal(err)
+	}
+	m := dashboard{cmd: cmd, root: root, w: &workspace{repos: mustDiscover(t, root)}, prefs: map[string]string{}}
+	key := func(k string) { m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}) }
+	key("?")
+	if m.page != "help" {
+		t.Fatal(m.page)
+	}
+	key("?")
+	key("s")
+	key("l")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.l != "zh-CN" || m.err != nil {
+		t.Fatal(m.l, m.err)
+	}
+	key("s")
+	key("j")
+	key("l")
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	_, cfg, err := localConfig(root)
+	if err != nil || cfg["model"] != "my/model" || cfg["ui.language"] != "zh-CN" || cfg["ui.style"] != "dashboard" {
+		t.Fatal(cfg, err)
+	}
+}
+
+func TestAsyncRefresh(t *testing.T) {
+	d := setup(t)
+	remote := seed(t, d, "remote")
+	root := filepath.Join(d, "local")
+	mustGit(t, d, "clone", remote, root)
+	head := mustGit(t, root, "rev-parse", "HEAD")
+	advance(t, remote, "more")
+	m := dashboard{root: root, w: &workspace{repos: mustDiscover(t, root)}, noFetch: true, prefs: map[string]string{"sync.fetchOnStart": "true"}}
+	if m.Init() != nil {
+		t.Fatal("ignored --no-fetch")
+	}
+	for _, mode := range []string{"cancel", "refresh", "offline"} {
+		if mode == "offline" {
+			mustGit(t, root, "remote", "set-url", "origin", filepath.Join(d, "unreachable"))
+		}
+		batch := m.startRefresh()().(tea.BatchMsg)
+		m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if m.action != "" || m.page != "refresh" {
+			t.Fatal("action during refresh")
+		}
+		if mode == "cancel" {
+			m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		}
+		m.Update(batch[1]())
+		if m.err != nil || m.action != "" || m.w.refreshed != (mode == "refresh") {
+			t.Fatal(mode, m.err, m.action)
+		}
+		if mode == "refresh" {
+			if m.choices[0].action != "behind" {
+				t.Fatal(m.choices)
+			}
+		} else if m.page != "problem" {
+			t.Fatal(m.page)
+		}
+		if mustGit(t, root, "rev-parse", "HEAD") != head {
+			t.Fatal("HEAD moved")
+		}
 	}
 }

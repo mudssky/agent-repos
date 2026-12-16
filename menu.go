@@ -94,7 +94,7 @@ type summary struct {
 	pins          []string
 }
 
-func (l language) summarize(w *workspace, filenames bool) summary {
+func (l language) summarize(w *workspace, filenames, upstreams bool) summary {
 	var pins []string
 	var lines [][3]string
 	var conflicts, staged, changed, behind, ahead int
@@ -145,6 +145,9 @@ func (l language) summarize(w *workspace, filenames bool) summary {
 		if r.PointerChanged {
 			pins = append(pins, r.Path)
 		}
+		if upstreams && r.Upstream != "" {
+			state = append(state, r.Upstream)
+		}
 		if len(state) > 0 {
 			name := r.Path
 			if name == "." {
@@ -165,7 +168,7 @@ func (l language) summarize(w *workspace, filenames bool) summary {
 }
 
 func (l language) overview(out io.Writer, w *workspace, verbose bool) error {
-	s := l.summarize(w, true)
+	s := l.summarize(w, true, false)
 	fmt.Fprintf(out, "\n%s\n  %s\n", s.title, s.counts)
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	for _, row := range s.rows {
@@ -305,34 +308,15 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose, noFetch bool) 
 	if err != nil {
 		return err
 	}
+	m := &dashboard{cmd: cmd, root: root, l: l, w: w, choices: choices, verbose: verbose, noFetch: noFetch, prefs: prefs, width: 80, height: 24}
 	for _, name := range []string{"style", "theme"} {
-		value, _ := cmd.Flags().GetString(name)
-		key := "ui." + name
-		if value != "" {
-			if err := validatePref(key, value); err != nil {
-				return err
-			}
-			prefs[key] = value
+		if err := validatePref("ui."+name, m.appearance(name)); err != nil {
+			return err
 		}
 	}
-	if !interactive(cmd) || prefs["ui.style"] == "plain" {
+	if !interactive(cmd) || m.appearance("style") == "plain" {
 		return l.preview(out, w, choices, verbose, false)
 	}
-	if !noFetch && prefs["sync.fetchOnStart"] == "true" {
-		if err := refresh(w.repos); err != nil {
-			return err
-		}
-		w, err = discover(root, false)
-		if err != nil {
-			return err
-		}
-		w.refreshed = true
-		choices, err = l.recommend(root, w)
-		if err != nil {
-			return err
-		}
-	}
-	m := &dashboard{root: root, l: l, w: w, choices: choices, verbose: verbose, prefs: prefs, width: 80, height: 24}
 	if _, err = tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
 		return err
 	}
@@ -342,16 +326,8 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose, noFetch bool) 
 	action := m.action
 	w, l = m.w, m.l
 	switch action {
-	case "refresh":
-		if err := refresh(w.repos); err != nil {
-			return err
-		}
-		next, err := discover(root, false)
-		if err != nil {
-			return err
-		}
-		next.refreshed = true
-		return menu(cmd, root, next, verbose, true)
+	case "plain":
+		return l.preview(out, w, m.choices, verbose, false)
 	case "", "quit":
 		return nil
 	case "details":

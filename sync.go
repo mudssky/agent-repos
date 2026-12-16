@@ -216,7 +216,11 @@ func canRefresh(r repository) bool {
 
 // Fetch independent tracking refs without moving worktrees or blocking on a password prompt.
 func refresh(repos []repository) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	return refreshContext(context.Background(), repos)
+}
+
+func refreshContext(parent context.Context, repos []repository) error {
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
 	slots := make(chan struct{}, 4)
 	var wg sync.WaitGroup

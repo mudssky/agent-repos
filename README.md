@@ -62,6 +62,10 @@ preview. Use `--theme auto|light|dark|mono`. Auto uses the terminal palette.
 `agent-repos config set ui.style compact` and `agent-repos config set ui.theme dark`.
 Use j/k or arrows to move, PgUp/PgDn to scroll rows, d to print full
 diagnostics and Esc to cancel. The selected action wraps on narrow screens.
+Press ? for help, s for settings or r to refresh remote-tracking branches.
+In settings, use ↑↓ to pick a row, ←→ to change its value and Enter to save
+that row in `repos.local.yaml`. Command-line overrides stay in effect.
+After cancelling a refresh, review local state as some refs may have updated.
 
 ## Non-interactive use
 
@@ -282,7 +286,8 @@ agent-repos update --check
 agent-repos update
 ```
 
-The interactive menu checks GitHub for a stable release once per day.
+The interactive menu checks GitHub for a stable release in the background
+after a successful remote refresh, caching the result for one day.
 Set `AGENT_REPOS_UPDATE_CHECK=0` to disable automatic checks. Scripts and
 development builds skip automatic checks. Nothing is installed until you
 run `update`. It verifies the size and SHA-256 from GitHub before replacing

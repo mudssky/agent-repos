@@ -38,6 +38,8 @@ agent-repos sync --help
 
 用 `--style dashboard` 查看分仓明细和推荐操作，`--style compact` 只看汇总和操作，`--style plain` 输出只读预览。`--theme` 支持 `auto`（终端配色）、`light`、`dark` 和 `mono`。设置 `NO_COLOR` 可关闭颜色。方向键或 j/k 移动，PgUp/PgDn 滚动仓库列表，d 输出完整诊断，Esc 取消。
 
+菜单里按 ? 打开帮助，s 打开设置，r 异步刷新。设置页用 ↑↓ 选择一行，←→ 切换值，回车将当前项保存到 `repos.local.yaml`。本次命令行参数仍优先。按 Esc 中止刷新后会重新扫描本地状态，已更新的跟踪引用会保留。
+
 可通过 `agent-repos config set ui.style compact` 和 `agent-repos config set ui.theme dark` 保存偏好。
 
 ## Agent 非交互操作
@@ -86,5 +88,7 @@ agent-repos push
 提交只包含暂存内容。仅在明确选择 `--snapshot` 时额外记录变化的子仓指针。`--push` 会推送所选仓库中已有和新增的领先提交，先子后父。跨仓操作无法保证原子性，失败后先用 `status -v` 复查。
 
 ## 更新
+
+正式版交互菜单成功刷新远端后会在后台检查更新，结果缓存一天。设置 `AGENT_REPOS_UPDATE_CHECK=0` 可关闭自动检查。
 
 `agent-repos --version` 显示版本，`agent-repos update --check` 只检查更新。`agent-repos update` 下载并校验 GitHub 稳定版，在原命令旁保留 `.previous` 备份。使用包管理器安装时，通过原包管理器升级。
