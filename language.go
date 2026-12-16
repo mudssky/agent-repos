@@ -69,7 +69,8 @@ var zhFlags = map[string]string{
 	"lang":  "界面语言，可选 auto、zh-CN、en", "no-fetch": "跳过自动刷新和版本检查", "version": "显示版本",
 	"note": "本次额外的 Agent 要求", "agent": "调用已配置的 commitCommand 根据各仓暂存差异生成提交说明", "message": "手动提交说明",
 	"push": "提交后推送全部选中仓库的领先提交", "snapshot": "在选中的父仓记录子模块指针变化", "sync-first": "提交前先快进其他干净的落后仓库",
-	"fetch": "先刷新 origin 跟踪分支，再显示状态", "init": "同步前先初始化缺失仓库", "locked": "按父仓索引恢复子模块版本，不拉取分支",
+	"fetch": "先刷新 origin 跟踪分支，再显示状态", "init": "同步前先初始化缺失仓库", "locked": "按父仓索引恢复子模块版本，不拉取分支", "behind": "仅快进已落后的干净跟踪分支",
+	"exact": "精确匹配仓库路径，不递归选中子仓", "files": "包含未暂存和未跟踪文件路径",
 	"check": "只检查更新，不安装", "help": "显示帮助",
 }
 
@@ -84,7 +85,7 @@ func installHelp(root *cobra.Command) {
 		cmd.InitDefaultHelpFlag()
 		fmt.Fprintln(out, zhCommands[cmd.Name()])
 		fmt.Fprintln(out, "\n用法")
-		fmt.Fprintln(out, " ", strings.NewReplacer("[flags]", "[选项]", "[path|@group]", "[路径|@分组]").Replace(cmd.UseLine()))
+		fmt.Fprintln(out, " ", strings.NewReplacer("[flags]", "[选项]", "[path|@group ...]", "[路径|@分组 ...]", "[path|@group]", "[路径|@分组]").Replace(cmd.UseLine()))
 		if cmd.HasAvailableSubCommands() {
 			fmt.Fprintln(out, " ", cmd.CommandPath(), "[命令] [选项]\n\n可用命令")
 			for _, sub := range cmd.Commands() {

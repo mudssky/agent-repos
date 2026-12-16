@@ -305,3 +305,82 @@ func TestLocalSubmoduleBranchAndDetachedParent(t *testing.T) {
 		t.Fatalf("cannot infer a branch: %v %v", w, err)
 	}
 }
+
+func TestMultiSelectorsExactAndFiles(t *testing.T) {
+	d := setup(t)
+	root := seed(t, d, "root")
+	app := seed(t, d, "app")
+	sdk := seed(t, d, "sdk")
+	extra := seed(t, d, "extra")
+	write(t, app, "repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  libs/sdk: {url: %q, branch: main}\n", sdk))
+	mustGit(t, app, "add", "repos.yaml")
+	mustGit(t, app, "commit", "-qm", "manifest")
+	write(t, root, "repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  app: {url: %q, branch: main}\n  extra: {url: %q, branch: main}\ngroups:\n  edge: ['extra']\n", app, extra))
+	run(t, root, "init")
+	mustGit(t, root, "add", "repos.yaml", ".gitignore")
+	mustGit(t, root, "commit", "-qm", "workspace")
+
+	// Multi-path + group selection preserves discovery order and deduplicates.
+	var repos []repository
+	if err := json.Unmarshal([]byte(run(t, root, "status", "@edge", "app/libs/sdk", "extra", "--json")), &repos); err != nil {
+		t.Fatal(err)
+	}
+	if len(repos) != 2 || repos[0].Path != "app/libs/sdk" || repos[1].Path != "extra" {
+		t.Fatalf("unexpected multi-selector result: %+v", repos)
+	}
+
+	// Exact root '.' selects only root, not children.
+	repos = nil
+	if err := json.Unmarshal([]byte(run(t, root, "status", "--exact", ".", "--json")), &repos); err != nil {
+		t.Fatal(err)
+	}
+	if len(repos) != 1 || repos[0].Path != "." {
+		t.Fatalf("expected only root with --exact ., got %+v", repos)
+	}
+
+	// Exact intermediate parent selects only 'app', excluding 'app/libs/sdk'.
+	repos = nil
+	if err := json.Unmarshal([]byte(run(t, root, "status", "--exact", "app", "--json")), &repos); err != nil {
+		t.Fatal(err)
+	}
+	if len(repos) != 1 || repos[0].Path != "app" {
+		t.Fatalf("expected only app with --exact app, got %+v", repos)
+	}
+
+	// --exact with no selectors or an unmatched selector in a list fails cleanly.
+	for _, bad := range [][]string{{"status", "--exact"}, {"status", "extra", "missing/repo"}} {
+		cmd := command()
+		cmd.SetArgs(append([]string{"-C", root}, bad...))
+		if err := cmd.Execute(); err == nil {
+			t.Fatalf("expected error for %v", bad)
+		}
+	}
+
+	// Exact commit on '.' does not commit staged changes in child repos.
+	stage(t, root, "data", "root-only")
+	stage(t, filepath.Join(root, "extra"), "data", "child-staged")
+	run(t, root, "commit", "--exact", ".", "-m", "root only")
+	if mustGit(t, root, "show", "HEAD:data") != "root-only" {
+		t.Fatal("root did not commit")
+	}
+	if mustGit(t, filepath.Join(root, "extra"), "show", "HEAD:data") == "child-staged" {
+		t.Fatal("exact root commit leaked into child")
+	}
+
+	// Unstaged and untracked files are omitted by default and included with --files.
+	write(t, root, "data", "unstaged edit")
+	write(t, root, "new file.txt", "untracked")
+	if got := run(t, root, "status", "--exact", ".", "--json"); strings.Contains(got, "unstagedFiles") || strings.Contains(got, "untrackedFiles") {
+		t.Fatalf("default json should omit file lists: %s", got)
+	}
+	repos = nil
+	if err := json.Unmarshal([]byte(run(t, root, "status", "--exact", ".", "--files", "--json")), &repos); err != nil {
+		t.Fatal(err)
+	}
+	if len(repos) != 1 || len(repos[0].UnstagedFiles) != 1 || repos[0].UnstagedFiles[0] != "data" || len(repos[0].UntrackedFiles) != 1 || repos[0].UntrackedFiles[0] != "new file.txt" {
+		t.Fatalf("unexpected --files output: %+v", repos)
+	}
+	if text := run(t, root, "--files"); !strings.Contains(text, `"new file.txt"`) || !strings.Contains(text, `"data"`) {
+		t.Fatalf("missing file names in overview --files: %s", text)
+	}
+}

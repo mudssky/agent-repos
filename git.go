@@ -145,26 +145,45 @@ func (r *repository) inspect() error {
 	if err := checkOrigin(r.dir, r.url); err != nil {
 		return err
 	}
-	data, err := git(r.dir, "status", "--branch", "--ahead-behind", "--porcelain=v2", "--ignore-submodules=all", "-unormal")
+	data, err := git(r.dir, "status", "--branch", "--ahead-behind", "--porcelain=v2", "--ignore-submodules=all", "-unormal", "-z")
 	if err != nil {
 		return err
 	}
-	for _, line := range strings.Split(data, "\n") {
-		switch {
-		case strings.HasPrefix(line, "# branch.head "):
-			r.Branch = strings.TrimPrefix(line, "# branch.head ")
-		case strings.HasPrefix(line, "# branch.oid "):
-			r.Head = strings.TrimPrefix(line, "# branch.oid ")
-		case strings.HasPrefix(line, "# branch.upstream "):
-			r.Upstream = strings.TrimPrefix(line, "# branch.upstream ")
-		case strings.HasPrefix(line, "# branch.ab "):
-			if _, err := fmt.Sscanf(line, "# branch.ab +%d -%d", &r.Ahead, &r.Behind); err != nil {
-				return err
+	if data != "" {
+		records := strings.Split(strings.TrimSuffix(data, "\x00"), "\x00")
+		for i := 0; i < len(records); i++ {
+			line := records[i]
+			switch {
+			case strings.HasPrefix(line, "# branch.head "):
+				r.Branch = strings.TrimPrefix(line, "# branch.head ")
+			case strings.HasPrefix(line, "# branch.oid "):
+				r.Head = strings.TrimPrefix(line, "# branch.oid ")
+			case strings.HasPrefix(line, "# branch.upstream "):
+				r.Upstream = strings.TrimPrefix(line, "# branch.upstream ")
+			case strings.HasPrefix(line, "# branch.ab "):
+				if _, err := fmt.Sscanf(line, "# branch.ab +%d -%d", &r.Ahead, &r.Behind); err != nil {
+					return err
+				}
+			case strings.HasPrefix(line, "u "):
+				// Count below, including unmerged gitlinks hidden by status.
+			case strings.HasPrefix(line, "1 "):
+				r.Changes++
+				if parts := strings.SplitN(line, " ", 9); len(parts) == 9 && len(parts[1]) == 2 && parts[1][1] != '.' {
+					r.unstaged = append(r.unstaged, parts[8])
+				}
+			case strings.HasPrefix(line, "2 "):
+				r.Changes++
+				if parts := strings.SplitN(line, " ", 10); len(parts) == 10 && len(parts[1]) == 2 && parts[1][1] != '.' {
+					r.unstaged = append(r.unstaged, parts[9])
+				}
+				// Porcelain v2 -z follows rename/copy entries with a NUL-terminated origPath.
+				i++
+			case strings.HasPrefix(line, "? "):
+				r.Changes++
+				r.untracked = append(r.untracked, strings.TrimPrefix(line, "? "))
+			case line != "" && !strings.HasPrefix(line, "#"):
+				r.Changes++
 			}
-		case strings.HasPrefix(line, "u "):
-			// Count below, including unmerged gitlinks hidden by status.
-		case line != "" && !strings.HasPrefix(line, "#"):
-			r.Changes++
 		}
 	}
 	// A changed gitlink is not a file edit. A staged pointer still blocks sync.

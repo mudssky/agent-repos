@@ -151,10 +151,14 @@ file exists, `init` creates an empty `repos.yaml`.
 ## Focus on a subset
 
 ```sh
-agent-repos status apps             # all checkouts under apps/
-agent-repos status @product --json  # structured local status
-agent-repos sync apps/api           # only this subtree
-agent-repos prompt @product         # read-only handoff for an agent
+agent-repos status apps                        # all checkouts under apps/
+agent-repos status --exact .                   # root repository only, without children
+agent-repos status apps/api libs/core          # combine multiple paths or @groups
+agent-repos status @product --files --json     # include unstaged and untracked file paths
+agent-repos sync --behind                      # fast-forward only clean checkouts that are behind
+agent-repos sync apps/api                      # only this subtree
+agent-repos push --sync-first @product         # fast-forward other clean behind checkouts, then push
+agent-repos prompt @product                    # read-only handoff for an agent
 agent-repos workspace @product > product.code-workspace
 ```
 

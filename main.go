@@ -32,10 +32,11 @@ func command() *cobra.Command {
 	var dir string
 	var d delivery
 	var agent bool
-	var verbose, asJSON, locked, initMissing, fetch, noFetch bool
+	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, exact, showFiles bool
 	cli := &cobra.Command{Use: "agent-repos", Version: version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.CompletionOptions.DisableDefaultCmd = true
 	cli.Flags().Bool("version", false, "print version")
+	cli.Flags().BoolVar(&showFiles, "files", false, "include unstaged and untracked file paths")
 	cli.AddCommand(updateCommand())
 	flags := cli.PersistentFlags()
 	flags.Bool("plain", false, "disable the interactive menu and automatic checks")
@@ -62,10 +63,7 @@ func command() *cobra.Command {
 		if action == "config" {
 			return l.configure(cmd.OutOrStdout(), root, args, asJSON)
 		}
-		selector := ""
-		if len(args) > 0 {
-			selector = args[0]
-		}
+		selectors := args
 		if action == "init" {
 			if err := checkout(root); err != nil {
 				return err
@@ -85,11 +83,11 @@ func command() *cobra.Command {
 				}
 			}
 		}
-		if initMissing && selector != "" {
+		if initMissing && (len(selectors) > 0 || exact) {
 			return fmt.Errorf("sync --init requires the whole workspace")
 		}
 		if locked {
-			if selector != "" {
+			if len(selectors) > 0 || exact {
 				return fmt.Errorf("sync --locked operates on all submodules; omit the selector")
 			}
 			if err := restorePins(root, 0); err != nil {
@@ -100,7 +98,7 @@ func command() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		repos, err := w.selectRepos(selector)
+		repos, err := w.selectRepos(selectors, exact)
 		if err != nil {
 			return err
 		}
@@ -113,7 +111,7 @@ func command() *cobra.Command {
 				return err
 			}
 			w.refreshed = true
-			repos, err = w.selectRepos(selector)
+			repos, err = w.selectRepos(selectors, exact)
 			if err != nil {
 				return err
 			}
@@ -133,7 +131,11 @@ func command() *cobra.Command {
 			if resolve {
 				err = resolveConflicts(root, repos, d.note)
 			} else if action == "sync" {
-				err = syncRepos(repos)
+				if behindOnly {
+					err = syncBehind(repos)
+				} else {
+					err = syncRepos(repos)
+				}
 			} else {
 				d.pushOnly = action == "push"
 				d.push = d.push || d.pushOnly
@@ -146,10 +148,14 @@ func command() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			repos, err = w.selectRepos(selector)
+			repos, err = w.selectRepos(selectors, exact)
 			if err != nil {
 				return err
 			}
+		}
+		if showFiles {
+			repos = withFiles(repos)
+			w.repos = withFiles(w.repos)
 		}
 		out := cmd.OutOrStdout()
 		if action == cli.Name() && !asJSON {
@@ -159,15 +165,16 @@ func command() *cobra.Command {
 			return menu(cmd, root, w, verbose, noFetch)
 		}
 		if action == "plan" {
+			whole := isWholeWorkspace(selectors, exact)
 			scope := &workspace{repos: repos}
-			if selector == "" || selector == "." {
+			if whole {
 				scope.skipped = w.skipped
 			}
 			choices, err := l.recommend(root, scope, false)
 			if err != nil {
 				return err
 			}
-			if selector != "" && selector != "." {
+			if !whole {
 				// Initialization is workspace-wide, even if only one checkout is missing.
 				choices = slices.DeleteFunc(choices, func(c choice) bool { return c.action == "init" || c.action == "init-sync" })
 			}
@@ -215,7 +222,7 @@ func command() *cobra.Command {
 		{"workspace", "Print a VS Code workspace file for the workspace root"},
 		{"prompt", "Print a read-only handoff for a coding agent"},
 	} {
-		sub := &cobra.Command{Use: item.name + " [path|@group]", Short: item.desc, Args: cobra.MaximumNArgs(1), RunE: run}
+		sub := &cobra.Command{Use: item.name + " [path|@group ...]", Short: item.desc, Args: cobra.ArbitraryArgs, RunE: run}
 		if item.name == "config" {
 			sub.Use = "config [init | set KEY VALUE | unset KEY]"
 			sub.Example = "  agent-repos config init\n  agent-repos config set ui.language zh-CN\n  agent-repos config set commitCommand '[\"claude\",\"-p\"]'"
@@ -224,6 +231,12 @@ func command() *cobra.Command {
 		if item.name == "init" || item.name == "menu" {
 			sub.Use = item.name
 			sub.Args = cobra.NoArgs
+		}
+		if item.name != "config" && item.name != "init" && item.name != "menu" {
+			sub.Flags().BoolVar(&exact, "exact", false, "match exact repository paths without descending into children")
+		}
+		if item.name == "status" || item.name == "plan" || item.name == "tree" {
+			sub.Flags().BoolVar(&showFiles, "files", false, "include unstaged and untracked file paths")
 		}
 		if item.name == "menu" {
 			sub.Flags().String("style", "", "menu style: dashboard, compact, plain")
@@ -241,13 +254,17 @@ func command() *cobra.Command {
 			sub.Flags().BoolVar(&d.snapshot, "snapshot", false, "record changed submodule pointers in selected parents")
 			sub.Flags().BoolVar(&d.syncFirst, "sync-first", false, "fast-forward other clean behind checkouts first")
 		}
+		if item.name == "push" {
+			sub.Flags().BoolVar(&d.syncFirst, "sync-first", false, "fast-forward other clean behind checkouts first")
+		}
 		if item.name == "status" {
 			sub.Flags().BoolVar(&fetch, "fetch", false, "refresh origin tracking branches before reporting status")
 		}
 		if item.name == "sync" {
 			sub.Flags().BoolVar(&initMissing, "init", false, "initialize missing checkouts before syncing")
 			sub.Flags().BoolVar(&locked, "locked", false, "restore submodules to indexed commits, without pulling branches")
-			sub.MarkFlagsMutuallyExclusive("init", "locked")
+			sub.Flags().BoolVar(&behindOnly, "behind", false, "fast-forward only clean tracking branches that are already behind")
+			sub.MarkFlagsMutuallyExclusive("init", "locked", "behind")
 		}
 		cli.AddCommand(sub)
 	}
@@ -293,6 +310,12 @@ func (l language) display(out io.Writer, repos []repository, tree, verbose bool)
 		}
 		if r.Staged {
 			states = append(states, l.text("staged", "已暂存"))
+		}
+		if len(r.UnstagedFiles) > 0 {
+			states = append(states, l.text("unstaged ", "未暂存 ")+names(r.UnstagedFiles))
+		}
+		if len(r.UntrackedFiles) > 0 {
+			states = append(states, l.text("untracked ", "未跟踪 ")+names(r.UntrackedFiles))
 		}
 		if r.Ahead > 0 {
 			states = append(states, fmt.Sprintf("↑%d", r.Ahead))

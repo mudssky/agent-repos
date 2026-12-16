@@ -126,6 +126,12 @@ func (l language) summarize(w *workspace, filenames, upstreams bool) summary {
 			changed++
 			state = append(state, fmt.Sprintf(l.text("%d changed", "%d 项改动"), r.Changes))
 		}
+		if filenames && len(r.UnstagedFiles) > 0 {
+			state = append(state, l.text("unstaged ", "未暂存 ")+names(r.UnstagedFiles))
+		}
+		if filenames && len(r.UntrackedFiles) > 0 {
+			state = append(state, l.text("untracked ", "未跟踪 ")+names(r.UntrackedFiles))
+		}
 		if r.Ahead > 0 && r.Behind > 0 {
 			state = append(state, l.text("diverged", "已分叉"))
 		}

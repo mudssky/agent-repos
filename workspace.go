@@ -23,10 +23,14 @@ type repository struct {
 	Behind             int      `json:"behind"`
 	Changes            int      `json:"changes"`
 	StagedFiles        []string `json:"stagedFiles,omitempty"`
+	UnstagedFiles      []string `json:"unstagedFiles,omitempty"`
+	UntrackedFiles     []string `json:"untrackedFiles,omitempty"`
 	ConflictFiles      []string `json:"conflictFiles,omitempty"`
 	Staged             bool     `json:"staged"`
 	Conflicts          int      `json:"conflicts"`
 	PointerChanged     bool     `json:"pointerChanged,omitempty"`
+	unstaged           []string
+	untracked          []string
 	dir, url           string
 	parent, rel, index string
 }
@@ -202,29 +206,80 @@ func ignoreClone(parent, rel string) error {
 	return errors.Join(writeErr, f.Close())
 }
 
-func (w *workspace) selectRepos(filter string) ([]repository, error) {
-	if filter == "" || filter == "." {
+func withFiles(repos []repository) []repository {
+	out := make([]repository, len(repos))
+	for i, r := range repos {
+		r.UnstagedFiles = append([]string(nil), r.unstaged...)
+		r.UntrackedFiles = append([]string(nil), r.untracked...)
+		out[i] = r
+	}
+	return out
+}
+
+func normalizeSelector(filter string) string {
+	if filter == "" || strings.HasPrefix(filter, "@") {
+		return filter
+	}
+	cleaned := strings.TrimSuffix(filter, "/")
+	if cleaned == "" || cleaned == "." || cleaned == "./" {
+		return "."
+	}
+	return strings.TrimPrefix(cleaned, "./")
+}
+
+func isWholeWorkspace(filters []string, exact bool) bool {
+	if exact {
+		return false
+	}
+	if len(filters) == 0 {
+		return true
+	}
+	return len(filters) == 1 && (filters[0] == "" || normalizeSelector(filters[0]) == ".")
+}
+
+func (w *workspace) selectRepos(filters []string, exact bool) ([]repository, error) {
+	if exact && len(filters) == 0 {
+		return nil, errors.New("--exact requires at least one selector")
+	}
+	if isWholeWorkspace(filters, exact) {
 		return w.repos, nil
 	}
-	patterns := []string{filter}
-	if strings.HasPrefix(filter, "@") {
-		patterns = w.groups[filter[1:]]
+	selected := map[string]bool{}
+	for _, raw := range filters {
+		filter := normalizeSelector(raw)
+		if !exact && (filter == "" || filter == ".") {
+			for _, r := range w.repos {
+				selected[r.Path] = true
+			}
+			continue
+		}
+		patterns := []string{filter}
+		if strings.HasPrefix(filter, "@") {
+			patterns = w.groups[filter[1:]]
+		}
+		matched := false
+		for _, r := range w.repos {
+			for _, p := range patterns {
+				hit, err := path.Match(p, r.Path)
+				if err != nil {
+					return nil, err
+				}
+				if hit || (!exact && strings.HasPrefix(r.Path, p+"/")) {
+					selected[r.Path] = true
+					matched = true
+					break
+				}
+			}
+		}
+		if !matched {
+			return nil, fmt.Errorf("no repositories match %q", raw)
+		}
 	}
 	var out []repository
 	for _, r := range w.repos {
-		for _, p := range patterns {
-			hit, err := path.Match(p, r.Path)
-			if err != nil {
-				return nil, err
-			}
-			if hit || strings.HasPrefix(r.Path, p+"/") {
-				out = append(out, r)
-				break
-			}
+		if selected[r.Path] {
+			out = append(out, r)
 		}
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("no repositories match %q", filter)
 	}
 	return out, nil
 }

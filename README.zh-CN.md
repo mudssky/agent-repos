@@ -31,9 +31,12 @@ agent-repos sync --help
 | 本地只读工作区概览 | `agent-repos` |
 | 打开交互快捷操作菜单 | `agent-repos menu` |
 | 仅查看本地状态表 | `agent-repos status` |
+| 按需列出未暂存与未跟踪文件 | `agent-repos status --files --json` |
+| 精确选中根仓或多个路径 | `agent-repos status --exact . apps/api` |
 | 刷新远端跟踪引用，不移动工作区 | `agent-repos status --fetch` |
 | 初始化受信任的工作区 | `agent-repos init` |
 | 快进干净的同名跟踪分支 | `agent-repos sync` |
+| 仅快进已落后的干净仓库 | `agent-repos sync --behind` |
 | 先初始化，再同步 | `agent-repos sync --init` |
 | 按父仓索引恢复子模块 | `agent-repos sync --locked` |
 | 导出 VS Code 多根工作区 | `agent-repos workspace > product.code-workspace` |
