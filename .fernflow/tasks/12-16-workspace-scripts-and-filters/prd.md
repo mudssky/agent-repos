@@ -28,6 +28,13 @@
 
 ## Integration Acceptance
 
-- [ ] 2 个子任务全部独立验收完成。
-- [ ] 在多语言混合工作区（根仓无 `package.json`，含 Go/Node/跳过/老旧不活跃子仓）端到端验证：`status --since 30d !@docs` 预览命中仓 → `run -r test --since 30d --dry-run --json` 预演多态命令 → `run -r test --since 30d --stream` 与默认 `--json` 并发执行 → 根仓 `run check` 正常运行。
-- [ ] `go test -race ./...`、`go vet ./...` 与跨平台编译通过，中英文文档与帮助同步。
+- [x] 2 个子任务全部独立验收完成。
+- [x] 在多语言混合工作区（根仓无 `package.json`，含 Go/Node/跳过/老旧不活跃子仓）端到端验证：`status --since 30d !@docs` 预览命中仓 → `run -r test --since 30d --dry-run --json` 预演多态命令 → `run -r test --since 30d --stream` 与默认 `--json` 并发执行 → 根仓 `run check` 正常运行。
+- [x] `go test -race ./...`、`go vet ./...` 与跨平台编译通过，中英文文档与帮助同步。
+
+## Verification
+
+- 两个子任务均已独立验收并本地提交（`dfd5ffe`、`01c669e`）。
+- 端到端混合工作区实测（`PARENT_E2E_OK`）：在无 `package.json` 的根仓 + 4 个子仓（2 天前 Go 仓、5 天前 Node 仓、60 天前老旧仓、1 天前无脚本 docs 仓）依次验证 `status --since 30d !@docs --json`、`run -r test --since 30d !@docs --dry-run --json`、`run -r test --since 30d !@docs --stream` 和根仓 `run check --json`。
+- 全量 `go test -race ./...`（38.9s）、`go vet ./...` 与 `linux/amd64`、`darwin/arm64`、`windows/amd64` 交叉编译通过。
+- 规范：无需新增 — 动态仓库筛选与 `repos.yaml` `scripts` 行为已记录在 `README.md` / `README.zh-CN.md` 并由 `filter_test.go` / `run_test.go` 回归约束。
