@@ -26,12 +26,13 @@
 
 ## Acceptance Criteria
 
-- [ ] `agent-repos exec [selectors...] -- <cmd> [args...]` 可在精确选中的多仓中并发执行命令，跳过缺失仓库并明确标注。
-- [ ] 默认并发上限保守受控（不超过 `max(2, min(NumCPU/2, 4))`），且支持 `--concurrency N`、`--timeout` 与 `--fail-fast`。
-- [ ] 并发执行时不同仓库的文本输出按仓归拢、不互相穿插乱序；`--json` 准确返回逐仓退出码、状态、耗时与截断后的输出。
-- [ ] 任一仓库失败时返回非零退出码，同时保留其余仓库的执行结果（未开 `--fail-fast` 时）。
+- [x] `agent-repos exec [selectors...] -- <cmd> [args...]` 可在精确选中的多仓中并发执行命令，跳过缺失仓库并明确标注。
+- [x] 默认并发上限保守受控（不超过 `max(2, min(NumCPU/2, 4))`），且支持 `--concurrency N`、`--timeout` 与 `--fail-fast`。
+- [x] 并发执行时不同仓库的文本输出按仓归拢、不互相穿插乱序；`--json` 准确返回逐仓退出码、状态、耗时与截断后的输出。
+- [x] 任一仓库失败时返回非零退出码，同时保留其余仓库的执行结果（未开 `--fail-fast` 时）。
 
 ## Verification
 
-- `go test -race ./...`、`go vet ./...`。
-- 集成测试覆盖：多仓并发执行与并发数上限断言、输出按仓归拢不乱序、部分失败退出码与 JSON 回执、单仓超时取消、`--fail-fast` 生效、缺失仓库跳过与 Ambient Git 环境变量隔离。
+- `go test -race ./...` 通过（37.6s），`go vet ./...` 通过，Linux/macOS/Windows 交叉编译通过。
+- 新增集成测试 `exec_test.go`：`TestExecMultiRepoGroupedOutputAndMissingSkip`（多仓按仓归拢输出顺序、缺失仓跳过标注、Ambient `GIT_DIR` 隔离、`--exact` 选仓、保守默认并发度与缺少 `--` 报错）、`TestExecPartialFailureTimeoutAndFailFast`（部分失败非零返回与完整 JSON 回执、单仓 `--timeout` 标记 `timed_out`、`--fail-fast` 取消剩余仓）、`TestExecOutputTruncationAndSafeLimit`（输出 64KiB 上限截断保护与默认并发上限校验）。
+- 规范：无需新增 — `agent-repos exec` 行为边界、安全默认并发上限和输出格式已记录在 `README.md` / `README.zh-CN.md` 并由 `exec_test.go` 回归约束。
