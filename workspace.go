@@ -1,0 +1,220 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+)
+
+type repository struct {
+	Path           string `json:"path"`
+	Kind           string `json:"kind"`
+	Missing        bool   `json:"missing,omitempty"`
+	Branch         string `json:"branch,omitempty"`
+	Head           string `json:"head,omitempty"`
+	Upstream       string `json:"upstream,omitempty"`
+	Target         string `json:"target,omitempty"`
+	Ahead          int    `json:"ahead"`
+	Behind         int    `json:"behind"`
+	Changes        int    `json:"changes"`
+	Staged         bool   `json:"staged"`
+	Conflicts      int    `json:"conflicts"`
+	PointerChanged bool   `json:"pointerChanged,omitempty"`
+	dir, url       string
+}
+
+type workspace struct {
+	repos   []repository
+	groups  map[string][]string
+	skipped []string
+}
+
+func discover(root string, init bool) (*workspace, error) {
+	w := &workspace{groups: map[string][]string{}}
+	err := w.visit(repository{Path: ".", Kind: "root", dir: root}, init, 0)
+	return w, err
+}
+
+func (w *workspace) visit(r repository, init bool, depth int) error {
+	if depth > 16 || len(w.repos) >= 1024 {
+		return errors.New("workspace exceeds recursion limit (16 levels, 1024 repositories)")
+	}
+	if err := r.inspect(); err != nil {
+		return err
+	}
+	m, err := loadManifest(r.dir)
+	if err != nil {
+		return err
+	}
+	children, err := m.children(r.dir)
+	if err != nil {
+		return fmt.Errorf("%s: %w", r.Path, err)
+	}
+	for name, patterns := range m.Groups {
+		group := path.Join(r.Path, name)
+		if name == "" || path.Base(name) != name || name == ".." || name == "." {
+			return fmt.Errorf("invalid group name %q", name)
+		}
+		for _, pattern := range patterns {
+			if _, err := path.Match(pattern, ""); err != nil || !filepath.IsLocal(pattern) || path.Clean(pattern) != pattern {
+				return fmt.Errorf("invalid group pattern %q", pattern)
+			}
+			w.groups[group] = append(w.groups[group], path.Join(r.Path, pattern))
+		}
+	}
+	index := len(w.repos)
+	w.repos = append(w.repos, r)
+	for _, c := range children {
+		sub := repository{Path: path.Join(r.Path, c.path), dir: filepath.Join(r.dir, c.path), Kind: "clone", Target: c.branch, url: c.url}
+		if c.skip {
+			w.skipped = append(w.skipped, sub.Path)
+			continue
+		}
+		if len(w.repos) >= 1024 {
+			return errors.New("workspace exceeds 1024 repositories")
+		}
+		pin, err := indexPin(r.dir, c)
+		if err != nil {
+			return err
+		}
+		if c.module != "" {
+			sub.Kind = "submodule"
+			// Keep "." unresolved for status and locked restores on a detached parent.
+			if c.branch == "." && r.Branch != "(detached)" {
+				sub.Target = r.Branch
+			}
+		}
+		if init {
+			if err := initialize(r.dir, c); err != nil {
+				return fmt.Errorf("%s: %w", sub.Path, err)
+			}
+		}
+		if !exists(filepath.Join(sub.dir, ".git")) {
+			sub.Missing = true
+			w.repos = append(w.repos, sub)
+			continue
+		}
+		at := len(w.repos)
+		if err := w.visit(sub, init, depth+1); err != nil {
+			return err
+		}
+		if c.module != "" {
+			w.repos[at].PointerChanged = pin != w.repos[at].Head
+		}
+	}
+	if init {
+		// Initializing children can change this repository's ignore file.
+		current := repository{dir: r.dir, Path: r.Path, Kind: r.Kind, Target: r.Target, url: r.url}
+		if err := current.inspect(); err != nil {
+			return err
+		}
+		w.repos[index] = current
+	}
+	return nil
+}
+
+func indexPin(parent string, c child) (string, error) {
+	entry, err := git(parent, "ls-files", "--stage", "-z", "--", c.path)
+	if err != nil {
+		return "", err
+	}
+	if c.module == "" {
+		if entry != "" {
+			return "", fmt.Errorf("%s: path already tracked by parent", c.path)
+		}
+		return "", nil
+	}
+	if !strings.HasPrefix(entry, "160000 ") || !strings.HasSuffix(entry, " 0\t"+c.path+"\x00") || strings.Count(entry, "\x00") != 1 {
+		return "", fmt.Errorf("%s: missing or conflicted gitlink", c.path)
+	}
+	return strings.Fields(entry)[1], nil
+}
+
+func initialize(parent string, c child) error {
+	dir := filepath.Join(parent, c.path)
+	if !exists(filepath.Join(dir, ".git")) {
+		if contents, err := os.ReadDir(dir); !errors.Is(err, os.ErrNotExist) && (err != nil || len(contents) != 0) {
+			return errors.New("refusing to overwrite existing directory")
+		}
+		if c.module != "" {
+			_, err := git(parent, "submodule", "update", "--init", "--checkout", "--", c.path)
+			return err
+		}
+		if !strings.HasPrefix(c.url, "https://") && !strings.HasPrefix(c.url, "ssh://") && !strings.HasPrefix(c.url, "git@") && !filepath.IsAbs(c.url) {
+			return errors.New("use HTTPS, SSH or an absolute local repository path")
+		}
+		args := []string{"clone", "--no-recurse-submodules"}
+		if c.branch != "" {
+			args = append(args, "--branch", c.branch)
+		}
+		if _, err := git(parent, append(args, "--", c.url, c.path)...); err != nil {
+			return err
+		}
+	}
+	if c.module != "" {
+		return nil
+	}
+	// Only ignore a checkout after verifying its root and identity.
+	if err := checkOrigin(dir, c.url); err != nil {
+		return err
+	}
+	return ignoreClone(parent, c.path)
+}
+
+func ignoreClone(parent, rel string) error {
+	// check-ignore does not support Git's literal pathspec mode. Match anchored
+	// lines directly so a developer's global ignore cannot hide a missing rule.
+	file := filepath.Join(parent, ".gitignore")
+	if info, err := os.Lstat(file); err == nil && !info.Mode().IsRegular() {
+		return errors.New("unsafe .gitignore")
+	}
+	data, err := os.ReadFile(file)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	rule := "/" + rel + "/"
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSuffix(line, "\r") == rule {
+			return nil
+		}
+	}
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		rule = "\n" + rule
+	}
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	_, writeErr := fmt.Fprintln(f, rule)
+	return errors.Join(writeErr, f.Close())
+}
+
+func (w *workspace) selectRepos(filter string) ([]repository, error) {
+	if filter == "" || filter == "." {
+		return w.repos, nil
+	}
+	patterns := []string{filter}
+	if strings.HasPrefix(filter, "@") {
+		patterns = w.groups[filter[1:]]
+	}
+	var out []repository
+	for _, r := range w.repos {
+		for _, p := range patterns {
+			hit, err := path.Match(p, r.Path)
+			if err != nil {
+				return nil, err
+			}
+			if hit || strings.HasPrefix(r.Path, p+"/") {
+				out = append(out, r)
+				break
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no repositories match %q", filter)
+	}
+	return out, nil
+}
