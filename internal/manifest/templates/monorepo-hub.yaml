@@ -1,0 +1,30 @@
+version: 1
+desc: Cohesive domain hub aggregating related repositories
+# Multi-monorepo / domain hub manifest with cross-repo verification scripts.
+# A companion .ignore file is scaffolded so `rg` / `fd` can search across hub child repos
+# while continuing to respect each child repository's own .gitignore (e.g. node_modules/, dist/).
+defaults:
+  branch: main
+
+remotes: {}
+
+lazy:
+  - "archive/*"
+
+repos: {}
+
+groups:
+  services: ["services/*"]
+  packages: ["packages/*"]
+  archive: ["archive/*"]
+
+scripts:
+  test:
+    desc: Run tests across active repositories
+    cmd: "agent-repos exec --since 30d '!@archive' -- git status -s"
+  check:
+    desc: Run read-only workspace diagnostics
+    cmd: ["agent-repos", "doctor"]
+  catalog:
+    desc: Update the generated repository catalog block in README.md
+    cmd: ["agent-repos", "catalog", "--write", "README.md"]

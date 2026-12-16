@@ -17,6 +17,7 @@ commands:
   commit: "Commit staged files, optionally update snapshots and push"
   push: "Push existing ahead commits, children first"
   exec: "Run a command concurrently across selected repositories with a safe worker limit"
+  search: "Search code across selected repositories concurrently using ripgrep (rg)"
   run: "List or run named scripts declared in agent-repos.yaml (root by default, -r across repositories)"
   workspace: "Print a VS Code workspace file for the workspace root"
   prompt: "Print a read-only handoff for a coding agent"
@@ -73,6 +74,9 @@ flags:
   timeout: "per-repository command timeout (0 disables timeout)"
   fail-fast: "cancel remaining repositories after the first failure"
   stream: "stream output line-by-line with [repo] prefixes instead of buffering"
+  allow-exit: "non-zero exit codes treated as succeeded (e.g. 1 or 0,1 for grep/diff)"
+  files-with-matches: "print only matching file paths per repository"
+  ignore-case: "case-insensitive search"
   recursive: "run script concurrently across selected repositories (like pnpm -r)"
   dry-run: "preview target repositories and commands without executing"
   global: "inspect or edit user-level global defaults (~/.config/agent-repos/config.yaml)"
@@ -210,6 +214,8 @@ messages:
 
   exec.output_truncated: "[output truncated]"
   exec.summary: "Summary: %d succeeded, %d failed, %d timed_out, %d canceled, %d skipped (concurrency=%d, %dms)\n"
+  search.no_matches: "No matches across %d searched repo(s) (%d skipped, %dms)\n"
+  search.summary: "Search: %d matched, %d no_match, %d skipped, %d failed (%dms)\n"
 
   report.drift_header: "State drift detected (aborted before writing):"
 

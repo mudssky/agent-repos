@@ -1,0 +1,5 @@
+# Allow rg / fd / Agent search tools to traverse managed hub child repos from the hub root
+# while still honoring each child repository's own .gitignore (node_modules/, dist/, etc.).
+# Uncomment or adjust entries to match your hub subdirectories:
+!/services/*/
+!/packages/*/

@@ -1,0 +1,14 @@
+version: 1
+desc: Hybrid workspace combining existing .gitmodules with agent-repos.yaml
+# Gradual migration manifest for workspaces that already use .gitmodules.
+# Existing submodule paths are discovered automatically; do not duplicate them under repos.
+defaults:
+  branch: main
+
+remotes: {}
+
+repos: {}
+
+groups: {}
+
+scripts: {}

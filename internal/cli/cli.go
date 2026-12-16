@@ -50,6 +50,8 @@ func NewCommand() *cobra.Command {
 	var addTags []string
 	var addLazy bool
 	var catalogWrite string
+	var execAllowExit []string
+	var searchFilesOnly, searchIgnoreCase bool
 	var rf workspace.Filter
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles bool
 
@@ -159,6 +161,21 @@ func NewCommand() *cobra.Command {
 			selectors = args[:dash]
 			execCmdArgs = args[dash:]
 		}
+		if action == "search" {
+			dash := cmd.ArgsLenAtDash()
+			if dash >= 0 {
+				if dash >= len(args) {
+					return fmt.Errorf("expected search pattern after '--', e.g. agent-repos search [selectors...] -- <pattern>")
+				}
+				selectors = args[:dash]
+				execCmdArgs = args[dash:]
+			} else if len(args) == 1 {
+				selectors = nil
+				execCmdArgs = args
+			} else {
+				return fmt.Errorf("expected '<pattern>' or '[selectors...] -- <rg args...>', e.g. agent-repos search @apps -- ResolveColumns")
+			}
+		}
 		if action == "run" {
 			dash := cmd.ArgsLenAtDash()
 			head := args
@@ -231,7 +248,7 @@ func NewCommand() *cobra.Command {
 				initOpts.Targets = targets
 			}
 			w, err = workspace.DiscoverWithOptions(ctx, root, true, initOpts, localLimit)
-		} else if action == "catalog" || ((action == "list" || action == "workspace") && !rf.RequiresInspect() && rf.Remote == "") {
+		} else if action == "catalog" || ((action == "list" || action == "workspace" || action == "search") && !rf.RequiresInspect() && rf.Remote == "") {
 			// Manifest-only discovery skips per-repo Git status calls for instant catalog/list output.
 			w, err = workspace.DiscoverManifestOnly(ctx, root, localLimit)
 			if err == nil && (rf.RequiresInspect() || rf.Remote != "") {
@@ -380,6 +397,10 @@ func NewCommand() *cobra.Command {
 			if stream && asJSON {
 				return fmt.Errorf("--stream and --json cannot be combined")
 			}
+			allowCodes, err := ops.ParseAllowExit(execAllowExit)
+			if err != nil {
+				return err
+			}
 			execLimit, err := gitx.ResolveConcurrency(concurrency, concurrencyChanged, gitx.DefaultExecConcurrency())
 			if err != nil {
 				return err
@@ -392,6 +413,7 @@ func NewCommand() *cobra.Command {
 				Stream:      stream,
 				StreamOut:   out,
 				StreamErr:   cmd.ErrOrStderr(),
+				AllowExit:   allowCodes,
 			})
 			if renderErr := ops.RenderExecReport(l, out, rep, asJSON, stream); renderErr != nil {
 				return renderErr
@@ -401,6 +423,26 @@ func NewCommand() *cobra.Command {
 					return workspace.ReportedError{Err: execErr}
 				}
 				return execErr
+			}
+			return nil
+		}
+		if action == "search" {
+			rep, searchErr := ops.RunSearchInRepos(ctx, repos, ops.SearchOptions{
+				Args:        execCmdArgs,
+				AllRepos:    w.Repos,
+				Concurrency: localLimit,
+				Timeout:     execTimeout,
+				FilesOnly:   searchFilesOnly,
+				IgnoreCase:  searchIgnoreCase,
+			})
+			if renderErr := ops.RenderSearchReport(l, out, rep, asJSON, verbose); renderErr != nil {
+				return renderErr
+			}
+			if searchErr != nil {
+				if asJSON {
+					return workspace.ReportedError{Err: searchErr}
+				}
+				return searchErr
 			}
 			return nil
 		}
@@ -616,6 +658,7 @@ func NewCommand() *cobra.Command {
 		"status": {"st"},
 		"plan":   {"p"},
 		"exec":   {"x"},
+		"search": {"grep"},
 		"run":    {"r"},
 		"commit": {"ci"},
 		"list":   {"ls"},
@@ -638,6 +681,7 @@ func NewCommand() *cobra.Command {
 		{"commit", "Commit staged files, optionally update snapshots and push"},
 		{"push", "Push existing ahead commits, children first"},
 		{"exec", "Run a command concurrently across selected repositories with a safe worker limit"},
+		{"search", "Search code across selected repositories concurrently using ripgrep (rg)"},
 		{"run", "List or run named scripts declared in agent-repos.yaml (root by default, -r across repositories)"},
 		{"workspace", "Print a VS Code workspace file for the workspace root"},
 		{"prompt", "Print a read-only handoff for a coding agent"},
@@ -648,10 +692,18 @@ func NewCommand() *cobra.Command {
 		}
 		if item.name == "exec" {
 			sub.Use = "exec [path|@group ...] -- <command> [args...]"
-			sub.Example = "  agent-repos exec -- git status -s\n  agent-repos exec --since 30d '!@docs' -- go test ./...\n  agent-repos exec --stream @product -- make test"
+			sub.Example = "  agent-repos exec -- git status -s\n  agent-repos exec --since 30d '!@docs' -- go test ./...\n  agent-repos exec --allow-exit 1 @apps -- rg -l TODO\n  agent-repos exec --stream @product -- make test"
 			sub.Flags().DurationVar(&execTimeout, "timeout", ops.DefaultExecTimeout, "per-repository command timeout (0 disables timeout)")
 			sub.Flags().BoolVar(&failFast, "fail-fast", false, "cancel remaining repositories after the first failure")
 			sub.Flags().BoolVar(&stream, "stream", false, "stream output line-by-line with [repo] prefixes instead of buffering")
+			sub.Flags().StringSliceVar(&execAllowExit, "allow-exit", nil, "non-zero exit codes treated as succeeded (e.g. 1 or 0,1 for grep/diff)")
+		}
+		if item.name == "search" {
+			sub.Use = "search [path|@group ...] -- <rg-args...>"
+			sub.Example = "  agent-repos search \"ResolveColumns\"\n  agent-repos search --tag go \"ResolveColumns\"\n  agent-repos search @apps -- -i \"sitehub\"\n  agent-repos search -l @hubs -- \"agent-repos\""
+			sub.Flags().BoolVarP(&searchFilesOnly, "files-with-matches", "l", false, "print only matching file paths per repository")
+			sub.Flags().BoolVarP(&searchIgnoreCase, "ignore-case", "i", false, "case-insensitive search")
+			sub.Flags().DurationVar(&execTimeout, "timeout", ops.DefaultExecTimeout, "per-repository search timeout (0 disables timeout)")
 		}
 		if item.name == "run" {
 			sub.Use = "run [script] [path|@group ...] [-- args...]"

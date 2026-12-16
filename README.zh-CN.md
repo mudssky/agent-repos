@@ -48,7 +48,8 @@ agent-repos sync --help
 | 仅快进已落后的干净仓库 | `agent-repos sync --behind` |
 | 先初始化，再同步 | `agent-repos sync --init` |
 | 按父仓索引恢复子模块 | `agent-repos sync --locked` |
-| 在选中仓库受控并发执行命令 | `agent-repos exec --since 30d '!@docs' -- go test ./...` |
+| 在选中仓库受控并发执行命令（支持 `--allow-exit`） | `agent-repos exec --allow-exit 1 --since 30d '!@docs' -- rg -l TODO` |
+| 跨选中仓库并发 `rg` 代码搜索（别名 `grep`，无命中不报错） | `agent-repos search --tag go "ResolveColumns"` / `agent-repos search @apps -- -i "sitehub"` |
 | 列出或运行 `agent-repos.yaml` 命名脚本 | `agent-repos run` / `agent-repos run -r test --stream` |
 | 导出 VS Code 多根工作区 | `agent-repos workspace > product.code-workspace` |
 

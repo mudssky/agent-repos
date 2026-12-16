@@ -1,0 +1,41 @@
+version: 1
+desc: Multi-repo workspace manifest
+# Local-only preferences and external cross-directory links belong in untracked agent-repos.local.yaml.
+# Search note: child repos are anchored in .gitignore so root `rg`/`fd` won't scan every repo by accident.
+# Use `agent-repos search` or pass an exact repo path (`rg <pat> apps/foo`). To allow root `rg`/`fd`
+# to traverse specific child repos while still honoring each repo's own .gitignore, add `!/<path>/` in `.ignore`.
+defaults:
+  remote: gitea
+  branch: main
+
+remotes:
+  gitea: ssh://git@git.internal:32222/owner
+  github: https://github.com/owner
+
+lazy:
+  - "archive/*"
+
+# Optional pnpm-workspace-style glob patterns to auto-discover existing local Git repos without listing each one:
+# discover:
+#   - "labs/*"
+
+repos: {}
+
+groups:
+  apps: ["apps/*"]
+  tools: ["tools/*"]
+  libs: ["libs/*"]
+  infra: ["infra/*"]
+  labs: ["labs/*"]
+  archive: ["archive/*"]
+
+scripts:
+  sync-active:
+    desc: Fast-forward active repositories updated in the last 30 days
+    cmd: "agent-repos sync --behind --since 30d '!@archive'"
+  check:
+    desc: Run read-only workspace diagnostics
+    cmd: ["agent-repos", "doctor"]
+  catalog:
+    desc: Update the generated repository catalog block in README.md
+    cmd: ["agent-repos", "catalog", "--write", "README.md"]

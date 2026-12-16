@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +36,29 @@ type ExecOptions struct {
 	Stream      bool
 	StreamOut   io.Writer
 	StreamErr   io.Writer
+	AllowExit   []int
+}
+
+// ParseAllowExit parses comma-separated or repeated exit code tokens (e.g. "1" or "0,1")
+// into a deduplicated list of non-negative exit codes treated as non-failing in exec.
+func ParseAllowExit(raw []string) ([]int, error) {
+	var codes []int
+	for _, entry := range raw {
+		for _, part := range strings.Split(entry, ",") {
+			s := strings.TrimSpace(part)
+			if s == "" {
+				continue
+			}
+			n, err := strconv.Atoi(s)
+			if err != nil || n < 0 || n > 255 {
+				return nil, fmt.Errorf("--allow-exit: invalid exit code %q (expected 0-255)", s)
+			}
+			if !slices.Contains(codes, n) {
+				codes = append(codes, n)
+			}
+		}
+	}
+	return codes, nil
 }
 
 // RepoExecTask pairs one repository with a concrete argv command or skip reason.
@@ -259,13 +284,17 @@ func RunExecTasks(parentCtx context.Context, tasks []RepoExecTask, opts ExecOpti
 			res.ExitCode = -1
 			res.Error = "canceled"
 		default:
-			res.Status = "failed"
 			var exitErr *exec.ExitError
 			if errors.As(err, &exitErr) {
 				res.ExitCode = exitErr.ExitCode()
+				if slices.Contains(opts.AllowExit, res.ExitCode) {
+					res.Status = "succeeded"
+					return res, nil
+				}
 			} else {
 				res.ExitCode = -1
 			}
+			res.Status = "failed"
 			res.Error = err.Error()
 		}
 		if opts.FailFast {
@@ -335,7 +364,7 @@ func RenderExecReport(l i18n.Language, out io.Writer, report ExecReport, asJSON 
 				continue
 			}
 			header := fmt.Sprintf("==> %s (%s", res.Path, res.Status)
-			if res.Status == "failed" {
+			if res.Status == "failed" || (res.Status == "succeeded" && res.ExitCode != 0) {
 				header += fmt.Sprintf(", exit %d", res.ExitCode)
 			}
 			header += fmt.Sprintf(", %dms)", res.DurationMs)
