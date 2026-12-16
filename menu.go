@@ -199,6 +199,9 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 		}
 		return nil
 	}
+	if tag := updateNotice(); tag != "" {
+		fmt.Fprintf(out, "发现新版本 %s → %s，运行 agent-repos update 安装。\n", version, tag)
+	}
 	selector := promptui.Select{Label: "选择操作  ↑↓ 移动 · 回车确认 · Ctrl+C 取消", Items: labels, Size: len(labels), HideHelp: true}
 	i, _, err := selector.Run()
 	if cancelled(err) {

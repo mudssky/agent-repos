@@ -9,7 +9,13 @@ required lock file.
 
 ## Quick start
 
-Install with Go 1.24 or newer and keep Git on your PATH.
+Keep Git on your PATH. Download a binary from [GitHub Releases](https://github.com/mudssky/agent-repos/releases/latest)
+for Linux, macOS (`darwin`) or Windows and your architecture (`amd64` or
+`arm64`). Check the file against `SHA256SUMS`, rename it to `agent-repos`
+(`agent-repos.exe` on Windows) and place it on PATH. On Unix make it
+executable with `chmod +x`.
+
+Alternatively, install with Go 1.24 or newer.
 
 ```sh
 go install github.com/mudssky/agent-repos@latest
@@ -188,3 +194,25 @@ separate JSON command array. A custom or disabled commit command also
 disables automatic conflict resolution until you configure it explicitly.
 Binary files, symlinks, gitlinks and nonstandard conflict markers require
 manual review. Use `prompt` for a read-only handoff.
+
+
+## Updates and releases
+
+```sh
+agent-repos --version
+agent-repos update --check
+agent-repos update
+```
+
+The interactive menu checks GitHub for a stable release once per day.
+Set `AGENT_REPOS_UPDATE_CHECK=0` to disable automatic checks. Scripts and
+development builds skip automatic checks. Nothing is installed until you
+run `update`. It verifies the size and SHA-256 from GitHub before replacing
+the running executable, keeping the previous binary alongside it with
+the suffix `.previous`. To roll back, close the CLI and rename that backup
+over the executable. For package-managed installations, update through
+your package manager.
+
+Pull requests and pushes to main run the test suite. Pushing a stable
+`vMAJOR.MINOR.PATCH` tag runs the same checks and publishes all six
+binaries plus `SHA256SUMS` to GitHub Releases.
