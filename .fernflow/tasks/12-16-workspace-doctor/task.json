@@ -1,0 +1,32 @@
+{
+  "id": "workspace-doctor",
+  "name": "workspace-doctor",
+  "title": "05 工作区与环境只读体检命令（doctor）",
+  "description": "新增 agent-repos doctor [--json] 一次性检查 Git 版本、清单/子模块冲突、.gitignore 锚定规则、origin 匹配、分支/上游健康度及本机/全局配置与外部 CLI 可用性",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-16-dx-and-i18n-separation",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "fernflow": {
+      "depends_on": [
+        "12-16-root-discovery-and-global-config"
+      ]
+    }
+  }
+}

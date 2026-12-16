@@ -1,0 +1,32 @@
+{
+  "id": "root-discovery-and-global-config",
+  "name": "root-discovery-and-global-config",
+  "title": "02 自动向上查找工作区根与用户级全局配置",
+  "description": "未传 -C 时从子目录自动向上定位含 repos.yaml 或顶级父仓的工作区根；引入 ~/.config/agent-repos/config.yaml 作为 repos.local.yaml 下层回退并支持 config --global",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-16-dx-and-i18n-separation",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "fernflow": {
+      "depends_on": [
+        "12-16-i18n-embed-locales"
+      ]
+    }
+  }
+}

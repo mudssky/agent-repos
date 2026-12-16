@@ -1,0 +1,32 @@
+{
+  "id": "completion-aliases-and-list",
+  "name": "completion-aliases-and-list",
+  "title": "03 Shell 动态补全、高频短别名与 list 路径输出",
+  "description": "启用 completion 子命令并为脚本名、@group 和仓库路径提供动态补全，增加常用短别名，新增 list 命令输出每行一个匹配仓库路径",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-16-dx-and-i18n-separation",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "fernflow": {
+      "depends_on": [
+        "12-16-root-discovery-and-global-config"
+      ]
+    }
+  }
+}
