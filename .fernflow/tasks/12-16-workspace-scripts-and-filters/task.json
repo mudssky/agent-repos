@@ -1,0 +1,29 @@
+{
+  "id": "workspace-scripts-and-filters",
+  "name": "workspace-scripts-and-filters",
+  "title": "工作区命名脚本（run）与统一动态仓库筛选（filter）",
+  "description": "平移 npm run 与 pnpm monorepo 筛选/并行体验：实现统一的仓库排除与动态 Git 条件筛选器、repos.yaml 命名脚本（默认根仓、run -r 跨仓多态并行）与 --stream 实时流式输出。",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-16-dynamic-repo-filters",
+    "12-16-workspace-run-and-stream"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
