@@ -65,7 +65,7 @@ func RenderInitIgnoreTemplate(name string) (string, error) {
 // Refuses to overwrite an existing manifest.
 func ScaffoldWorkspace(root, template string, templateExplicit, gitInit bool) (bool, error) {
 	if gitInit && !gitx.Exists(filepath.Join(root, ".git")) {
-		if err := os.MkdirAll(root, 0o755); err != nil {
+		if err := os.MkdirAll(root, 0o750); err != nil {
 			return false, err
 		}
 		if _, err := gitx.Git(root, "init", "-q", "-b", "main"); err != nil {
@@ -89,7 +89,7 @@ func ScaffoldWorkspace(root, template string, templateExplicit, gitInit bool) (b
 		return false, err
 	}
 	file := filepath.Join(root, ManifestName)
-	f, err := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return false, err
 	}
@@ -103,7 +103,7 @@ func ScaffoldWorkspace(root, template string, templateExplicit, gitInit bool) (b
 	if ignoreContent, err := RenderInitIgnoreTemplate(template); err == nil && ignoreContent != "" {
 		ignoreFile := filepath.Join(root, ".ignore")
 		if !gitx.Exists(ignoreFile) {
-			if f2, err := os.OpenFile(ignoreFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644); err == nil {
+			if f2, err := os.OpenFile(ignoreFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
 				_, _ = f2.WriteString(ignoreContent)
 				_ = f2.Close()
 			}

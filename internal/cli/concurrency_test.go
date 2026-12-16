@@ -18,7 +18,7 @@ func TestConcurrentDiscoveryAndSyncMatchesSerial(t *testing.T) {
 		name := fmt.Sprintf("svc-%d", i)
 		r := seed(t, d, name)
 		remotes = append(remotes, r)
-		manifestLinesSb15.WriteString(fmt.Sprintf("  apps/%s: {url: %q, branch: main}\n", name, r))
+		fmt.Fprintf(&manifestLinesSb15, "  apps/%s: {url: %q, branch: main}\n", name, r)
 	}
 	manifestLines += manifestLinesSb15.String()
 	skipRemote := seed(t, d, "skip-remote")

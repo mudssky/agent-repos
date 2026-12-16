@@ -16,8 +16,9 @@ import (
 )
 
 var (
-	conflictMarker = regexp.MustCompile(`(?m)^(<<<<<<<|=======|>>>>>>>|\|{7})`)
-	conflictBlock  = regexp.MustCompile(`(?ms)^<<<<<<< [^\n]*\n.*?^=======\r?\n.*?^>>>>>>> [^\n]*(?:\n|$)`)
+	conflictMarker = regexp.MustCompile(`(?m)^(<{7}|={7}|>{7}|\|{7})`)
+	//nolint:gocritic // multiline (?m) anchors each conflict delimiter at start of line
+	conflictBlock = regexp.MustCompile(`(?ms)^<<<<<<< [^\n]*\n.*?^=======\r?\n.*?^>>>>>>> [^\n]*(?:\n|$)`)
 )
 
 type conflictEdit struct {

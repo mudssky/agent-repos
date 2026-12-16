@@ -259,7 +259,7 @@ func WriteCatalogFile(filePath, markdown string) (CatalogWriteResult, error) {
 		if !errors.Is(err, os.ErrNotExist) {
 			return CatalogWriteResult{}, err
 		}
-		if err := os.MkdirAll(filepath.Dir(filePath), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(filePath), 0o750); err != nil {
 			return CatalogWriteResult{}, err
 		}
 		if err := gitx.AtomicWriteFile(filePath, []byte(block), 0o644); err != nil {

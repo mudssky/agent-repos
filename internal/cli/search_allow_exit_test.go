@@ -58,7 +58,7 @@ groups:
 	run(t, root, "init")
 
 	// Add ignored node_modules inside apps/a to verify child .gitignore is still respected.
-	if err := os.MkdirAll(filepath.Join(root, "apps/a/node_modules/pkg"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "apps", "a", "node_modules", "pkg"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(root, "apps/a"), "node_modules/pkg/fake.js", "UniqueNeedle in node_modules\n")

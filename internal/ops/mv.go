@@ -327,7 +327,7 @@ func RunMoveRepo(root, rawSrc, rawDst string, opts MoveOptions) (MoveReport, err
 	// Perform filesystem move first so we can roll back cleanly if config write fails.
 	movedOnDisk := false
 	if rep.MovedDir {
-		if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dstAbs), 0o750); err != nil {
 			return MoveReport{}, err
 		}
 		if err := os.Rename(srcAbs, dstAbs); err != nil {

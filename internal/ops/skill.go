@@ -190,7 +190,7 @@ func RunSkillInstall(opts SkillInstallOptions) (SkillInstallReport, error) {
 		}
 	}
 	if rep.Status != "unchanged" {
-		if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		if err := os.MkdirAll(skillDir, 0o750); err != nil {
 			return SkillInstallReport{}, err
 		}
 		if err := gitx.AtomicWriteFile(skillFile, content, 0o644); err != nil {
