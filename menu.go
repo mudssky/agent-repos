@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -168,7 +169,24 @@ func overview(out io.Writer, w *workspace, verbose bool) error {
 	return nil
 }
 
-func handoff(out io.Writer, repos []repository, note string) error {
+func handoff(out io.Writer, root string, repos []repository, note string) error {
+	key, task := "commitPrompt", "核对待提交文件和暂存范围，按仓库建议提交标题，未经授权不要暂存。"
+	switch {
+	case slices.ContainsFunc(repos, func(r repository) bool { return r.Conflicts > 0 }):
+		key, task = "resolvePrompt", "先检查冲突文件，给出保留双方意图的解决方案。暂停其他提交、同步和推送。"
+	case slices.ContainsFunc(repos, func(r repository) bool {
+		return r.Missing || r.Behind > 0 || r.Operation != "" || (!r.Staged && r.Changes == 0 && r.blocker() != "")
+	}):
+		key, task = "syncPrompt", syncPrompt
+	}
+	extra, err := setting(root, key)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(out, task)
+	if extra != "" {
+		fmt.Fprintln(out, extra)
+	}
 	if note != "" {
 		fmt.Fprintln(out, note)
 	}
@@ -245,7 +263,7 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 		if err != nil {
 			return err
 		}
-		return handoff(out, w.repos, note)
+		return handoff(out, root, w.repos, note)
 	case "resolve":
 		note, inputErr := input("补充要求（留空使用默认提示词）")
 		if cancelled(inputErr) {

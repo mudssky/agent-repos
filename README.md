@@ -171,11 +171,20 @@ receives the prompt and staged diff on stdin and must output a single
 title. Arguments are passed directly without a shell.
 
 ```sh
-git config --local repos.commitCommand '["my-title-tool","--stdin"]'
-git config --local repos.commitPrompt "Use English"
-git config --local repos.commitCommand manual
-git config --local repos.commitCommand pi
+agent-repos config set model local/glm-5.3-flash
+agent-repos config set commitCommand '["my-title-tool","--stdin"]'
+agent-repos config set commitPrompt "Use English"
+agent-repos config set syncPrompt "Explain divergence before proposing a merge"
+agent-repos config set commitCommand manual
+agent-repos config unset commitCommand
 ```
+
+These settings use the workspace root's local `repos.*` Git keys. For
+example, `config set commitPrompt` sets `repos.commitPrompt`. Use `config`
+or `config --json` to inspect the settings. Custom command arguments are
+hidden. `prompt` prioritizes conflict instructions, then synchronization,
+then commit review. Saved instructions supplement the built-in prompt.
+Use `--note` for one-off instructions.
 
 Review staged content and conflict blocks before using an agent.
 These are sent to the configured provider. Common sensitive paths and oversized diffs are rejected, but
@@ -192,8 +201,8 @@ again and stages only the resolved paths. Review `git diff --cached` and
 continue your Git operation yourself. Other staged files stay staged.
 
 ```sh
-git config --local repos.resolveCommand pi
-git config --local repos.resolvePrompt "Preserve public API compatibility"
+agent-repos config set resolveCommand pi
+agent-repos config set resolvePrompt "Preserve public API compatibility"
 agent-repos auto --note "Keep both supported formats"
 ```
 

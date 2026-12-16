@@ -49,7 +49,7 @@ func command() *cobra.Command {
 		}
 		action := cmd.Name()
 		if action == "config" {
-			return showAgent(cmd.OutOrStdout(), root)
+			return configure(cmd.OutOrStdout(), root, args, asJSON)
 		}
 		selector := ""
 		if len(args) > 0 {
@@ -177,7 +177,7 @@ func command() *cobra.Command {
 			fmt.Fprintln(out, "已暂存冲突处理结果，请复核后手动继续 Git 操作。")
 		}
 		if action == "prompt" {
-			return handoff(out, repos, d.note)
+			return handoff(out, root, repos, d.note)
 		}
 		return display(out, repos, action == "tree", verbose)
 	}
@@ -187,7 +187,7 @@ func command() *cobra.Command {
 		{"tree", "Show nested repository paths and branches"},
 		{"init", "Clone missing repositories and initialize submodules from trusted manifests"},
 		{"sync", "Fetch and fast-forward clean tracking branches"},
-		{"config", "Show local agent settings without command arguments"},
+		{"config", "Inspect or edit workspace-local agent settings"},
 		{"auto", "Resolve text conflicts first, otherwise commit staged changes"},
 		{"commit", "Commit staged files, optionally update snapshots and push"},
 		{"push", "Push existing ahead commits, children first"},
@@ -195,7 +195,11 @@ func command() *cobra.Command {
 		{"prompt", "Print a read-only handoff for a coding agent"},
 	} {
 		sub := &cobra.Command{Use: item.name + " [path|@group]", Short: item.desc, Args: cobra.MaximumNArgs(1), RunE: run}
-		if item.name == "init" || item.name == "config" {
+		if item.name == "config" {
+			sub.Use = "config [set KEY VALUE | unset KEY]"
+			sub.Args = cobra.MaximumNArgs(3)
+		}
+		if item.name == "init" {
 			sub.Use = item.name
 			sub.Args = cobra.NoArgs
 		}

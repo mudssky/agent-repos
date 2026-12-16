@@ -88,3 +88,40 @@ func TestRejectAgentCommit(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentSettingsAndHandoff(t *testing.T) {
+	root := seed(t, setup(t), "root")
+	run(t, root, "config", "set", "model", "local/other")
+	a, err := loadAgent(root, "commit")
+	if err != nil || a.args[3] != "local/other" {
+		t.Fatalf("%v %v", a, err)
+	}
+	run(t, root, "config", "set", "commitPrompt", "team commit")
+	stage(t, root, "data", "ready")
+	if got := run(t, root, "prompt", "--note", "once"); !strings.Contains(got, "team commit") || !strings.Contains(got, "once") {
+		t.Fatal(got)
+	}
+	run(t, root, "config", "set", "syncPrompt", "team sync")
+	write(t, root, "repos.yaml", "version: 1\nrepos:\n  lib: {url: 'https://example.com/lib'}\n")
+	if got := run(t, root, "prompt"); !strings.Contains(got, "team sync") || strings.Contains(got, "team commit") {
+		t.Fatal(got)
+	}
+	got := run(t, root, "config", "set", "commitCommand", `["custom","hidden-argument"]`, "--json")
+	if !json.Valid([]byte(got)) || strings.Contains(got, "hidden-argument") || !strings.Contains(got, "manual") {
+		t.Fatal(got)
+	}
+	run(t, root, "config", "unset", "commitCommand")
+	c := command()
+	c.SetArgs([]string{"-C", root, "config", "set", "commitCommand", "not a command array"})
+	if c.Execute() == nil {
+		t.Fatal("invalid command")
+	}
+	if got := run(t, root, "config"); !strings.Contains(got, "Pi · local/other") {
+		t.Fatal(got)
+	}
+	root = conflictRepo(t)
+	run(t, root, "config", "set", "resolvePrompt", "team conflict")
+	if got := run(t, root, "prompt"); !strings.Contains(got, "team conflict") {
+		t.Fatal(got)
+	}
+}
