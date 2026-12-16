@@ -161,7 +161,11 @@ func TestPureSubmodulesAndNestedManifest(t *testing.T) {
 	if mustGit(t, root, "write-tree") != original {
 		t.Fatal("changed parent index")
 	}
-	mustGit(t, root, "add", "libs/shared")
+	// Stage the exact pin even when Git honors ignore=all during git add.
+	mustGit(t, root, "update-index", "--cacheinfo", "160000", latest, "libs/shared")
+	if mustGit(t, root, "rev-parse", ":libs/shared") != latest {
+		t.Fatal("fixture did not stage the new pin")
+	}
 	w, err := discover(root, false)
 	if err != nil {
 		t.Fatal(err)
