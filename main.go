@@ -178,7 +178,12 @@ func command() *cobra.Command {
 				// Initialization is workspace-wide, even if only one checkout is missing.
 				choices = slices.DeleteFunc(choices, func(c choice) bool { return c.action == "init" || c.action == "init-sync" })
 			}
-			return l.preview(out, scope, choices, verbose, asJSON)
+			ps := planScope{
+				Selectors:      append([]string(nil), selectors...),
+				Exact:          exact,
+				WholeWorkspace: whole,
+			}
+			return l.renderPlan(out, scope, choices, ps, verbose, asJSON)
 		}
 		if verbose && !asJSON {
 			for _, skip := range w.skipped {

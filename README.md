@@ -75,17 +75,20 @@ After cancelling a refresh, review local state as some refs may have updated.
 
 ## Non-interactive use
 
-Use `agent-repos plan --json` for a local, read-only decision. Pass a path or
-group to limit the scope, e.g. `agent-repos plan @product --json`.
-The result includes `source`, `repositories`, `syncBlockers` by path,
+Use `agent-repos plan --json` for a local, read-only decision. Pass one or more
+paths or groups (plus optional `--exact`) to limit the scope, e.g.
+`agent-repos plan @product --json`.
+The result preserves `source`, `repositories`, `syncBlockers` by path,
 `skipped` (whole workspace only), ordered `actions` and `recommended`
-(the first action or an empty string). IDs are suggestions, never commands
-or authorization. `plan --json` stays purely deterministic and does not
-recommend external command hooks such as `resolve`, so coding agents do not
-recursively invoke another CLI. For example, `refresh` means `status --fetch`
-followed by a new plan. Review staged files and obtain push approval before
-using `commit -m "..." --push` for `commit-push`. Repeat the selector on every
-command.
+(the first action or an empty string), and adds `sourceNote`, `scope`,
+`pointerDifferences`, and structured `plans`. Each entry in `plans` lists
+`available`, execution `order` / `orderReason` (children first), exact `cli`
+arguments (or `cliSupported: false` with `cliGap`), `sideEffects`, per-repo
+`targets`, `blocked`, `skipped`, and existing vs. predicted `pointerDifferences`.
+When full `sync` is blocked by local edits, `plans` includes it alongside
+`behind` with `available: false` so callers can compare both without fetching.
+`plan --json` stays purely deterministic and does not recommend external command
+hooks such as `resolve`, so coding agents do not recursively invoke another CLI.
 
 `status --json` and bare `--json` keep the repository array format.
 `agent-repos menu --plain` gives a text preview even on a pseudo-terminal.

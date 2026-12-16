@@ -53,7 +53,7 @@ agent-repos sync --help
 
 ## Agent 非交互操作
 
-用 `agent-repos plan --json` 读取本地计划。可加路径或分组缩小范围，例如 `agent-repos plan @product --json`。输出包含数据来源 `source`、所选仓库 `repositories`、按路径列出的同步受阻原因 `syncBlockers`、跳过项 `skipped`（仅全工作区）、可选动作 `actions` 和推荐动作 `recommended`（首项或空字符串）。`plan --json` 走纯确定性控制面，不会推荐调用外部命令钩子（如 `resolve`），避免编程 Agent 会话里套娃调用另一个 CLI。
+用 `agent-repos plan --json` 读取本地计划。可传入多个路径或分组（可加 `--exact` 精确单仓）缩小范围，例如 `agent-repos plan @product --json`。输出保留既有字段 `source`、`repositories`、`syncBlockers`、`skipped`（仅全工作区）、`actions` 和 `recommended`，并新增 `sourceNote`、`scope`、`pointerDifferences` 与逐仓结构化明细 `plans`：列出每个动作是否可执行（`available`）、目标仓库与执行顺序（`order`/`orderReason`，先子后父）、受阻与跳过原因、副作用标记（`sideEffects`）、已有及预计新增的子模块指针差异，以及精确的等价 CLI 参数（无等价命令时显式标记 `cliSupported: false` 与 `cliGap`）。当全量 `sync` 因父仓改动受阻时，`plans` 仍会附带 `available: false` 的 `sync` 项便于与 `behind` 只读对比。`plan --json` 走纯确定性控制面，不会推荐调用外部命令钩子（如 `resolve`），避免编程 Agent 会话里套娃调用另一个 CLI。
 
 动作 ID 仅作建议。遇到 `refresh`，可显式执行 `status --fetch` 后重新查看计划。遇到 `commit-push`，先核对暂存内容并确认推送授权，再执行 `commit -m "..." --push`。每次执行都需带上相同的选择范围。
 

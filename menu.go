@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -267,40 +266,7 @@ func (l language) recommend(root string, w *workspace, includeResolve bool) ([]c
 }
 
 func (l language) preview(out io.Writer, w *workspace, choices []choice, verbose, asJSON bool) error {
-	// Details and exit only apply to the interactive menu.
-	actions := choices[:len(choices)-2]
-	if asJSON {
-		ids := make([]string, len(actions))
-		for i, c := range actions {
-			ids[i] = c.action
-		}
-		recommended := ""
-		if len(ids) > 0 {
-			recommended = ids[0]
-		}
-		blocked := map[string]string{}
-		for _, r := range w.repos {
-			if why := r.blocker(); why != "" {
-				blocked[r.Path] = why
-			}
-		}
-		return json.NewEncoder(out).Encode(map[string]any{
-			"source": "local", "recommended": recommended, "actions": ids,
-			"repositories": w.repos, "syncBlockers": blocked, "skipped": append([]string{}, w.skipped...),
-		})
-	}
-	if err := l.overview(out, w, verbose); err != nil {
-		return err
-	}
-	fmt.Fprintln(out, l.text("Actions · Read-only preview", "可选操作 · 只读预览"))
-	for i, c := range actions {
-		label := c.label
-		if i == 0 {
-			label += l.text(" (recommended)", "（推荐）")
-		}
-		fmt.Fprintln(out, "  •", label)
-	}
-	return nil
+	return l.renderPlan(out, w, choices, planScope{WholeWorkspace: true}, verbose, asJSON)
 }
 
 func menu(cmd *cobra.Command, root string, w *workspace, verbose, noFetch bool) error {
