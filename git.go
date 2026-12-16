@@ -145,6 +145,11 @@ func (r *repository) inspect() error {
 	if err := checkOrigin(r.dir, r.url); err != nil {
 		return err
 	}
+	if r.url != "" {
+		r.originURL = r.url
+	} else if origin, err := git(r.dir, "config", "--get", "remote.origin.url"); err == nil {
+		r.originURL = strings.TrimSpace(origin)
+	}
 	data, err := git(r.dir, "status", "--branch", "--ahead-behind", "--porcelain=v2", "--ignore-submodules=all", "-unormal", "-z")
 	if err != nil {
 		return err

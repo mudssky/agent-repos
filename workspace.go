@@ -15,6 +15,8 @@ type repository struct {
 	Operation          string   `json:"operation,omitempty"`
 	Path               string   `json:"path"`
 	Kind               string   `json:"kind"`
+	Remote             string   `json:"remote,omitempty"`
+	Lazy               bool     `json:"lazy,omitempty"`
 	Missing            bool     `json:"missing,omitempty"`
 	Branch             string   `json:"branch,omitempty"`
 	Head               string   `json:"head,omitempty"`
@@ -33,7 +35,31 @@ type repository struct {
 	unstaged           []string
 	untracked          []string
 	dir, url           string
+	originURL          string
 	parent, rel, index string
+}
+
+func (r repository) isLazyUncloned() bool {
+	return r.Lazy && r.Missing
+}
+
+func (r repository) effectiveURL() string {
+	if r.url != "" {
+		return r.url
+	}
+	return r.originURL
+}
+
+type initOptions struct {
+	includeLazy bool
+	targets     map[string]bool
+}
+
+func (o initOptions) shouldInit(repoPath string, lazy bool) bool {
+	if len(o.targets) > 0 {
+		return o.targets[repoPath]
+	}
+	return !lazy || o.includeLazy
 }
 
 type workspace struct {
@@ -106,16 +132,20 @@ func workspaceOwnsPath(root, relSlash string) bool {
 }
 
 func discover(root string, init bool) (*workspace, error) {
-	return discoverWithConcurrency(context.Background(), root, init, defaultLocalConcurrency())
+	return discoverWithOptions(context.Background(), root, init, initOptions{}, defaultLocalConcurrency())
 }
 
 func discoverWithConcurrency(ctx context.Context, root string, init bool, limit int) (*workspace, error) {
+	return discoverWithOptions(ctx, root, init, initOptions{}, limit)
+}
+
+func discoverWithOptions(ctx context.Context, root string, init bool, opts initOptions, limit int) (*workspace, error) {
 	w := &workspace{groups: map[string][]string{}}
 	if init || limit <= 1 {
 		if err := ctx.Err(); err != nil {
 			return w, err
 		}
-		err := w.visit(repository{Path: ".", Kind: "root", dir: root}, init, 0)
+		err := w.visit(repository{Path: ".", Kind: "root", dir: root}, init, opts, 0)
 		return w, err
 	}
 	err := w.discoverConcurrent(ctx, root, limit)
@@ -163,6 +193,9 @@ func (w *workspace) discoverConcurrent(ctx context.Context, root string, limit i
 			if err != nil {
 				return struct{}{}, err
 			}
+			if node.repo.Remote == "" {
+				node.repo.Remote = m.matchRemoteAlias(node.repo.effectiveURL())
+			}
 			children, err := m.children(node.repo.dir)
 			if err != nil {
 				return struct{}{}, fmt.Errorf("%s: %w", node.repo.Path, err)
@@ -182,7 +215,15 @@ func (w *workspace) discoverConcurrent(ctx context.Context, root string, limit i
 			}
 			node.groups = groups
 			for _, c := range children {
-				sub := repository{Path: path.Join(node.repo.Path, c.path), dir: filepath.Join(node.repo.dir, c.path), Kind: "clone", Target: c.branch, url: c.url}
+				sub := repository{
+					Path:   path.Join(node.repo.Path, c.path),
+					dir:    filepath.Join(node.repo.dir, c.path),
+					Kind:   "clone",
+					Remote: c.remote,
+					Lazy:   c.lazy,
+					Target: c.branch,
+					url:    c.url,
+				}
 				if c.skip {
 					node.entries = append(node.entries, scanEntry{skippedPath: sub.Path})
 					continue
@@ -259,7 +300,7 @@ func (w *workspace) discoverConcurrent(ctx context.Context, root string, limit i
 	return nil
 }
 
-func (w *workspace) visit(r repository, init bool, depth int) error {
+func (w *workspace) visit(r repository, init bool, opts initOptions, depth int) error {
 	if depth > 16 || len(w.repos) >= 1024 {
 		return errors.New("workspace exceeds recursion limit (16 levels, 1024 repositories)")
 	}
@@ -269,6 +310,9 @@ func (w *workspace) visit(r repository, init bool, depth int) error {
 	m, err := loadManifest(r.dir)
 	if err != nil {
 		return err
+	}
+	if r.Remote == "" {
+		r.Remote = m.matchRemoteAlias(r.effectiveURL())
 	}
 	children, err := m.children(r.dir)
 	if err != nil {
@@ -289,7 +333,15 @@ func (w *workspace) visit(r repository, init bool, depth int) error {
 	index := len(w.repos)
 	w.repos = append(w.repos, r)
 	for _, c := range children {
-		sub := repository{Path: path.Join(r.Path, c.path), dir: filepath.Join(r.dir, c.path), Kind: "clone", Target: c.branch, url: c.url}
+		sub := repository{
+			Path:   path.Join(r.Path, c.path),
+			dir:    filepath.Join(r.dir, c.path),
+			Kind:   "clone",
+			Remote: c.remote,
+			Lazy:   c.lazy,
+			Target: c.branch,
+			url:    c.url,
+		}
 		if c.skip {
 			w.skipped = append(w.skipped, sub.Path)
 			continue
@@ -312,7 +364,7 @@ func (w *workspace) visit(r repository, init bool, depth int) error {
 				sub.Target = r.Branch
 			}
 		}
-		if init {
+		if init && opts.shouldInit(sub.Path, c.lazy) {
 			if err := initialize(r.dir, c); err != nil {
 				return fmt.Errorf("%s: %w", sub.Path, err)
 			}
@@ -323,7 +375,7 @@ func (w *workspace) visit(r repository, init bool, depth int) error {
 			continue
 		}
 		at := len(w.repos)
-		if err := w.visit(sub, init, depth+1); err != nil {
+		if err := w.visit(sub, init, opts, depth+1); err != nil {
 			return err
 		}
 		if c.module != "" {
@@ -332,7 +384,7 @@ func (w *workspace) visit(r repository, init bool, depth int) error {
 	}
 	if init {
 		// Initializing children can change this repository's ignore file.
-		current := repository{dir: r.dir, Path: r.Path, Kind: r.Kind, Target: r.Target, url: r.url, parent: r.parent, rel: r.rel}
+		current := repository{dir: r.dir, Path: r.Path, Kind: r.Kind, Remote: r.Remote, Lazy: r.Lazy, Target: r.Target, url: r.url, parent: r.parent, rel: r.rel}
 		if err := current.inspect(); err != nil {
 			return err
 		}

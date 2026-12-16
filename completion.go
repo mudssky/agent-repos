@@ -87,3 +87,25 @@ func completeRunArgs(cmd *cobra.Command, args []string, toComplete string) ([]st
 	sort.Strings(cands)
 	return cands, cobra.ShellCompDirectiveNoFileComp
 }
+
+func completeMoveArgs(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if len(args) > 0 {
+		return nil, cobra.ShellCompDirectiveDefault
+	}
+	root, err := completionRoot(cmd)
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	m, err := loadManifest(root)
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	var cands []string
+	for rel := range m.Repos {
+		if strings.HasPrefix(rel, toComplete) {
+			cands = append(cands, rel)
+		}
+	}
+	sort.Strings(cands)
+	return cands, cobra.ShellCompDirectiveNoFileComp
+}

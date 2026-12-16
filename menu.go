@@ -20,6 +20,9 @@ type choice struct{ action, label string }
 func (l language) options(repos []repository) []choice {
 	var conflict, missing, dirty, blocked, tracked, lag, lagBlocked, pins bool
 	for _, r := range repos {
+		if r.isLazyUncloned() {
+			continue
+		}
 		if r.Behind > 0 && (r.Kind != "submodule" || r.Target != "") {
 			lag = true
 			lagBlocked = lagBlocked || r.blocker() != ""
@@ -87,17 +90,29 @@ func names(files []string) string {
 	return strings.Join(parts, "、")
 }
 
+type summaryRow struct {
+	name   string
+	branch string
+	state  string
+	repo   repository
+}
+
 type summary struct {
 	title, counts string
-	rows          [][3]string
+	rows          []summaryRow
 	pins          []string
+	lazy          []string
 }
 
 func (l language) summarize(w *workspace, filenames, upstreams bool) summary {
-	var pins []string
-	var lines [][3]string
+	var pins, lazy []string
+	var lines []summaryRow
 	var conflicts, staged, changed, behind, ahead int
 	for _, r := range w.repos {
+		if r.isLazyUncloned() {
+			lazy = append(lazy, r.Path)
+			continue
+		}
 		var state []string
 		if r.Missing {
 			state = append(state, l.t("common.missing"))
@@ -158,7 +173,7 @@ func (l language) summarize(w *workspace, filenames, upstreams bool) summary {
 			if name == "." {
 				name = l.t("common.root")
 			}
-			lines = append(lines, [3]string{name, r.Branch, strings.Join(state, " · ")})
+			lines = append(lines, summaryRow{name: name, branch: r.Branch, state: strings.Join(state, " · "), repo: r})
 		}
 	}
 	source := l.t("menu.source.local")
@@ -168,16 +183,27 @@ func (l language) summarize(w *workspace, filenames, upstreams bool) summary {
 	return summary{
 		title:  l.tf("menu.summary.title", len(w.repos), source),
 		counts: l.tf("menu.summary.counts", conflicts, staged, changed, ahead, behind),
-		rows:   lines, pins: pins,
+		rows:   lines, pins: pins, lazy: lazy,
 	}
 }
 
 func (l language) overview(out io.Writer, w *workspace, verbose bool) error {
+	return l.overviewWithOptions(out, w, verbose, displayOptions{})
+}
+
+func (l language) overviewWithOptions(out io.Writer, w *workspace, verbose bool, opts displayOptions) error {
 	s := l.summarize(w, true, false)
+	cols := resolveColumns(opts.Columns, w.repos)
+	showRemote := slices.Contains(cols, "remote")
+	iconMode := resolveIconMode(opts.Icons, out, opts.Plain)
 	fmt.Fprintf(out, "\n%s\n  %s\n", s.title, s.counts)
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	for _, row := range s.rows {
-		fmt.Fprintf(table, "  %s\t%s\t%s\n", row[0], row[1], row[2])
+		if showRemote {
+			fmt.Fprintf(table, "  %s\t%s\t%s\t%s\n", row.name, formatRemoteCell(row.repo, iconMode), row.branch, row.state)
+		} else {
+			fmt.Fprintf(table, "  %s\t%s\t%s\n", row.name, row.branch, row.state)
+		}
 	}
 	if err := table.Flush(); err != nil {
 		return err
@@ -189,6 +215,13 @@ func (l language) overview(out io.Writer, w *workspace, verbose bool) error {
 			fmt.Fprintln(out, "    "+pin)
 		}
 	}
+	if len(s.lazy) > 0 {
+		fmt.Fprintf(out, l.t("menu.overview.lazy"), len(s.lazy))
+		if verbose {
+			fmt.Fprint(out, "  ", names(s.lazy))
+		}
+		fmt.Fprintln(out)
+	}
 	if len(w.skipped) > 0 {
 		fmt.Fprintf(out, l.t("menu.overview.skipped"), len(w.skipped))
 		if verbose {
@@ -198,7 +231,8 @@ func (l language) overview(out io.Writer, w *workspace, verbose bool) error {
 	}
 	fmt.Fprintln(out)
 	if verbose {
-		return l.display(out, w.repos, false, true)
+		opts.ShowAll = true
+		return l.displayWithOptions(out, w.repos, false, true, opts)
 	}
 	return nil
 }
@@ -209,7 +243,7 @@ func (l language) handoff(out io.Writer, root string, repos []repository, note s
 	case slices.ContainsFunc(repos, func(r repository) bool { return r.Conflicts > 0 }):
 		key, task = "resolvePrompt", l.t("handoff.resolve")
 	case slices.ContainsFunc(repos, func(r repository) bool {
-		return r.Missing || r.Behind > 0 || r.Operation != "" || (!r.Staged && r.Changes == 0 && r.blocker() != "")
+		return (!r.isLazyUncloned() && r.Missing) || r.Behind > 0 || r.Operation != "" || (!r.Staged && r.Changes == 0 && r.blocker() != "")
 	}):
 		key, task = "syncPrompt", l.t("handoff.sync")
 	}

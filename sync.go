@@ -14,6 +14,8 @@ func (r repository) detachedModule() bool {
 
 func (r repository) blocker() string {
 	switch {
+	case r.isLazyUncloned():
+		return ""
 	case r.Missing:
 		return "missing checkout; run init"
 	case r.Conflicts > 0:
@@ -110,6 +112,10 @@ func syncReposWithOptions(ctx context.Context, repos []repository, netLimit int)
 
 	var planIndices []int
 	for i, r := range repos {
+		if r.isLazyUncloned() {
+			skipped[r.Path] = true
+			continue
+		}
 		if why := r.blocker(); why != "" {
 			failedPreflight[r.Path] = why
 			planErrs[i] = fmt.Errorf("%s: %s", r.Path, why)

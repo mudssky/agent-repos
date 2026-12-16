@@ -141,7 +141,9 @@ func runExecInRepos(parentCtx context.Context, repos []repository, opts execOpti
 	tasks := make([]repoExecTask, len(repos))
 	for i, r := range repos {
 		task := repoExecTask{Repo: r, Command: opts.Command}
-		if r.Missing {
+		if r.isLazyUncloned() {
+			task.SkipReason = "lazy (not cloned)"
+		} else if r.Missing {
 			task.SkipReason = "missing checkout"
 		}
 		tasks[i] = task

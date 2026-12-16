@@ -18,6 +18,7 @@ type planScope struct {
 	Ahead          bool     `json:"ahead,omitempty"`
 	Branch         string   `json:"branch,omitempty"`
 	Kind           string   `json:"kind,omitempty"`
+	Remote         string   `json:"remote,omitempty"`
 	WholeWorkspace bool     `json:"wholeWorkspace"`
 }
 
@@ -112,6 +113,7 @@ func scopeCLIArgs(scope planScope) []string {
 		Ahead:  scope.Ahead,
 		Branch: scope.Branch,
 		Kind:   scope.Kind,
+		Remote: scope.Remote,
 	}
 	args := rf.cliFlags()
 	return append(args, scope.Selectors...)
@@ -184,6 +186,10 @@ func buildActionPlan(action string, w *workspace, scope planScope, recommended b
 		order := 0
 		for i := len(w.repos) - 1; i >= 0; i-- {
 			r := w.repos[i]
+			if r.isLazyUncloned() {
+				p.Skipped = append(p.Skipped, planIssue{Path: r.Path, Reason: "lazy (not cloned)"})
+				continue
+			}
 			if why := r.blocker(); why != "" {
 				p.Blocked = append(p.Blocked, planIssue{Path: r.Path, Reason: why})
 				continue
@@ -251,6 +257,8 @@ func buildActionPlan(action string, w *workspace, scope planScope, recommended b
 				continue
 			}
 			switch {
+			case r.isLazyUncloned():
+				p.Skipped = append(p.Skipped, planIssue{Path: r.Path, Reason: "lazy (not cloned)"})
 			case r.Kind == "submodule" && r.Target == "":
 				p.Skipped = append(p.Skipped, planIssue{Path: r.Path, Reason: "pinned submodule"})
 			case r.blocker() != "":
@@ -303,6 +311,10 @@ func buildActionPlan(action string, w *workspace, scope planScope, recommended b
 		p.OrderReason = "initialize parent checkouts before nested manifests or submodules"
 		order := 0
 		for _, r := range w.repos {
+			if r.isLazyUncloned() {
+				p.Skipped = append(p.Skipped, planIssue{Path: r.Path, Reason: "lazy (not cloned)"})
+				continue
+			}
 			if r.Missing {
 				order++
 				p.Targets = append(p.Targets, planTarget{

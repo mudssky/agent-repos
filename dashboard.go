@@ -286,30 +286,54 @@ func (m *dashboard) View() string {
 	}
 	s := l.summarize(m.w, m.verbose, m.verbose)
 	compact := m.appearance("style") == "compact"
+	cols := resolveColumns(m.prefs["ui.columns"], m.w.repos)
+	showRemote := slices.Contains(cols, "remote")
+	showBranch := slices.Contains(cols, "branch")
+	showStatus := slices.Contains(cols, "status")
+	iconMode := resolveIconMode(m.prefs["ui.icons"], os.Stdout, false)
 	title := filepath.Base(m.root) + "  /  " + s.title
 	var rows []string
 	if !compact || m.verbose {
-		paths, branches := 0, 0
-		for _, row := range s.rows {
-			paths = max(paths, lipgloss.Width(row[0]))
-			branches = max(branches, lipgloss.Width(row[1]))
+		paths, remotes, branches := 0, 0, 0
+		remoteCells := make([]string, len(s.rows))
+		for i, row := range s.rows {
+			paths = max(paths, lipgloss.Width(row.name))
+			branches = max(branches, lipgloss.Width(row.branch))
+			if showRemote {
+				cell := formatRemoteCell(row.repo, iconMode)
+				remoteCells[i] = cell
+				remotes = max(remotes, lipgloss.Width(cell))
+			}
 		}
 		column := func(value string, size int) string {
 			value = ansi.Truncate(value, size, "…")
 			return value + strings.Repeat(" ", max(0, size-lipgloss.Width(value)))
 		}
-		for _, row := range s.rows {
-			line := "  " + column(row[0], min(paths, width*2/5)) + "  "
-			if width >= 48 {
-				line += column(row[1], min(branches, width/5)) + "  "
+		for i, row := range s.rows {
+			line := "  " + column(row.name, min(paths, width*2/5))
+			if showRemote && width >= 40 {
+				line += "  " + column(remoteCells[i], min(remotes, 8))
 			}
-			rows = append(rows, line+row[2])
+			if showBranch && width >= 48 {
+				line += "  " + column(row.branch, min(branches, width/5))
+			}
+			if showStatus {
+				line += "  " + row.state
+			}
+			rows = append(rows, line)
 		}
 	}
 	if len(s.pins) > 0 {
 		row := l.tf("dashboard.snapshots_differ", len(s.pins))
 		if !compact || m.verbose {
 			row += "   " + strings.Join(s.pins, " · ")
+		}
+		rows = append(rows, row)
+	}
+	if len(s.lazy) > 0 {
+		row := l.tf("dashboard.lazy_uncloned", len(s.lazy))
+		if m.verbose {
+			row += "   " + strings.Join(s.lazy, " · ")
 		}
 		rows = append(rows, row)
 	}
@@ -362,17 +386,24 @@ func (m *dashboard) View() string {
 	return strings.Join(append(top, fit(footer)), "\n")
 }
 
-var menuSettings = []string{"ui.language", "ui.style", "ui.theme", "sync.fetchOnStart"}
+var menuSettings = []string{"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns", "sync.fetchOnStart"}
+
+func settingValues(key string) []string {
+	if key == "ui.columns" {
+		return columnPresets
+	}
+	return preferences[key]
+}
 
 func (m *dashboard) selectSetting(index int) {
 	m.setting = index
 	key := menuSettings[index]
-	m.option = max(0, slices.Index(preferences[key], m.prefs[key]))
+	m.option = max(0, slices.Index(settingValues(key), m.prefs[key]))
 }
 
 func (m *dashboard) settingKey(key string) tea.Cmd {
 	name := menuSettings[m.setting]
-	values := preferences[name]
+	values := settingValues(name)
 	switch key {
 	case "up", "k":
 		m.selectSetting((m.setting + len(menuSettings) - 1) % len(menuSettings))
@@ -402,16 +433,24 @@ func (m *dashboard) settingKey(key string) tea.Cmd {
 
 func (m *dashboard) settingsView() string {
 	l := m.l
-	labels := []string{l.t("dashboard.setting.language"), l.t("dashboard.setting.layout"), l.t("dashboard.setting.theme"), l.t("dashboard.setting.fetch_on_start")}
+	labels := []string{
+		l.t("dashboard.setting.language"),
+		l.t("dashboard.setting.layout"),
+		l.t("dashboard.setting.theme"),
+		l.t("dashboard.setting.icons"),
+		l.t("dashboard.setting.columns"),
+		l.t("dashboard.setting.fetch_on_start"),
+	}
 	rows := []string{l.t("dashboard.settings_title") + "  ·  " + localName, ""}
 	for i, name := range menuSettings {
+		values := settingValues(name)
 		prefix, value := "  ", m.prefs[name]
 		if value == "" {
-			value = preferences[name][0]
+			value = values[0]
 		}
 		if i == m.setting {
 			prefix = "› "
-			value = "‹ " + preferences[name][m.option] + " ›"
+			value = "‹ " + values[m.option] + " ›"
 		}
 		rows = append(rows, prefix+labels[i]+"   "+value)
 	}

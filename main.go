@@ -40,6 +40,7 @@ func command() *cobra.Command {
 	var concurrency int
 	var execTimeout time.Duration
 	var failFast, stream, runRecursive, runDryRun, configGlobal, listAbs bool
+	var includeLazy, showAll, mvDrop bool
 	var rf repoFilter
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles bool
 	cli := &cobra.Command{Use: "agent-repos", Version: version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
@@ -78,6 +79,13 @@ func command() *cobra.Command {
 		}
 		if action == "config" {
 			return l.configure(cmd.OutOrStdout(), root, args, asJSON, false)
+		}
+		if action == "mv" {
+			rep, err := runMoveRepo(root, args[0], args[1], mvOptions{DryRun: runDryRun, Drop: mvDrop})
+			if err != nil {
+				return err
+			}
+			return l.renderMoveReport(cmd.OutOrStdout(), rep, asJSON)
 		}
 		if action == "doctor" {
 			concurrencyChanged := cmd.Flags().Changed("concurrency")
@@ -172,7 +180,29 @@ func command() *cobra.Command {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		w, err := discoverWithConcurrency(ctx, root, (action == "init" || initMissing) && !runDryRun, localLimit)
+		var w *workspace
+		doInit := (action == "init" || initMissing) && !runDryRun
+		if doInit {
+			initOpts := initOptions{includeLazy: includeLazy}
+			if action == "init" && len(selectors) > 0 {
+				pre, err := discoverWithConcurrency(ctx, root, false, localLimit)
+				if err != nil {
+					return err
+				}
+				picked, err := pre.selectReposWithExcludes(selectors, false)
+				if err != nil {
+					return err
+				}
+				targets := map[string]bool{}
+				for _, r := range picked {
+					targets[r.Path] = true
+				}
+				initOpts.targets = targets
+			}
+			w, err = discoverWithOptions(ctx, root, true, initOpts, localLimit)
+		} else {
+			w, err = discoverWithConcurrency(ctx, root, false, localLimit)
+		}
 		if err != nil {
 			return err
 		}
@@ -225,6 +255,7 @@ func command() *cobra.Command {
 				Ahead:          rf.Ahead,
 				Branch:         rf.Branch,
 				Kind:           rf.Kind,
+				Remote:         rf.Remote,
 				WholeWorkspace: whole,
 			}
 			actionID := action
@@ -434,8 +465,18 @@ func command() *cobra.Command {
 				return err
 			}
 		}
+		plainMode, _ := cmd.Flags().GetBool("plain")
+		dispOpts := displayOptions{
+			Plain:         plainMode,
+			ShowAll:       showAll,
+			ExplicitScope: len(selectors) > 0 || rf.hasDynamic(),
+		}
+		if cfg, cfgErr := settings(root); cfgErr == nil {
+			dispOpts.Columns = cfg["ui.columns"]
+			dispOpts.Icons = cfg["ui.icons"]
+		}
 		if action == cli.Name() && !asJSON {
-			return l.overview(out, w, verbose)
+			return l.overviewWithOptions(out, w, verbose, dispOpts)
 		}
 		if action == "menu" && !asJSON {
 			return menu(cmd, root, w, verbose, noFetch)
@@ -465,6 +506,7 @@ func command() *cobra.Command {
 				Ahead:          rf.Ahead,
 				Branch:         rf.Branch,
 				Kind:           rf.Kind,
+				Remote:         rf.Remote,
 				WholeWorkspace: whole,
 			}
 			return l.renderPlan(out, scope, choices, ps, verbose, asJSON)
@@ -494,7 +536,7 @@ func command() *cobra.Command {
 		if action == "prompt" {
 			return l.handoff(out, root, repos, d.note)
 		}
-		return l.display(out, repos, action == "tree", verbose)
+		return l.displayWithOptions(out, repos, action == "tree", verbose, dispOpts)
 	}
 	cli.RunE = run
 	aliases := map[string][]string{
@@ -512,6 +554,7 @@ func command() *cobra.Command {
 		{"menu", "Open the interactive quick-action menu for sync, commit, push, and conflicts"},
 		{"tree", "Show nested repository paths and branches"},
 		{"init", "Clone missing repositories and initialize submodules from trusted manifests"},
+		{"mv", "Move or archive a manifest-declared repository and update repos.yaml and .gitignore"},
 		{"sync", "Fetch and fast-forward clean tracking branches"},
 		{"config", "Inspect or edit workspace-local settings and optional agent CLI commands"},
 		{"doctor", "Run read-only diagnostics on Git, manifests, ignore rules, branches, and configuration"},
@@ -549,11 +592,25 @@ func command() *cobra.Command {
 			sub.Args = cobra.MaximumNArgs(3)
 			sub.Flags().BoolVar(&configGlobal, "global", false, "inspect or edit user-level global defaults (~/.config/agent-repos/config.yaml)")
 		}
-		if item.name == "init" || item.name == "menu" || item.name == "doctor" {
+		if item.name == "mv" {
+			sub.Use = "mv <src> <dst>"
+			sub.Example = "  agent-repos mv apps/old archive/old\n  agent-repos mv apps/old archive/old --dry-run --json\n  agent-repos mv apps/old archive/old --drop"
+			sub.Args = cobra.ExactArgs(2)
+			sub.ValidArgsFunction = completeMoveArgs
+			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview directory, manifest, and .gitignore changes without modifying files")
+			sub.Flags().BoolVar(&mvDrop, "drop", false, "remove the local checkout after verifying it is clean and pushed")
+		}
+		if item.name == "init" {
+			sub.Use = "init [path|@group ...]"
+			sub.Args = cobra.ArbitraryArgs
+			sub.ValidArgsFunction = completeSelectors
+			sub.Flags().BoolVar(&includeLazy, "include-lazy", false, "also clone lazy/archive repositories when no selector is given")
+		}
+		if item.name == "menu" || item.name == "doctor" {
 			sub.Use = item.name
 			sub.Args = cobra.NoArgs
 		}
-		if item.name != "config" && item.name != "init" && item.name != "menu" && item.name != "doctor" {
+		if item.name != "config" && item.name != "init" && item.name != "mv" && item.name != "menu" && item.name != "doctor" {
 			if item.name == "run" {
 				sub.ValidArgsFunction = completeRunArgs
 			} else {
@@ -567,6 +624,7 @@ func command() *cobra.Command {
 			sub.Flags().BoolVar(&rf.Ahead, "ahead", false, "include only repositories ahead of upstream")
 			sub.Flags().StringVar(&rf.Branch, "branch", "", "include only repositories whose branch matches pattern (exact or glob)")
 			sub.Flags().StringVar(&rf.Kind, "kind", "", "include only repositories of kind: root, clone, submodule")
+			sub.Flags().StringVar(&rf.Remote, "remote", "", "include only repositories matching remote alias or platform (e.g. github, gitea)")
 			if item.name != "sync" {
 				sub.Flags().BoolVar(&rf.Behind, "behind", false, "include only repositories behind upstream")
 			}
@@ -601,9 +659,14 @@ func command() *cobra.Command {
 		}
 		if item.name == "status" {
 			sub.Flags().BoolVar(&fetch, "fetch", false, "refresh origin tracking branches before reporting status")
+			sub.Flags().BoolVar(&showAll, "all", false, "include lazy uncloned repositories in table output")
+		}
+		if item.name == "tree" {
+			sub.Flags().BoolVar(&showAll, "all", false, "include lazy uncloned repositories in table output")
 		}
 		if item.name == "sync" {
 			sub.Flags().BoolVar(&initMissing, "init", false, "initialize missing checkouts before syncing")
+			sub.Flags().BoolVar(&includeLazy, "include-lazy", false, "also clone lazy/archive repositories when used with --init")
 			sub.Flags().BoolVar(&locked, "locked", false, "restore submodules to indexed commits, without pulling branches")
 			sub.Flags().BoolVar(&behindOnly, "behind", false, "fast-forward only clean tracking branches that are already behind")
 			sub.MarkFlagsMutuallyExclusive("init", "locked", "behind")
@@ -614,82 +677,135 @@ func command() *cobra.Command {
 	return cli
 }
 
+type displayOptions struct {
+	Columns       string
+	Icons         string
+	Plain         bool
+	ShowAll       bool
+	ExplicitScope bool
+}
+
 func (l language) display(out io.Writer, repos []repository, tree, verbose bool) error {
-	if len(repos) == 0 {
+	return l.displayWithOptions(out, repos, tree, verbose, displayOptions{})
+}
+
+func (l language) displayWithOptions(out io.Writer, repos []repository, tree, verbose bool, opts displayOptions) error {
+	visible := make([]repository, 0, len(repos))
+	hiddenLazy := 0
+	for _, r := range repos {
+		if r.isLazyUncloned() && !verbose && !opts.ShowAll && !opts.ExplicitScope {
+			hiddenLazy++
+			continue
+		}
+		visible = append(visible, r)
+	}
+	if len(visible) == 0 && hiddenLazy == 0 {
 		fmt.Fprintln(out, l.t("display.no_matches"))
 		return nil
 	}
-	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, l.t("display.table_header"))
-	printed := map[string]bool{}
-	for _, r := range repos {
-		name := r.Path
-		if tree && name != "." {
-			var parts []string
-			for _, component := range strings.Split(path.Dir(name), "/") {
-				if component == "." {
-					continue
+	if len(visible) > 0 {
+		cols := resolveColumns(opts.Columns, visible)
+		iconMode := resolveIconMode(opts.Icons, out, opts.Plain)
+		table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		headers := make([]string, len(cols))
+		for i, col := range cols {
+			headers[i] = l.columnHeader(col)
+		}
+		fmt.Fprintln(table, strings.Join(headers, "\t"))
+		printed := map[string]bool{}
+		for _, r := range visible {
+			name := r.Path
+			if tree && name != "." {
+				var parts []string
+				for _, component := range strings.Split(path.Dir(name), "/") {
+					if component == "." {
+						continue
+					}
+					parts = append(parts, component)
+					parent := strings.Join(parts, "/")
+					if !printed[parent] {
+						fmt.Fprintf(table, "%s%s/%s\n", strings.Repeat("  ", len(parts)), component, strings.Repeat("\t", len(cols)-1))
+						printed[parent] = true
+					}
 				}
-				parts = append(parts, component)
-				parent := strings.Join(parts, "/")
-				if !printed[parent] {
-					fmt.Fprintf(table, "%s%s/\t\t\t\n", strings.Repeat("  ", len(parts)), component)
-					printed[parent] = true
+				printed[name] = true
+				name = strings.Repeat("  ", len(parts)+1) + path.Base(name)
+			}
+			states := []string{}
+			if r.Operation != "" {
+				states = append(states, r.Operation)
+			}
+			if r.isLazyUncloned() {
+				states = append(states, l.t("common.lazy"))
+			} else if r.Missing {
+				states = append(states, l.t("common.missing"))
+			}
+			if r.Conflicts > 0 {
+				states = append(states, l.tf("common.conflicts_count", r.Conflicts))
+			}
+			if r.Changes == 1 {
+				states = append(states, l.t("common.one_change"))
+			} else if r.Changes > 0 {
+				states = append(states, l.tf("common.many_changes", r.Changes))
+			}
+			if r.Staged {
+				states = append(states, l.t("common.staged"))
+			}
+			if len(r.UnstagedFiles) > 0 {
+				states = append(states, l.t("common.prefix_unstaged")+names(r.UnstagedFiles))
+			}
+			if len(r.UntrackedFiles) > 0 {
+				states = append(states, l.t("common.prefix_untracked")+names(r.UntrackedFiles))
+			}
+			if r.Ahead > 0 {
+				states = append(states, fmt.Sprintf("↑%d", r.Ahead))
+			}
+			if r.Behind > 0 {
+				states = append(states, fmt.Sprintf("↓%d", r.Behind))
+			}
+			if r.PointerChanged {
+				states = append(states, l.t("common.snapshot_differs"))
+			}
+			if r.Kind == "submodule" && r.Target == "" {
+				states = append(states, l.t("common.pinned"))
+			} else if !r.Missing && r.Upstream == "" {
+				states = append(states, l.t("common.no_upstream"))
+			}
+			if r.Target == "." {
+				states = append(states, l.t("common.parent_branch_required"))
+			} else if !r.Missing && r.Target != "" && r.Branch != r.Target {
+				states = append(states, l.t("common.prefix_target")+r.Target)
+			}
+			if len(states) == 0 {
+				states = append(states, l.t("common.clean"))
+			}
+			if verbose && r.Upstream != "" {
+				states = append(states, r.Upstream)
+			}
+			statusText := strings.Join(states, ", ")
+			cells := make([]string, len(cols))
+			for i, col := range cols {
+				switch col {
+				case "path":
+					cells[i] = name
+				case "remote":
+					cells[i] = formatRemoteCell(r, iconMode)
+				case "source":
+					cells[i] = r.Kind
+				case "branch":
+					cells[i] = r.Branch
+				case "status":
+					cells[i] = statusText
 				}
 			}
-			printed[name] = true
-			name = strings.Repeat("  ", len(parts)+1) + path.Base(name)
+			fmt.Fprintln(table, strings.Join(cells, "\t"))
 		}
-		states := []string{}
-		if r.Operation != "" {
-			states = append(states, r.Operation)
+		if err := table.Flush(); err != nil {
+			return err
 		}
-		if r.Missing {
-			states = append(states, l.t("common.missing"))
-		}
-		if r.Conflicts > 0 {
-			states = append(states, l.tf("common.conflicts_count", r.Conflicts))
-		}
-		if r.Changes == 1 {
-			states = append(states, l.t("common.one_change"))
-		} else if r.Changes > 0 {
-			states = append(states, l.tf("common.many_changes", r.Changes))
-		}
-		if r.Staged {
-			states = append(states, l.t("common.staged"))
-		}
-		if len(r.UnstagedFiles) > 0 {
-			states = append(states, l.t("common.prefix_unstaged")+names(r.UnstagedFiles))
-		}
-		if len(r.UntrackedFiles) > 0 {
-			states = append(states, l.t("common.prefix_untracked")+names(r.UntrackedFiles))
-		}
-		if r.Ahead > 0 {
-			states = append(states, fmt.Sprintf("↑%d", r.Ahead))
-		}
-		if r.Behind > 0 {
-			states = append(states, fmt.Sprintf("↓%d", r.Behind))
-		}
-		if r.PointerChanged {
-			states = append(states, l.t("common.snapshot_differs"))
-		}
-		if r.Kind == "submodule" && r.Target == "" {
-			states = append(states, l.t("common.pinned"))
-		} else if !r.Missing && r.Upstream == "" {
-			states = append(states, l.t("common.no_upstream"))
-		}
-		if r.Target == "." {
-			states = append(states, l.t("common.parent_branch_required"))
-		} else if !r.Missing && r.Target != "" && r.Branch != r.Target {
-			states = append(states, l.t("common.prefix_target")+r.Target)
-		}
-		if len(states) == 0 {
-			states = append(states, l.t("common.clean"))
-		}
-		if verbose && r.Upstream != "" {
-			states = append(states, r.Upstream)
-		}
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", name, r.Kind, r.Branch, strings.Join(states, ", "))
 	}
-	return table.Flush()
+	if hiddenLazy > 0 {
+		fmt.Fprintf(out, l.t("display.hidden_lazy"), hiddenLazy)
+	}
+	return nil
 }

@@ -20,10 +20,11 @@ type repoFilter struct {
 	Ahead  bool   `json:"ahead,omitempty"`
 	Branch string `json:"branch,omitempty"`
 	Kind   string `json:"kind,omitempty"`
+	Remote string `json:"remote,omitempty"`
 }
 
 func (f repoFilter) hasDynamic() bool {
-	return f.Since != "" || f.Dirty || f.Clean || f.Staged || f.Behind || f.Ahead || f.Branch != "" || f.Kind != ""
+	return f.Since != "" || f.Dirty || f.Clean || f.Staged || f.Behind || f.Ahead || f.Branch != "" || f.Kind != "" || f.Remote != ""
 }
 
 func (f repoFilter) cliFlags() []string {
@@ -55,6 +56,9 @@ func (f repoFilter) cliFlags() []string {
 	if f.Kind != "" {
 		args = append(args, "--kind", f.Kind)
 	}
+	if f.Remote != "" {
+		args = append(args, "--remote", f.Remote)
+	}
 	return args
 }
 
@@ -68,6 +72,11 @@ func (f repoFilter) validate() error {
 	if f.Branch != "" {
 		if _, err := path.Match(f.Branch, ""); err != nil {
 			return fmt.Errorf("--branch: invalid pattern %q: %w", f.Branch, err)
+		}
+	}
+	if f.Remote != "" {
+		if _, err := path.Match(f.Remote, ""); err != nil {
+			return fmt.Errorf("--remote: invalid pattern %q: %w", f.Remote, err)
 		}
 	}
 	if f.Since != "" {
@@ -253,6 +262,9 @@ func applyDynamicFilter(ctx context.Context, repos []repository, rf repoFilter, 
 			continue
 		}
 		if rf.Kind != "" && r.Kind != rf.Kind {
+			continue
+		}
+		if rf.Remote != "" && !matchesRemoteFilter(r, rf.Remote) {
 			continue
 		}
 		if rf.Branch != "" {

@@ -13,3 +13,5 @@ ui:
   language: auto # auto, zh-CN, en
   style: dashboard # dashboard, compact, plain
   theme: auto # auto, light, dark, mono
+  icons: auto # auto, nerdfont, unicode, ascii
+  columns: auto # auto or comma-separated subset of path,remote,source,branch,status

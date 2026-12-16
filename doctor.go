@@ -164,7 +164,14 @@ func runDoctor(ctx context.Context, root string, localLimit int) doctorReport {
 				// 校验直接子独立 clone 在父仓 .gitignore 中是否存在锚定忽略规则。
 				if !r.Missing {
 					if m, merr := loadManifest(r.dir); merr == nil {
-						for rel := range m.Repos {
+						for rel, decl := range m.Repos {
+							isLazy := m.isLazyPath(rel)
+							if decl.Lazy != nil {
+								isLazy = *decl.Lazy
+							}
+							if isLazy && !exists(filepath.Join(r.dir, filepath.FromSlash(rel), ".git")) {
+								continue
+							}
 							ok, ierr := hasAnchoredIgnoreLine(r.dir, rel)
 							if ierr != nil {
 								repoIssues++
@@ -183,6 +190,9 @@ func runDoctor(ctx context.Context, root string, localLimit int) doctorReport {
 							}
 						}
 					}
+				}
+				if r.isLazyUncloned() {
+					continue
 				}
 				if r.Missing {
 					repoIssues++

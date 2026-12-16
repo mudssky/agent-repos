@@ -20,15 +20,19 @@ const localName = "repos.local.yaml"
 //go:embed repos.local.example.yaml
 var localTemplate []byte
 
-var keys = []string{"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt", "sync.fetchOnStart", "ui.language", "ui.style", "ui.theme"}
+var keys = []string{"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt", "sync.fetchOnStart", "ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns"}
 var preferences = map[string][]string{
 	"ui.style":          {"dashboard", "compact", "plain"},
 	"ui.theme":          {"auto", "light", "dark", "mono"},
 	"ui.language":       {"auto", "zh-CN", "en"},
+	"ui.icons":          {"auto", "nerdfont", "unicode", "ascii"},
 	"sync.fetchOnStart": {"false", "true"},
 }
 
 func validatePref(key, value string) error {
+	if key == "ui.columns" {
+		return validateColumns(value)
+	}
 	if allowed, ok := preferences[key]; ok && value != "" && !slices.Contains(allowed, value) {
 		return fmt.Errorf("%s: expected %s", key, strings.Join(allowed, ", "))
 	}
@@ -119,6 +123,9 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 			for j := 0; j < len(value.Content); j += 2 {
 				k, v := key+"."+value.Content[j].Value, value.Content[j+1]
 				_, known := preferences[k]
+				if k == "ui.columns" {
+					known = true
+				}
 				if _, seen := values[k]; seen || !known || v.Kind != yaml.ScalarNode {
 					return nil, nil, fmt.Errorf("%s: unknown or duplicate preference %q", file, k)
 				}
@@ -170,6 +177,15 @@ func settings(root string) (map[string]string, error) {
 		return nil, err
 	}
 	for _, key := range keys {
+		if key == "ui.columns" {
+			if !localExists && globalExists && globalValues[key] != "" {
+				values[key] = globalValues[key]
+			}
+			if values[key] == "" {
+				values[key] = "auto"
+			}
+			continue
+		}
 		if allowed, ok := preferences[key]; ok {
 			// When repos.local.yaml does not exist, readConfigFile parses localTemplate defaults;
 			// allow an existing user global config to supply defaults before falling back.

@@ -25,6 +25,7 @@ type declaration struct {
 	defaults `yaml:",inline"`
 	Repo     string `yaml:"repo"`
 	URL      string `yaml:"url"`
+	Lazy     *bool  `yaml:"lazy,omitempty"`
 }
 
 type scriptSpec struct {
@@ -133,14 +134,72 @@ type manifest struct {
 	Version  int                    `yaml:"version"`
 	Defaults defaults               `yaml:"defaults"`
 	Remotes  map[string]string      `yaml:"remotes"`
+	Lazy     []string               `yaml:"lazy"`
 	Repos    map[string]declaration `yaml:"repos"`
 	Groups   map[string][]string    `yaml:"groups"`
 	Scripts  map[string]scriptSpec  `yaml:"scripts"`
 }
 
 type child struct {
-	path, url, branch, module string
-	skip                      bool
+	path, url, branch, module, remote string
+	skip, lazy                        bool
+}
+
+func validateLazyPattern(pattern string) error {
+	if strings.TrimSpace(pattern) == "" {
+		return errors.New("lazy pattern cannot be empty")
+	}
+	base := strings.TrimSuffix(pattern, "/**")
+	if base == "" || !filepath.IsLocal(base) || path.Clean(base) != base || strings.Contains(pattern, "\\") {
+		return fmt.Errorf("invalid lazy pattern %q", pattern)
+	}
+	if _, err := path.Match(base, ""); err != nil {
+		return fmt.Errorf("invalid lazy pattern %q: %w", pattern, err)
+	}
+	return nil
+}
+
+func matchLazyPattern(pattern, rel string) bool {
+	if strings.HasSuffix(pattern, "/**") {
+		base := strings.TrimSuffix(pattern, "/**")
+		return rel == base || strings.HasPrefix(rel, base+"/")
+	}
+	if hit, err := path.Match(pattern, rel); err == nil && hit {
+		return true
+	}
+	return rel == pattern || strings.HasPrefix(rel, pattern+"/")
+}
+
+func (m manifest) isLazyPath(rel string) bool {
+	for _, pattern := range m.Lazy {
+		if matchLazyPattern(pattern, rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchRemoteAlias resolves the longest matching remote alias for a Git URL.
+func (m manifest) matchRemoteAlias(rawURL string) string {
+	norm := strings.TrimRight(strings.TrimSuffix(strings.TrimSpace(rawURL), ".git"), "/")
+	if norm == "" {
+		return ""
+	}
+	bestAlias := ""
+	bestLen := 0
+	for alias, base := range m.Remotes {
+		prefix := strings.TrimRight(strings.TrimSpace(base), "/")
+		if prefix == "" {
+			continue
+		}
+		if strings.HasPrefix(norm, prefix+"/") || norm == prefix {
+			if len(prefix) > bestLen || (len(prefix) == bestLen && alias < bestAlias) {
+				bestAlias = alias
+				bestLen = len(prefix)
+			}
+		}
+	}
+	return bestAlias
 }
 
 func loadManifest(dir string) (manifest, error) {
@@ -171,6 +230,11 @@ func loadManifest(dir string) (manifest, error) {
 	for key := range m.Agent {
 		if key != "commitPrompt" && key != "resolvePrompt" && key != "syncPrompt" {
 			return m, fmt.Errorf("%s: %s is not a shared prompt, use repos.local.yaml for commands and model", file, key)
+		}
+	}
+	for _, pattern := range m.Lazy {
+		if err := validateLazyPattern(pattern); err != nil {
+			return m, fmt.Errorf("%s: %w", file, err)
 		}
 	}
 	for name := range m.Scripts {
@@ -216,6 +280,7 @@ func (m manifest) children(dir string) ([]child, error) {
 			return nil, fmt.Errorf("%q already belongs to .gitmodules; remove its repos.yaml entry", rel)
 		}
 		url := decl.URL
+		remoteAlias := ""
 		if url != "" && (decl.Remote != "" || decl.Repo != "") {
 			return nil, fmt.Errorf("%s: use url or remote/repo, not both", rel)
 		}
@@ -236,12 +301,19 @@ func (m manifest) children(dir string) ([]child, error) {
 				return nil, fmt.Errorf("%s: invalid repo name", rel)
 			}
 			url = base + "/" + strings.TrimSuffix(name, ".git") + ".git"
+			remoteAlias = alias
+		} else {
+			remoteAlias = m.matchRemoteAlias(url)
 		}
 		branch := decl.Branch
 		if branch == "" {
 			branch = m.Defaults.Branch
 		}
-		subs[rel] = child{path: rel, branch: branch, url: url}
+		isLazy := m.isLazyPath(rel)
+		if decl.Lazy != nil {
+			isLazy = *decl.Lazy
+		}
+		subs[rel] = child{path: rel, branch: branch, url: url, remote: remoteAlias, lazy: isLazy}
 	}
 	list := make([]child, 0, len(subs))
 	for _, c := range subs {
