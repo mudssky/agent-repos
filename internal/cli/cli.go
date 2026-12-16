@@ -52,6 +52,7 @@ func NewCommand() *cobra.Command {
 	var catalogWrite string
 	var execAllowExit []string
 	var searchFilesOnly, searchIgnoreCase bool
+	var topWorkspace, workspaceRootOnly bool
 	var rf workspace.Filter
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles bool
 
@@ -76,6 +77,7 @@ func NewCommand() *cobra.Command {
 	installHelp(cli)
 	cli.Example = "  agent-repos\n  agent-repos plan --json\n  agent-repos status --json\n  agent-repos menu\n  agent-repos config set ui.language zh-CN"
 	flags.StringVarP(&dir, "directory", "C", ".", "workspace root")
+	flags.BoolVar(&topWorkspace, "top", false, "resolve the outermost enclosing workspace root instead of the nearest workspace")
 	flags.BoolVar(&asJSON, "json", false, "print machine-readable status")
 	flags.BoolVarP(&verbose, "verbose", "v", false, "show upstream and skipped repositories")
 
@@ -86,9 +88,18 @@ func NewCommand() *cobra.Command {
 			return config.Configure(l, cmd.OutOrStdout(), "", args, asJSON, true)
 		}
 		dirExplicit := cmd.Root().PersistentFlags().Changed("directory")
-		root, err := workspace.ResolveRoot(dir, dirExplicit)
+		root, err := workspace.ResolveRootWithOptions(dir, dirExplicit, topWorkspace)
 		if err != nil {
 			return err
+		}
+		if action == "root" {
+			if asJSON {
+				enc := json.NewEncoder(cmd.OutOrStdout())
+				enc.SetIndent("", "  ")
+				return enc.Encode(map[string]any{"root": root, "top": topWorkspace})
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), root)
+			return nil
 		}
 		if action == "config" {
 			return config.Configure(l, cmd.OutOrStdout(), root, args, asJSON, false)
@@ -160,6 +171,13 @@ func NewCommand() *cobra.Command {
 			}
 			selectors = args[:dash]
 			execCmdArgs = args[dash:]
+			if workspaceRootOnly {
+				if len(selectors) > 0 || rf.HasDynamic() {
+					return fmt.Errorf("--workspace-root (-w) cannot be combined with selectors or dynamic filters")
+				}
+				selectors = []string{"."}
+				rf.Exact = true
+			}
 		}
 		if action == "search" {
 			dash := cmd.ArgsLenAtDash()
@@ -188,6 +206,11 @@ func NewCommand() *cobra.Command {
 				selectors = head[1:]
 			} else {
 				selectors = nil
+			}
+			if workspaceRootOnly {
+				if runRecursive || len(selectors) > 0 || rf.HasDynamic() {
+					return fmt.Errorf("--workspace-root (-w) cannot be combined with --recursive, selectors, or dynamic filters")
+				}
 			}
 		}
 		if action == "init" {
@@ -684,6 +707,7 @@ func NewCommand() *cobra.Command {
 		{"search", "Search code across selected repositories concurrently using ripgrep (rg)"},
 		{"run", "List or run named scripts declared in agent-repos.yaml (root by default, -r across repositories)"},
 		{"workspace", "Print a VS Code workspace file for the workspace root"},
+		{"root", "Print the resolved enclosing workspace root directory (use --top for outermost)"},
 		{"prompt", "Print a read-only handoff for a coding agent"},
 	} {
 		sub := &cobra.Command{Use: item.name + " [path|@group ...]", Aliases: aliases[item.name], Short: item.desc, Args: cobra.ArbitraryArgs, RunE: run}
@@ -692,7 +716,8 @@ func NewCommand() *cobra.Command {
 		}
 		if item.name == "exec" {
 			sub.Use = "exec [path|@group ...] -- <command> [args...]"
-			sub.Example = "  agent-repos exec -- git status -s\n  agent-repos exec --since 30d '!@docs' -- go test ./...\n  agent-repos exec --allow-exit 1 @apps -- rg -l TODO\n  agent-repos exec --stream @product -- make test"
+			sub.Example = "  agent-repos exec -- git status -s\n  agent-repos exec -w -- pnpm test\n  agent-repos exec --since 30d '!@docs' -- go test ./...\n  agent-repos exec --allow-exit 1 @apps -- rg -l TODO\n  agent-repos exec --stream @product -- make test"
+			sub.Flags().BoolVarP(&workspaceRootOnly, "workspace-root", "w", false, "run command in the resolved workspace root only (like pnpm -w exec)")
 			sub.Flags().DurationVar(&execTimeout, "timeout", ops.DefaultExecTimeout, "per-repository command timeout (0 disables timeout)")
 			sub.Flags().BoolVar(&failFast, "fail-fast", false, "cancel remaining repositories after the first failure")
 			sub.Flags().BoolVar(&stream, "stream", false, "stream output line-by-line with [repo] prefixes instead of buffering")
@@ -707,7 +732,8 @@ func NewCommand() *cobra.Command {
 		}
 		if item.name == "run" {
 			sub.Use = "run [script] [path|@group ...] [-- args...]"
-			sub.Example = "  agent-repos run\n  agent-repos run check\n  agent-repos run -r test --since 30d --stream\n  agent-repos run -r test --dry-run --json"
+			sub.Example = "  agent-repos run\n  agent-repos run check\n  agent-repos run -w install\n  agent-repos run -r test --since 30d --stream\n  agent-repos run -r test --dry-run --json"
+			sub.Flags().BoolVarP(&workspaceRootOnly, "workspace-root", "w", false, "run script in the resolved workspace root only (default; mirrors pnpm -w)")
 			sub.Flags().BoolVarP(&runRecursive, "recursive", "r", false, "run script concurrently across selected repositories (like pnpm -r)")
 			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview target repositories and commands without executing")
 			sub.Flags().DurationVar(&execTimeout, "timeout", ops.DefaultExecTimeout, "per-repository command timeout (0 disables timeout)")
@@ -759,11 +785,11 @@ func NewCommand() *cobra.Command {
 			sub.Flags().BoolVar(&initScan, "scan", false, "scan and adopt unmanaged local Git repositories into agent-repos.yaml (same as adopt)")
 			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview scan/adopt changes without writing (used with --scan)")
 		}
-		if item.name == "menu" || item.name == "doctor" {
+		if item.name == "menu" || item.name == "doctor" || item.name == "root" {
 			sub.Use = item.name
 			sub.Args = cobra.NoArgs
 		}
-		if item.name != "config" && item.name != "init" && item.name != "adopt" && item.name != "add" && item.name != "mv" && item.name != "menu" && item.name != "doctor" {
+		if item.name != "config" && item.name != "init" && item.name != "adopt" && item.name != "add" && item.name != "mv" && item.name != "menu" && item.name != "doctor" && item.name != "root" {
 			if item.name == "run" {
 				sub.ValidArgsFunction = completeRunArgs
 			} else {

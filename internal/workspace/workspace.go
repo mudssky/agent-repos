@@ -200,9 +200,19 @@ func (r *Repository) Inspect() error {
 }
 
 // ResolveRoot returns the explicit directory when explicit is true; otherwise
-// it walks up from dir to find the outermost managing workspace root (via repos.yaml
-// or .gitmodules), falling back to the nearest enclosing Git worktree root.
+// it walks up from dir to find the nearest enclosing managing workspace root
+// (via agent-repos.yaml/.agent-repos.yaml with child repos/discover or .gitmodules),
+// matching pnpm workspace resolution. Falls back to the nearest Git worktree root.
 func ResolveRoot(dir string, explicit bool) (string, error) {
+	return ResolveRootWithOptions(dir, explicit, false)
+}
+
+// ResolveRootWithOptions resolves the workspace root from dir.
+// When explicit is true, abs(dir) is returned as-is.
+// When top is false (default), the nearest enclosing managing workspace root is selected
+// (stopping at the current repo if it manages children itself).
+// When top is true, the outermost managing workspace root owning dir is selected.
+func ResolveRootWithOptions(dir string, explicit, top bool) (string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
@@ -225,20 +235,57 @@ func ResolveRoot(dir string, explicit bool) (string, error) {
 	if len(gitRoots) == 0 {
 		return abs, nil
 	}
-	// Walk from outermost to innermost candidate root and pick the outermost one
-	// whose manifest or .gitmodules actually owns a prefix of the current path.
-	for i := len(gitRoots) - 1; i >= 1; i-- {
+	if top {
+		// Walk from outermost to innermost candidate root and pick the outermost one
+		// whose manifest or .gitmodules owns a prefix of the current path.
+		for i := len(gitRoots) - 1; i >= 1; i-- {
+			cand := gitRoots[i]
+			rel, err := filepath.Rel(cand, abs)
+			if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+				continue
+			}
+			if workspaceOwnsPath(cand, filepath.ToSlash(rel)) {
+				return cand, nil
+			}
+		}
+		return gitRoots[0], nil
+	}
+	// Default (pnpm-style): if the innermost Git root itself manages children
+	// (repos, discover, or .gitmodules), stay inside this workspace boundary.
+	if isManagingWorkspace(gitRoots[0]) {
+		return gitRoots[0], nil
+	}
+	// Otherwise walk from nearest enclosing parent upward to find the nearest managing workspace.
+	for i := 1; i < len(gitRoots); i++ {
 		cand := gitRoots[i]
 		rel, err := filepath.Rel(cand, abs)
 		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 			continue
 		}
-		relSlash := filepath.ToSlash(rel)
-		if workspaceOwnsPath(cand, relSlash) {
+		if workspaceOwnsPath(cand, filepath.ToSlash(rel)) {
 			return cand, nil
 		}
 	}
 	return gitRoots[0], nil
+}
+
+// isManagingWorkspace reports whether root declares child repositories (via manifest
+// repos/discover or .gitmodules). Leaf repositories carrying only metadata (desc/tags)
+// in .agent-repos.yaml return false so commands inside them still resolve to their parent.
+func isManagingWorkspace(root string) bool {
+	if gitx.Exists(filepath.Join(root, ".gitmodules")) {
+		if subs, err := manifest.Submodules(root); err == nil && len(subs) > 0 {
+			return true
+		}
+	}
+	if manifest.ResolvePath(root) == "" {
+		return false
+	}
+	m, err := manifest.Load(root)
+	if err != nil {
+		return false
+	}
+	return len(m.Repos) > 0 || len(m.Discover) > 0
 }
 
 func workspaceOwnsPath(root, relSlash string) bool {

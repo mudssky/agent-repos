@@ -128,3 +128,98 @@ groups:
 		t.Fatalf("unexpected monorepo-hub .ignore:\n%s", string(ignoreBytes))
 	}
 }
+
+func TestNestedNearestWorkspaceTopRootAndExecW(t *testing.T) {
+	d := setup(t)
+	leafRemote := seed(t, d, "leaf-remote")
+	hubRemote := seed(t, d, "hub-remote")
+	topRoot := seed(t, d, "top-workspace")
+
+	// Leaf carries a metadata-only .agent-repos.yaml (no child repos); must NOT block parent resolution.
+	write(t, leafRemote, ".agent-repos.yaml", "version: 1\ndesc: Leaf config repo\ntags: [config]\n")
+	mustGit(t, leafRemote, "add", ".agent-repos.yaml")
+	mustGit(t, leafRemote, "commit", "-m", "add leaf metadata")
+
+	// Middle hub manages leaf and defines a hub-level script.
+	write(t, hubRemote, "agent-repos.yaml", fmt.Sprintf(`version: 1
+desc: Domain hub
+repos:
+  configs/leaf:
+    url: %q
+scripts:
+  hub-ping:
+    cmd: ["sh", "-c", "printf hub-ok"]
+`, leafRemote))
+	mustGit(t, hubRemote, "add", "agent-repos.yaml")
+	mustGit(t, hubRemote, "commit", "-m", "add hub manifest")
+
+	// Outer meta-workspace manages hub and defines a top-level script.
+	write(t, topRoot, "agent-repos.yaml", fmt.Sprintf(`version: 1
+desc: Top workspace
+repos:
+  hubs/my-hub:
+    url: %q
+scripts:
+  top-ping:
+    cmd: ["sh", "-c", "printf top-ok"]
+`, hubRemote))
+	mustGit(t, topRoot, "add", "agent-repos.yaml")
+	mustGit(t, topRoot, "commit", "-m", "add top manifest")
+	run(t, topRoot, "init")
+
+	hubDir := filepath.Join(topRoot, "hubs", "my-hub")
+	leafDir := filepath.Join(hubDir, "configs", "leaf")
+
+	runIn := func(cwd string, args ...string) string {
+		t.Helper()
+		oldWd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chdir(cwd); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Chdir(oldWd) }()
+		cmd := NewCommand()
+		var out strings.Builder
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("args %v in %s failed: %v\n%s", args, cwd, err, out.String())
+		}
+		return out.String()
+	}
+
+	// 1. Inside hub itself: default root is hubDir; --top jumps to topRoot.
+	if got := strings.TrimSpace(runIn(hubDir, "root")); got != hubDir {
+		t.Fatalf("root in hub = %q, want %q", got, hubDir)
+	}
+	if got := strings.TrimSpace(runIn(hubDir, "--top", "root")); got != topRoot {
+		t.Fatalf("--top root in hub = %q, want %q", got, topRoot)
+	}
+
+	// 2. Inside leaf repo (even with .agent-repos.yaml metadata): default root is nearest hubDir; --top jumps to topRoot.
+	if got := strings.TrimSpace(runIn(leafDir, "root")); got != hubDir {
+		t.Fatalf("root in leaf = %q, want %q", got, hubDir)
+	}
+	if got := strings.TrimSpace(runIn(leafDir, "--top", "root")); got != topRoot {
+		t.Fatalf("--top root in leaf = %q, want %q", got, topRoot)
+	}
+
+	// 3. Running parent hub script from inside leaf works directly (and -w mirrors pnpm -w run).
+	if got := runIn(leafDir, "run", "-w", "hub-ping"); !strings.Contains(got, "hub-ok") {
+		t.Fatalf("expected hub-ping from leaf, got:\n%s", got)
+	}
+	if got := runIn(leafDir, "--top", "run", "top-ping"); !strings.Contains(got, "top-ok") {
+		t.Fatalf("expected --top run top-ping from leaf, got:\n%s", got)
+	}
+
+	// 4. `exec -w -- pwd` runs in the nearest workspace root (hubDir); `--top exec -w -- pwd` runs in topRoot.
+	if got := runIn(leafDir, "exec", "-w", "--", "pwd"); !strings.Contains(got, hubDir) {
+		t.Fatalf("exec -w from leaf should run in hubDir (%s), got:\n%s", hubDir, got)
+	}
+	if got := runIn(leafDir, "--top", "exec", "-w", "--", "pwd"); !strings.Contains(got, topRoot) {
+		t.Fatalf("--top exec -w from leaf should run in topRoot (%s), got:\n%s", topRoot, got)
+	}
+}

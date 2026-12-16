@@ -20,6 +20,7 @@ commands:
   search: "Search code across selected repositories concurrently using ripgrep (rg)"
   run: "List or run named scripts declared in agent-repos.yaml (root by default, -r across repositories)"
   workspace: "Print a VS Code workspace file for the workspace root"
+  root: "Print the resolved enclosing workspace root directory (use --top for outermost)"
   prompt: "Print a read-only handoff for a coding agent"
   update: "Check or install the latest stable GitHub release"
   completion: "Generate the autocompletion script for the specified shell"
@@ -31,6 +32,8 @@ commands:
 
 flags:
   directory: "workspace root"
+  top: "resolve the outermost enclosing workspace root instead of the nearest workspace"
+  workspace-root: "run in the resolved workspace root only (like pnpm -w)"
   json: "print machine-readable status"
   verbose: "show upstream and skipped repositories"
   style: "menu style: dashboard, compact, plain"

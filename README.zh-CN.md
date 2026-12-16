@@ -18,7 +18,7 @@ agent-repos tree -v
 agent-repos sync --help
 ```
 
-`--lang` 优先于环境变量 `AGENT_REPOS_LANG`，其次是工作区 `agent-repos.local.yaml` 和用户级全局配置 `~/.config/agent-repos/config.yaml`（可用 `agent-repos config --global set ui.language zh-CN` 在任意目录设置）。在受管子仓目录内不传 `-C` 运行时，会自动向上定位最外层工作区根；显式 `-C` 始终严格以指定目录为准。高频命令支持短别名：`st`（`status`）、`ls`（`list`）、`p`（`plan`）、`x`（`exec`）、`r`（`run`）、`ci`（`commit`）。可选 `zh-CN`、`en` 和 `auto`。自动模式依次检查 LC_ALL、LC_MESSAGES、LANG，中文区域使用中文，其他区域使用英文。底层 Git 报错保留原文，便于排错。切换界面语言不会重写已有提示词或提交规范。
+`--lang` 优先于环境变量 `AGENT_REPOS_LANG`，其次是工作区 `agent-repos.local.yaml` 和用户级全局配置 `~/.config/agent-repos/config.yaml`（可用 `agent-repos config --global set ui.language zh-CN` 在任意目录设置）。在受管子仓目录内不传 `-C` 运行时，默认像 `pnpm` 一样向上定位最近一层工作区父仓（加 `--top` 跳至最外层总工作区；显式 `-C` 始终严格以指定目录为准；可用 `agent-repos root` 输出当前工作区根、`agent-repos exec -w -- <命令>` 或 `agent-repos run -w <脚本>` 直接在父仓根执行）。高频命令支持短别名：`st`（`status`）、`ls`（`list`）、`p`（`plan`）、`x`（`exec`）、`r`（`run`）、`ci`（`commit`）。可选 `zh-CN`、`en` 和 `auto`。自动模式依次检查 LC_ALL、LC_MESSAGES、LANG，中文区域使用中文，其他区域使用英文。底层 Git 报错保留原文，便于排错。切换界面语言不会重写已有提示词或提交规范。
 
 ## 检查与同步
 

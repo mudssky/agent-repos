@@ -19,6 +19,7 @@ agent-repos status <scope> --json   # Deferred git inspection (scans only matche
 ```
 
 - Prefer `agent-repos catalog --json` first to pick the exact target repository path(s).
+- **pnpm-style nearest workspace resolution**: Running `agent-repos` inside a nested hub (e.g. `hubs/agent-hub`) or any of its child repos resolves to that **nearest** managing workspace root (`hubs/agent-hub`), not the outer meta-workspace. Use `--top` to jump to the outermost workspace root (`agent-repos --top status`), `agent-repos root` to print the active root, `agent-repos run <script>` to run a parent workspace script, and `agent-repos exec -w -- <cmd>` to run an ad-hoc command in the workspace root (mirroring `pnpm -w`).
 - Once inside a specific child repository or nested hub (`hubs/*`), follow that repository's own `AGENTS.md` / `CLAUDE.md` / specs.
 
 ## 2. Multi-Repo CLI Rules & Pitfalls

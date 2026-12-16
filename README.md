@@ -26,8 +26,10 @@ go build .
 ```
 
 Run from anywhere inside a managed workspace—when `-C` is omitted, `agent-repos`
-walks upward to locate the outermost managing workspace root (`agent-repos.yaml` or
-`.gitmodules`), or pass `-C <directory>` to target an explicit directory. For an
+walks upward to locate the nearest enclosing managing workspace root (`agent-repos.yaml` or
+`.gitmodules`, matching `pnpm` workspace resolution). Pass `--top` to jump to the
+outermost workspace root, `-C <directory>` to target an explicit directory, `agent-repos root`
+to print the resolved root, or `agent-repos exec -w -- <cmd>` to run a command in the workspace root only. For an
 existing submodule project, use these commands directly. No manifest is required.
 
 ```sh

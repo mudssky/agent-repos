@@ -20,6 +20,7 @@ commands:
   search: "跨选中仓库并发调用 ripgrep (rg) 搜索代码（无命中不报错）"
   run: "列出或执行 agent-repos.yaml 中声明的命名脚本（默认根仓，-r 跨仓多态并发）"
   workspace: "输出 VS Code 多根工作区配置"
+  root: "输出当前解析到的父工作区根目录（加 --top 跳至最外层总工作区）"
   prompt: "生成供 Agent 只读检查的提示词"
   update: "检查或安装 GitHub 最新稳定版"
   completion: "为指定 Shell 生成自动补全脚本"
@@ -31,6 +32,8 @@ commands:
 
 flags:
   directory: "工作区根目录"
+  top: "定位最外层总工作区根，而非默认的最近一层父工作区"
+  workspace-root: "仅在当前解析到的父工作区根执行（对标 pnpm -w）"
   json: "输出机器可读的 JSON"
   verbose: "显示上游分支和跳过的仓库"
   style: "界面风格，可选 dashboard、compact、plain"

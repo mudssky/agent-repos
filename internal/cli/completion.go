@@ -15,7 +15,8 @@ import (
 func completionRoot(cmd *cobra.Command) (string, error) {
 	flags := cmd.Root().PersistentFlags()
 	dir, _ := flags.GetString("directory")
-	return workspace.ResolveRoot(dir, flags.Changed("directory"))
+	top, _ := flags.GetBool("top")
+	return workspace.ResolveRootWithOptions(dir, flags.Changed("directory"), top)
 }
 
 func completeSelectors(cmd *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {

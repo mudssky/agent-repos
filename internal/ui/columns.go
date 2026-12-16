@@ -32,7 +32,8 @@ func CommandLanguage(cmd *cobra.Command) i18n.Language {
 	}
 	if value == "" {
 		dir, _ := flags.GetString("directory")
-		if root, err := workspace.ResolveRoot(dir, flags.Changed("directory")); err == nil && gitx.Exists(filepath.Join(root, config.LocalName)) {
+		top, _ := flags.GetBool("top")
+		if root, err := workspace.ResolveRootWithOptions(dir, flags.Changed("directory"), top); err == nil && gitx.Exists(filepath.Join(root, config.LocalName)) {
 			if _, cfg, err := config.LocalConfig(root); err == nil {
 				value = cfg["ui.language"]
 			}
