@@ -1,49 +1,51 @@
 ---
 type: operation
 title: 跨仓并发执行与发布更新
-description: 说明 agent-repos exec 受控并发执行模型、环境隔离、输出截断，以及自更新校验与跨平台发版流程。
-tags: [operations, exec, concurrency, release, update]
+description: 说明 agent-repos exec、repos.yaml 命名脚本 run（根仓与 -r 多态并发）、--stream 流式输出，以及自更新与跨平台发版流程。
+tags: [operations, exec, run, stream, release, update]
 verified:
   - by: host-agent/openwiki-okf-0.2
-    at: 2026-12-16T06:39:00.000Z
+    at: 2026-12-16T08:03:00.000Z
 sources:
   - id: openwiki-source-exec
     resource: repo://exec.go
+  - id: openwiki-source-run
+    resource: repo://run.go
   - id: openwiki-source-update
     resource: repo://update.go
   - id: openwiki-source-release-sh
     resource: repo://scripts/release.sh
   - id: openwiki-source-release-yml
     resource: repo://.github/workflows/release.yml
-generated: { by: "host-agent", at: "2026-12-16T06:39:00.000Z" }
+generated: { by: "host-agent", at: "2026-12-16T08:03:00.000Z" }
 ---
 
 # 跨仓并发执行与发布更新
 
-本页覆盖跨仓受控并发命令执行（`exec.go`）、CLI 自更新机制（`update.go`）以及多平台构建与 GitHub Release 发布流水线。
+本页覆盖跨仓受控并发命令执行（`exec.go`）、工作区命名脚本（`run.go`）、自更新机制（`update.go`）以及多平台发版流水线。
 
-## 跨仓受控并发执行（`exec.go`）
+## 跨仓并发执行与流式输出（`exec.go`）
 
-命令形态：`agent-repos exec [path|@group ...] [--exact] [-j N] [--timeout 5m] [--fail-fast] [--json] -- <command> [args...]`。
+`runExecInRepos` 与 `runExecTasks` 为 `exec` 和 `run` 提供统一底座：
 
-- **参数分离与无隐式 shell**：`main.go` 通过 Cobra 的 `cmd.ArgsLenAtDash()` 将 `--` 之前解析为多路径/`@group` 选择器，之后直接作为 `exec.CommandContext(repoCtx, cmd[0], cmd[1:]...)` 的参数数组执行，避免跨平台 shell 注入与转义问题（需要 shell 特性时由调用方显式传 `sh -c ...`）。
-- **保守默认并发与取消**：默认使用 `defaultExecConcurrency()`（单核 `1`，多核 `max(2, min(NumCPU/2, 4))`），防止单仓测试/构建命令的多核叠加压垮宿主机。支持单仓超时 `--timeout`（默认 `5m`，`0` 关闭）与 `--fail-fast`（首个失败后 cancel 共享上下文，未开始或被中止的仓库记为 `canceled`）。
-- **环境与输出保护**：
-  - `cleanGitEnv()` 剥离 `GIT_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_COMMON_DIR`、`GIT_PREFIX`、`GIT_OBJECT_DIRECTORY`，确保各仓在各自 `r.dir` 干净运行。
-  - `limitedBuffer` 对每个仓库的 `stdout` 与 `stderr` 分别设 `64 KiB`（`maxExecOutputBytes`）硬上限，超限时置 `truncated: true`。
-  - 缺失检出（`r.Missing`）自动跳过并记录 `status: "skipped"`。
-- **结果归拢**：借助 `runBounded` 按仓库原顺序输出——文本模式按 `==> <path> (...)` 分段打印、绝不穿插乱序；`--json` 模式返回完整 `execReport`（含成功/失败/超时/取消/跳过计数、并发度、总耗时与逐仓退出码）。任一仓未成功时返回非零退出码（`--json` 走 `reportedError` 避免重复错误行）。
+- **保守默认并发与环境隔离**：默认采用 `defaultExecConcurrency()`（单核 `1`，多核 `max(2, min(NumCPU/2, 4))`），支持 `-j`/`--concurrency`、`--timeout`（默认 `5m`）与 `--fail-fast`；`cleanGitEnv()` 剥离 `GIT_*` 环境变量；`limitedBuffer` 对单仓 stdout/stderr 各设 `64 KiB` 上限保护。
+- **两种输出模式**：
+  - 默认与 `--json`：按仓库顺序归拢日志，输出含逐仓退出码、耗时与截断摘要的 `execReport`（任一仓失败退出非零）。
+  - `--stream`（与 `--json` 互斥）：通过带共享互斥锁的 `prefixLineWriter` 按 `[<repo-path>] ` 前缀实时逐行输出，整行不撕裂，末尾附统一汇总。
 
-## 自更新机制（`update.go`）
+## 工作区命名脚本 `agent-repos run`（`run.go`）
 
-- **版本来源**：正式发布通过 `-ldflags "-X main.version=<tag>"` 注入；`go install` 场景在 `init()` 中读取 `debug.ReadBuildInfo().Main.Version`。仅匹配 `^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$` 的稳定版参与比较。
-- **后台更新检查**：仅在交互式 `menu` 刷新远端成功后触发 `updateNotice()`，结果在用户缓存目录缓存 24 小时；设置 `AGENT_REPOS_UPDATE_CHECK=0` 可关闭。无参只读概览与 `plan`/`status` 绝不联网检查更新。
-- **校验与备份**：`agent-repos update` 拉取 GitHub Releases 最新稳定版与 `SHA256SUMS`，核对下载二进制的 SHA-256 摘要，安装时在原可执行文件旁保留 `.previous` 备份。
+平移 `npm run` 与 `pnpm -r run` 心智，解决根仓无 `package.json` 且跨语言子仓混排的痛点：
 
-## 跨平台构建与发布链（`scripts/release.sh` + `.github/workflows/release.yml`）
+- `agent-repos run`（无脚本名）：只读列出根仓（或 `-r` 跨仓）在 `repos.yaml` 中声明的脚本（支持 `--json`）。
+- `agent-repos run <name> [-- extra-args]`：默认仅在根仓执行；支持 shell 字符串（Unix 上安全经 `sh -c "<cmd> \"$@\"" -- <extra>` 透传参数）与参数数组两种形态，绝不隐式触发。
+- `agent-repos run -r <name> [selectors/filters...]`（或根仓脚本声明了 `scope`）：复用统一筛选器（含 `!` 排除与 `--since`/`--dirty` 等），优先运行各子仓自己 `repos.yaml` 的同名脚本（分仓多态），无覆盖时若根仓声明了 `scope` 则使用集中脚本，均未定义则标记 `skipped`（若全部选中仓均未定义则报错防拼写错误）。
+- `--dry-run [--json]`：只读预演命中的仓库、每仓命令、并发上限与超时，不启动任何子进程。
 
-- **构建矩阵**：`scripts/release.sh <vX.Y.Z>` 以 `CGO_ENABLED=0`、`-trimpath -ldflags="-s -w -X main.version=$tag"` 构建 6 个独立二进制（`linux`/`darwin`/`windows` × `amd64`/`arm64`）并生成 `dist/SHA256SUMS`。
-- **CI 门禁与自动发布**：推送 `main` 或 PR 触发 `test` job（`go mod verify`、`go vet ./...`、`go test -race ./...`、`go build .`）；推送 `v*` 标签且 `test` 通过后，`release` job 自动构建、验证 `--version` 输出、创建 GitHub Release，并下载上一稳定版实测 `agent-repos update` 自更新与 `.previous` 备份回验。
+## 自更新与跨平台发布链（`update.go` + `scripts/release.sh` + `.github/workflows/release.yml`）
+
+- `update.go` 仅接受稳定语义版本标签，在交互式 `menu` 刷新后最多每 24 小时检查一次（`AGENT_REPOS_UPDATE_CHECK=0` 关闭），安装前校验 `SHA256SUMS` 并保留 `.previous` 备份。
+- `scripts/release.sh <vX.Y.Z>` 以 `CGO_ENABLED=0` 构建 `linux`/`darwin`/`windows` × `amd64`/`arm64` 6 个独立二进制与 `SHA256SUMS`；`.github/workflows/release.yml` 在推送 `v*` 标签后跑全量门禁、构建发布并实测上一稳定版 `update` 自更新。
 
 ## 相关页面
 

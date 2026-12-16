@@ -1,42 +1,24 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:5a4c91fce3254374f81a2fbbdb3d5414aa10f041c4f88a6b8c4fea7bf970a02d",
+  "pageVersion": "sha256:acbd96efaf03f001df2756d78d0fb4788a9b0c84f672791b406516f1cac3337e",
   "claims": [
     {
-      "id": "claim_c181549570f323c7e3daee01657ff584",
-      "statement": "localConfig 拒绝被跟踪或符号链接的 repos.local.yaml，editConfig 使用 yaml.Node 保留注释并原子替换。",
+      "id": "claim_40a918e0e0c2fcab2cb1117c94ec1783",
+      "statement": "config.go 支持 repos.local.yaml 与用户级全局配置回退及 config --global 管理。",
       "evidence": [
         {
-          "resource": "repo://config.go#L50-L126",
-          "version": "repo-lines-v1:sha256:e7b764abe2d8fb4e40c0cd06fb33fc53c8ff24a7e644d0ac907618a351de3951:eyJzZWxlY3RlZExpbmVDb3VudCI6NzcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY0NzYxNmY3YTZlZGViOTA5NWQwY2U3MGE1YWJlMzQzYzJkYWJlZDZjYmYwMmQ4NTM5MTlmOWVkOTQxZmYzN2MiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQxMGIzNmFhNzRhNTliY2Y0YTg4MTg1ODM3ZjY1OGFmYWYzNjQ2ZWZmMmJiMTZjMzkyOGQwZTkzMzVlOTQ1ZDIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFiY2Y0NmI3NzE0YmRhYzJlMDIwOTMyYTYyNGQzYTgwMGE3MjMwYjMzM2JhNjMyOGJmODEwMjU0M2JiOTkwY2IiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY3YmYwMjYzN2NkNzg1OTU1MDE5MWFkNzcyODM0YjcwMmQ2Y2NkNzg4NjE3Y2M3NmExOTY1MDcxYzE4OWM4NDYifQ=="
-        },
-        {
-          "resource": "repo://config.go#L184-L250",
-          "version": "repo-lines-v1:sha256:4ac322e1ef1900a8e524c76a9286b914a270319e6fdd82a68667ad598879a1a4:eyJzZWxlY3RlZExpbmVDb3VudCI6NjcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY2NThkNDNkMzA4YTVjYTg4OTJiOGFlZTZhYzA0YmUyMGMxMDhkY2YwMDFlMWUxMDhiNWYxZTY2OTRmYjEyNWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQxMGIzNmFhNzRhNTliY2Y0YTg4MTg1ODM3ZjY1OGFmYWYzNjQ2ZWZmMmJiMTZjMzkyOGQwZTkzMzVlOTQ1ZDIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYxZDg5MDk2ZWRmYTNjMDU0ZTc1NzE1NjU3Yzc4YmMwZjU3YjlmMzVjODU5ODhkNDBlY2E3MGE3ZjkwMDUwZDIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ=="
+          "resource": "repo://config.go#L50-L210",
+          "version": "repo-lines-v1:sha256:940aec401136e1b8586d4a22e49f8abb9d8db0804fc6ed8b5c860cbab25a272a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYxLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI4MmViMTI5NmRkZDI5M2E0YzU2YzhiZjc2N2JlOTE2NTA2NzVlYWMzZGM5NjQ5MDFmY2M5ODk5OGRiZTIxYjc4IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJhMTExNmE5OTY2MjQzZmNlMjhiNGM1ZmI3Y2MzZjMyNmViYzU3OWZiOTRiNmEwZmVhNTZiYmE2NGIxYzcwMWEyIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIzNjU3ZWU5YTU3N2VkZTU2NjU2YzdiMjMzMzM0MGQyOGE2YjFhOTRmOGYxNTRkZTgxZDk0M2YxYWMwOTRhZWY2IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI1Y2I1YmY3MmI0ZTFlODU3N2I2YmNlMDZiMjRhNjY4OWExNWQ2NjlkYTYzNDU1MzJhZGYzNWNkYTc2NmViNzMzIn0="
         }
       ]
     },
     {
-      "id": "claim_46afc3ac338b53c88eddb221fe983b2a",
-      "statement": "makeAgent 默认将未配置命令视为 manual，显式配置才启用 pi 预设或自定义 CLI 参数数组。",
+      "id": "claim_7a89e58eba6784a1fb765a2f6bd0c51f",
+      "statement": "doctor.go 执行非短路只读体检，覆盖 Git、清单、.gitignore 锚定规则、分支健康度与外部 CLI 可用性。",
       "evidence": [
         {
-          "resource": "repo://agent.go#L38-L64",
-          "version": "repo-lines-v1:sha256:fa6d067e911c4eaf82002ec7a162c9c5cc9f1cfad7ee0a8d7ea1b6c2e3a16f76:eyJzZWxlY3RlZExpbmVDb3VudCI6MjcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM2MmM2MzUzYjRhMDY4NDdkZWU3MTQ3ZjJiMzI4MDQ4MGQwMjJkMGYwMzMzNzQ5NjdlNDc0YzZmMjIxMzk5ZmUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQxMGIzNmFhNzRhNTliY2Y0YTg4MTg1ODM3ZjY1OGFmYWYzNjQ2ZWZmMmJiMTZjMzkyOGQwZTkzMzVlOTQ1ZDIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImRjYzcyYWVmNzA3MmEzNjI5NzAxMDViMzAxNGNiZDFiZmMxYTEyNmIwZmZlOWU3MmQ2NzljM2QyNjU2YmFkZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjkyMDEwNjVmNTYxNDRiZDc3NjYzMzIyMTY2NDU2ZGNjNzFkM2MxMzIzMGRmNDZiNDVhNGE5N2I4ZWJiMzUyYjkifQ=="
-        },
-        {
-          "resource": "repo://agent.go#L85-L109",
-          "version": "repo-lines-v1:sha256:bace9c5ec7a5abf84eadb188e6dfb94be9fedeaf395f5c5dfec17bd67b18d925:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA5ZmQ1NmQxZTFlNmUwMjE1ZDRjYTE5Y2EyMTY2OGY5YjU0ZWYzODMyYzIxMWVmZTQ0MzY5NDRjNWZiOTNhNDAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQxMGIzNmFhNzRhNTliY2Y0YTg4MTg1ODM3ZjY1OGFmYWYzNjQ2ZWZmMmJiMTZjMzkyOGQwZTkzMzVlOTQ1ZDIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYzZTYzNjk2YzQ3MjA4YmM4NDgzOWNmM2E1M2U3Njc2ODFjYmY2ZmJlOGNmNjQyNWU2NDRhNDM2MTI0MzliMzciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImMzNWY4YTY4ZThiNTgwNDhmMmQwMDc3MDk0ZTNmMmM1YTQwNTA5YjRiNGExMDM3ZjIwYjRjMDE2ZGU0MTVjOTQifQ=="
-        }
-      ]
-    },
-    {
-      "id": "claim_5ebfc541346569ff783e595f40ac14c0",
-      "statement": "conflicts.go 仅提取标准双边文本冲突块并复核 HEAD/index/原文件未变后原子替换并暂存。",
-      "evidence": [
-        {
-          "resource": "repo://conflicts.go#L24-L136",
-          "version": "repo-lines-v1:sha256:5aff10f7fa95f47e81c085026d9632e58f1862921d61dda29f3855b7c2cc3884:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEzLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI1ZGI0ZmM0OTUyYTdiMDdlOGIxMzFiNGE3NTMyMjI5ZGE5MzM5ZGI0ODMxYjJlNjVlMGNjZTY5ZjBjNGIzOTZjIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJkMTBiMzZhYTc0YTU5YmNmNGE4ODE4NTgzN2Y2NThhZmFmMzY0NmVmZjJiYjE2YzM5MjhkMGU5MzM1ZTk0NWQyIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI3MDA1MTBmMDQ1YmEzYjQ5MWQxNDc2MjE5NjkwZjBmYzcwNGRhYTVjMzJkYmY1NjhhYmQ5NzRkZmJlMjA2ZjI3IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIwNjZiODI5MDBhOGM3ZTA1NGNhMmY3YTkyOTYyYzIyN2M2YjVjMjQ4OWVjZDQ5MmIzYjRiOTgyMjNlODFjNjAzIn0="
+          "resource": "repo://doctor.go#L60-L245",
+          "version": "repo-lines-v1:sha256:d8d3834d34d675ed20dcef0269a5ed4bd39fc1ea5319a35df038bc417742c829:eyJzZWxlY3RlZExpbmVDb3VudCI6MTg2LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJjN2YyMGM0ODc0NmYxOWE1ZDc4N2NhYTNiMWVkZjk1NGRkYTZhOGFjMTczNjY1OGJiOTIyODk0M2U0YTkzZTFlIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0ZmZhZWZjYzgxZGIxMmZlN2M1MTFhNDBjYjUwNDgyYWM0YWFmOGFmYzYyYzk2YzI1M2Q0NjAzNmY0NDRhNjk2IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIxOWExMWUwOWFkZjhmNDQxMWViMThkZThkYjRjZDcwMDAyNTA4ZTJiNDQ5ZjRlYTZjMTZmMjgwNGVlM2JmNGYyIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJmYzA5MGYwZWQ3OTI0MmE1YmVkNTYwNTA2YTM3MDc5YTVjNDM3ZDhiNDM2NjM3YTg0OTI2ZmEyOWM0Y2U3YmIzIn0="
         }
       ]
     }

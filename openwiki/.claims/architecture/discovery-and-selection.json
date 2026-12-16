@@ -1,38 +1,34 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:16ff1222cbe496ed03a671e5271f246eebe3da4d30b79c0ae3b4832dfa365887",
+  "pageVersion": "sha256:e75d3675f58f2345bccc3b5bea608dd4439b119dcbd56e92eae9fd430a892abb",
   "claims": [
     {
-      "id": "claim_7469719b70d9d0f590e59c6eed3655c6",
-      "statement": "loadManifest 强制校验 repos.yaml 为单文档 version 1 且 KnownFields，只允许三个共享提示词键。",
+      "id": "claim_5103d44fcb15db03c4b9addcf5cd0512",
+      "statement": "resolveWorkspaceRoot 仅在未传 -C 时向上定位最外层实际管辖当前路径的工作区根。",
       "evidence": [
         {
-          "resource": "repo://manifest.go#L43-L74",
-          "version": "repo-lines-v1:sha256:aae9b07b21d041379ca0a334936d3aac75b627817796480aee72fcba1ca71592:eyJzZWxlY3RlZExpbmVDb3VudCI6MzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI5OGZmYjhiMGI0MjMzNWQwYjM3YTg3YzlkZDU1N2JlNzNmM2FkYzdkNGQ1ZjEzMmE5MDNhM2EwYTI3MmY3ZDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQxMGIzNmFhNzRhNTliY2Y0YTg4MTg1ODM3ZjY1OGFmYWYzNjQ2ZWZmMmJiMTZjMzkyOGQwZTkzMzVlOTQ1ZDIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImJjNjViNWE3YTA5YzNiZjk5OGM2OGU0MGU3YWE0YzMzMDkxNDg1NmI2ZTBhODczNmY3NmFjZGQwMDdiNWE0ZWEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ3Yzk1MjMwNmFkNDk4ODVhMDRhNzI2MjMwNDk2MzEyMzczNmVkYzc3YzM4OTY2ZGY5Yjc2Mzg0NDIzYTgyY2QifQ=="
+          "resource": "repo://workspace.go#L46-L102",
+          "version": "repo-lines-v1:sha256:8aee61ec55e8dddc6c95b3d52d44d7d76c260c5d27c5f443a3b716493e0beeb0:eyJzZWxlY3RlZExpbmVDb3VudCI6NTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYwMGY1N2Y5OGJmMjhjYmI1NzNlMzMxMTZhMDI2YTZiNGVjMTkxMzVmNjBkODM2ZjY1NGY5OWM1ZTM4NWM5MTkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkwOWI4MGE0Y2JkNTI3NzZmZWVjYjMzMWY4NjBmYTkwODgyZDE1ODQzZjdlMDdhMDE2YjZjOTQ4MzZhYTM0NjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjU2ZTU5ZDdhYTBjNjJmNDYyYTI3NjFmNTZjNzY4Nzg3ZDlmYjJiZjM0YmFjN2MzZTIyOWUzN2NlNWE3OWY0NmIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjJlNGU5ODAxYWRkMzE5OTFhNjc0MjZjOTFkMmY4MDVjMWM2YzBlYThmZGEzYzE0ZjE5MzM5OTM5OTc0YzY5MzUifQ=="
         }
       ]
     },
     {
-      "id": "claim_862d6ba0c080e6383e992da809c592f0",
-      "statement": "discoverConcurrent 按层并发执行 inspect/loadManifest/children/indexPin，最后按 DFS 前序扁平化。",
+      "id": "claim_d5179c448c048c3dc4c7b0072082a48f",
+      "statement": "filter.go 实现 ! 排除（!. 仅排根仓）与 --since 受控并发提交时间及状态/分支/来源交集筛选。",
       "evidence": [
         {
-          "resource": "repo://workspace.go#L46-L198",
-          "version": "repo-lines-v1:sha256:2b1b8d93b53e3bbe26281639267651c418883ad3182a85d5c96482e05f84b7f6:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUzLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI1N2IzNDQ2YTE3YjMxZDMyYzEzMGIyNmRkOGU5ZGVhMTE1MWY3OGQ2NjM5N2JkMmVmNjY3NzRjODkxYzlmZTI3IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJkMTBiMzZhYTc0YTU5YmNmNGE4ODE4NTgzN2Y2NThhZmFmMzY0NmVmZjJiYjE2YzM5MjhkMGU5MzM1ZTk0NWQyIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI1NmU1OWQ3YWEwYzYyZjQ2MmEyNzYxZjU2Yzc2ODc4N2Q5ZmIyYmYzNGJhYzdjM2UyMjllMzdjZTVhNzlmNDZiIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI4NWQ1NTI0NjNkODU4ZWU0ZThmMjU5YzQyNzM5MDdhMTNjZGY0MGZhZmY4NTViMTFlN2U2MTFhMDJkYTU2ZGVkIn0="
+          "resource": "repo://filter.go#L80-L260",
+          "version": "repo-lines-v1:sha256:019be2deec79217b79fc04c7708aaa6d45fe5c529393311bc4f65cef47c51b77:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgxLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJhYWE3MDc2OTQ2YzM0Njg5OGM0NzAyNzc2YjQxM2MwZjBiYjYwMWYxYzc3ZDkwYzM4NGJhMTNmNmNjMzNiYzQwIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI5ZDEwMTVjMDYxMWI0ZTAzZWE0NTI1OWY5OWE1N2Q0NDljNDNhOTE4OTFkNTdlYjZjYzk1N2Q0N2NlNGJhYjgxIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJjYWYzMjUwYzU2ODZjOGZkZjA3NTVmODJhN2NkZGJmMjJhNDVkNjdlZjY2YTRjYjcyMGE1ODM5YmE1ZTUyYmJmIn0="
         }
       ]
     },
     {
-      "id": "claim_a22fc4551779661340021997ec971293",
-      "statement": "gitContext 固定剥离 Ambient GIT_* 环境变量，inspect 使用 porcelain=v2 -z 采集未暂存与未跟踪文件。",
+      "id": "claim_dd4d5d10259e983e29bd77abbc5e821b",
+      "statement": "manifest.go 严格解析 repos.yaml 的 repos/groups/agent/scripts 三形态声明。",
       "evidence": [
         {
-          "resource": "repo://git.go#L25-L47",
-          "version": "repo-lines-v1:sha256:cd66bcfaaad7f4bbe5cc4aaf4e4ce67bd7c244a5c0d01da265b521cbe9858c9b:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ2ODk4OWFhMzc2NTlhYmFmZDdlY2NjMjY5ZDRhNjQyNTIwZTg2ZGU1ZjM0ZGI4YjZhOWYwMmE5NTcxMDU5MjYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQxMGIzNmFhNzRhNTliY2Y0YTg4MTg1ODM3ZjY1OGFmYWYzNjQ2ZWZmMmJiMTZjMzkyOGQwZTkzMzVlOTQ1ZDIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2NmU3Y2U4MzA3OGMyYzUzOTE5ZTQ5N2Q5NjY5YjJlYTkwNjU4YTM0NWVkNzZjOTRjZjk2MjIyNzZhMTIwYzIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImFkMzEyNmI4MjRkODk0Y2Q0NzI3M2MxNzdjYWNhNDZhMjNkMWRiMWRkZjRlZTM3NTAxMTdjY2M5Yzk5MzlhNDQifQ=="
-        },
-        {
-          "resource": "repo://git.go#L144-L210",
-          "version": "repo-lines-v1:sha256:e2adedd860051c8f9706cb8cebfd1ada8eb442613303ee0c24851c919d772f30:eyJzZWxlY3RlZExpbmVDb3VudCI6NjcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiYmIwNmVjNzc2MjM3OTQzMWIyNzQ2ZDg0NzE4MzIxNDRjYTQ2NjQwZjcxMmE4MDkzOWIzYTQ5ZTJmZWFhM2UiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ2OGU3ZTExMzEwMDBmNTdmNDQ1NDM4ZjYyMjAwY2ZhMzAzOTU0YzA5MjExYTUzZDJmYWQ4YWRjODA1ZTg5NmMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImMyOGZiMjk0MzAwOTFlNDZhZDdiYzM4ODk1YmNmZGVhNjlmYzI5NmY5ZTc1MjlmZjJlOWNmYTRiNTRjYjFmZGQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImEzNzIxMWZlYjZlMzM5NWJiNTljNDBiMjlkYzUzNDliZDk2Zjc1YWMyZWZmNGRhNjQwNjVjOTU4M2MyZmRjOGIifQ=="
+          "resource": "repo://manifest.go#L29-L130",
+          "version": "repo-lines-v1:sha256:df5b879f2f9d82420e3492b9d0398e484cb90003f1bddb72a85a3ad57e5fa683:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAyLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJmY2JlNTRlNDk2OTZlMmY1NTQyNzU3YTA0ZjM0NGFmYmM2OWUyMTIwZGY5ZWU5YzY5Y2MzNGQ1ZGIyYjNjYjJkIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIwZTYyNjhmZWJlZmQ2YzhhYzJiYzk0Njk5YmRjYWY0MGRhOGRlYTdiMzIyNzA2YjJmNjc3YTkyM2E3ZDY3NTdjIn0="
         }
       ]
     }

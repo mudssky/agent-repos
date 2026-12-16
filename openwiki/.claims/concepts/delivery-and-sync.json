@@ -3,8 +3,8 @@
   "pageVersion": "sha256:af13fe23673911c15b02474772fd5598b03e623643eca4722b0e3dea6282dc5f",
   "claims": [
     {
-      "id": "claim_8fdf34d0390db80931ece319e71b5acc",
-      "statement": "syncReposWithOptions 并发执行远端预检 planContext，但写阶段严格逆序先子后父串行快进精确目标 SHA。",
+      "id": "claim_130b3b50f1e7bbd5a8ff68b2c7832feb",
+      "statement": "syncReposWithOptions 并发预检远端并严格逆序先子后父串行快进精确 SHA。",
       "evidence": [
         {
           "resource": "repo://sync.go#L104-L240",
@@ -13,8 +13,8 @@
       ]
     },
     {
-      "id": "claim_531a86b894168492068c025055d31d53",
-      "statement": "delivery.executeWithReport 仅提交已暂存内容，显式 --snapshot 才更新子模块指针，并在中途失败时记录 not_run 与新 SHA。",
+      "id": "claim_d2d2b55cc8a13ec3c480868fe9f7297d",
+      "statement": "delivery.executeWithReport 仅提交已暂存内容并在半途失败时输出逐仓 succeeded/failed/not_run 与新 SHA。",
       "evidence": [
         {
           "resource": "repo://actions.go#L30-L72",
