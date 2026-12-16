@@ -33,8 +33,9 @@ agent-repos init            # populate missing checkouts
 agent-repos sync            # fetch and fast-forward tracking branches
 ```
 
-In a terminal the menu refreshes same-name origin tracking branches in
-parallel before recommending operations. Use ↑↓ to choose, Enter to run,
+The menu opens on local data. Choose refresh to fetch tracking branches
+in parallel and recompute the recommendations. To fetch on startup use
+`agent-repos config set sync.fetchOnStart true`. Use ↑↓ to choose, Enter to run,
 or Ctrl+C to cancel. Use `agent-repos --no-fetch` to skip remote checks.
 `status` stays local unless you request `status --fetch`. A fetch updates
 remote-tracking refs without moving a checkout.

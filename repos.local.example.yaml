@@ -6,3 +6,5 @@ resolveCommand: # pi, manual, or a separate command array
 commitPrompt:
 resolvePrompt:
 syncPrompt:
+sync:
+  fetchOnStart: false

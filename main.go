@@ -93,7 +93,14 @@ func command() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if fetch || d.syncFirst || (action == cli.Name() && !asJSON && !noFetch && interactive(cmd)) {
+		if action == cli.Name() && !asJSON && !noFetch && interactive(cmd) {
+			_, prefs, err := localConfig(root)
+			if err != nil {
+				return err
+			}
+			fetch = prefs["sync.fetchOnStart"] == "true"
+		}
+		if fetch || d.syncFirst {
 			if action == cli.Name() {
 				fmt.Fprint(cmd.ErrOrStderr(), "正在检查远端…\r")
 			}

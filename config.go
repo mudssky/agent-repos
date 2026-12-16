@@ -20,7 +20,28 @@ const localName = "repos.local.yaml"
 //go:embed repos.local.example.yaml
 var localTemplate []byte
 
-var keys = []string{"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt"}
+var keys = []string{"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt", "sync.fetchOnStart"}
+var preferences = map[string][]string{
+	"sync.fetchOnStart": {"false", "true"},
+}
+
+func validatePref(key, value string) error {
+	if allowed, ok := preferences[key]; ok && value != "" && !slices.Contains(allowed, value) {
+		return fmt.Errorf("%s: expected %s", key, strings.Join(allowed, ", "))
+	}
+	return nil
+}
+
+func mappingValue(node *yaml.Node, key string) *yaml.Node {
+	for i := 0; i < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	v := new(yaml.Node)
+	node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, v)
+	return v
+}
 
 // Commands and model selection must not come from a checkout.
 func localConfig(root string) (*yaml.Node, map[string]string, error) {
@@ -55,9 +76,28 @@ func localConfig(root string) (*yaml.Node, map[string]string, error) {
 	}
 	values := map[string]string{}
 	fields := doc.Content[0].Content
+	sections := map[string]bool{}
 	for i := 0; i < len(fields); i += 2 {
 		key, value := fields[i].Value, fields[i+1]
-		if _, seen := values[key]; seen || !slices.Contains(keys, key) {
+		if key == "sync" || key == "ui" {
+			if sections[key] || value.Kind != yaml.MappingNode {
+				return nil, nil, fmt.Errorf("%s: expected one %s mapping", file, key)
+			}
+			sections[key] = true
+			for j := 0; j < len(value.Content); j += 2 {
+				k, v := key+"."+value.Content[j].Value, value.Content[j+1]
+				_, known := preferences[k]
+				if _, seen := values[k]; seen || !known || v.Kind != yaml.ScalarNode {
+					return nil, nil, fmt.Errorf("%s: unknown or duplicate preference %q", file, k)
+				}
+				if err := validatePref(k, v.Value); err != nil {
+					return nil, nil, err
+				}
+				values[k] = v.Value
+			}
+			continue
+		}
+		if _, seen := values[key]; seen || strings.Contains(key, ".") || !slices.Contains(keys, key) {
 			return nil, nil, fmt.Errorf("%s: unknown or duplicate key %q", file, key)
 		}
 		switch {
@@ -93,6 +133,10 @@ func settings(root string) (map[string]string, error) {
 	}
 	for _, key := range keys {
 		if values[key] != "" {
+			continue
+		}
+		if allowed, ok := preferences[key]; ok {
+			values[key] = allowed[0]
 			continue
 		}
 		old, err := git(root, "config", "--local", "--no-includes", "--default", "", "--get", "repos."+key)
@@ -150,17 +194,13 @@ func editConfig(root string, args []string) error {
 		}
 		key := args[1]
 		mapping := doc.Content[0]
-		var value *yaml.Node
-		for i := 0; i < len(mapping.Content); i += 2 {
-			if mapping.Content[i].Value == key {
-				value = mapping.Content[i+1]
-				break
-			}
+		field := key
+		if group, name, nested := strings.Cut(key, "."); nested {
+			mapping = mappingValue(mapping, group)
+			mapping.Kind, mapping.Tag = yaml.MappingNode, "!!map"
+			field = name
 		}
-		if value == nil {
-			value = new(yaml.Node)
-			mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, value)
-		}
+		value := mappingValue(mapping, field)
 		*value = yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", LineComment: value.LineComment}
 		if args[0] == "set" {
 			text := args[2]
@@ -177,7 +217,14 @@ func editConfig(root string, args []string) error {
 					return err
 				}
 			}
+			if err := validatePref(key, text); err != nil {
+				return err
+			}
 			value.SetString(text)
+			if key == "sync.fetchOnStart" {
+				value.Tag = "!!bool"
+				value.Style = 0
+			}
 		}
 	}
 	if err := ignoreLocalConfig(root); err != nil {

@@ -90,3 +90,31 @@ func TestRefreshRecommendationsAndInitSync(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalFirst(t *testing.T) {
+	d := setup(t)
+	src := seed(t, d, "remote")
+	root := filepath.Join(d, "local")
+	mustGit(t, d, "clone", src, root)
+	before := mustGit(t, root, "rev-parse", "origin/main")
+	advance(t, src, "remote changed")
+	if got := run(t, root); !strings.Contains(got, "刷新远端") || strings.Contains(got, "↓1") {
+		t.Fatal(got)
+	}
+	run(t, root, "config", "set", "sync.fetchOnStart", "true")
+	_, prefs, err := localConfig(root)
+	if err != nil || prefs["sync.fetchOnStart"] != "true" {
+		t.Fatal(prefs, err)
+	}
+	run(t, root)
+	run(t, root, "--json")
+	if mustGit(t, root, "rev-parse", "origin/main") != before {
+		t.Fatal("preview fetched")
+	}
+	if got := run(t, root, "status", "--fetch"); !strings.Contains(got, "↓1") {
+		t.Fatal(got)
+	}
+	if mustGit(t, root, "rev-parse", "HEAD") != before {
+		t.Fatal("refresh moved HEAD")
+	}
+}

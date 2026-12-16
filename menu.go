@@ -203,12 +203,20 @@ func interactive(cmd *cobra.Command) bool {
 	return cmd.InOrStdin() == os.Stdin && cmd.OutOrStdout() == os.Stdout && isatty.IsTerminal(os.Stdin.Fd()) && isatty.IsTerminal(os.Stdout.Fd()) && os.Getenv("TERM") != "dumb"
 }
 
+func menuOptions(w *workspace) []choice {
+	choices := options(w.repos)
+	if !w.refreshed && slices.ContainsFunc(w.repos, func(r repository) bool { return r.Upstream == "origin/"+r.Branch }) && !slices.ContainsFunc(w.repos, func(r repository) bool { return r.Conflicts > 0 }) {
+		return append([]choice{{"refresh", "刷新远端并重新推荐"}}, choices...)
+	}
+	return choices
+}
+
 func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 	out := cmd.OutOrStdout()
 	if err := overview(out, w, verbose); err != nil {
 		return err
 	}
-	choices := options(w.repos)
+	choices := menuOptions(w)
 	if choices[0].action == "prompt" {
 		for _, r := range w.repos {
 			if r.Conflicts == 0 {
@@ -251,6 +259,16 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 	}
 	action := choices[i].action
 	switch action {
+	case "refresh":
+		if err := refresh(w.repos); err != nil {
+			return err
+		}
+		next, err := discover(root, false)
+		if err != nil {
+			return err
+		}
+		next.refreshed = true
+		return menu(cmd, root, next, verbose)
 	case "quit":
 		return nil
 	case "details":
