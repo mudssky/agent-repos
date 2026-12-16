@@ -173,6 +173,7 @@ messages:
   plan.effect.pushes: "推送远端"
   plan.effect.read_only: "只读"
   plan.header: "可选操作 · 只读预览（仅依据本地跟踪记录）"
+  plan.dry_run_header: "预演 · 只读预览（仅依据本地跟踪记录）"
   plan.tag.recommended: "（推荐）"
   plan.tag.blocked: "（受阻）"
   plan.cli_gap: "无等价 CLI 命令"

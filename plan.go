@@ -65,6 +65,18 @@ type actionPlan struct {
 	Notes              []string        `json:"notes,omitempty"`
 }
 
+type dryRunDocument struct {
+	DryRun           bool              `json:"dryRun"`
+	Source           string            `json:"source"`
+	SourceNote       string            `json:"sourceNote"`
+	Scope            planScope         `json:"scope"`
+	StateFingerprint string            `json:"stateFingerprint"`
+	RepoFingerprints map[string]string `json:"repoFingerprints"`
+	Plan             actionPlan        `json:"plan"`
+	Repositories     []repository      `json:"repositories"`
+	Skipped          []string          `json:"skipped"`
+}
+
 type planDocument struct {
 	Source             string            `json:"source"`
 	SourceNote         string            `json:"sourceNote"`
@@ -318,11 +330,49 @@ func buildActionPlan(action string, w *workspace, scope planScope, recommended b
 		addWorkspaceSkipped()
 		p.Available = len(p.Blocked) == 0 && len(p.Targets) > 0
 
-	case "commit", "commit-push", "sync-commit", "sync-commit-push", "push", "sync-push", "snapshot":
+	case "locked":
+		p.CLISupported = true
+		p.CLI = []string{"agent-repos", "sync", "--locked"}
+		p.SideEffects = planSideEffects{WritesWorktree: true, WritesRefs: true}
+		p.Order = "parents-first-restore"
+		p.OrderReason = "restore direct submodule gitlinks from parent index recursively"
+		order := 0
+		for _, r := range w.repos {
+			if r.Kind != "submodule" {
+				p.Skipped = append(p.Skipped, planIssue{Path: r.Path, Reason: "not a submodule"})
+				continue
+			}
+			if r.Missing {
+				order++
+				p.Targets = append(p.Targets, planTarget{
+					Path: r.Path, Operation: "restore-pin", Order: order,
+					Effects: []string{"initialize missing submodule at indexed commit"},
+				})
+				continue
+			}
+			if !r.PointerChanged {
+				p.Skipped = append(p.Skipped, planIssue{Path: r.Path, Reason: "already at indexed commit"})
+				continue
+			}
+			if r.Changes > 0 || r.Conflicts > 0 || r.Staged || r.Operation != "" {
+				p.Blocked = append(p.Blocked, planIssue{Path: r.Path, Reason: "local changes"})
+				continue
+			}
+			order++
+			p.Targets = append(p.Targets, planTarget{
+				Path: r.Path, Operation: "restore-pin", Order: order,
+				Effects: []string{"checkout indexed commit without fetching branches"},
+			})
+		}
+		addWorkspaceSkipped()
+		p.Available = len(p.Blocked) == 0 && len(p.Targets) > 0
+		p.Notes = []string{"restores submodules to indexed commits only; manifest clones are untouched"}
+
+	case "commit", "commit-push", "sync-commit", "sync-commit-push", "push", "sync-push", "snapshot", "snapshot-push":
 		d := delivery{
 			pushOnly:  action == "push" || action == "sync-push",
 			push:      strings.HasSuffix(action, "push"),
-			snapshot:  action == "snapshot",
+			snapshot:  strings.HasPrefix(action, "snapshot"),
 			syncFirst: strings.HasPrefix(action, "sync-"),
 		}
 		p.CLISupported = true
@@ -341,6 +391,8 @@ func buildActionPlan(action string, w *workspace, scope planScope, recommended b
 			p.CLI = append([]string{"agent-repos", "push", "--sync-first"}, scopeArgs...)
 		case "snapshot":
 			p.CLI = append([]string{"agent-repos", "commit", "--snapshot", "-m", "<message>"}, scopeArgs...)
+		case "snapshot-push":
+			p.CLI = append([]string{"agent-repos", "commit", "--snapshot", "-m", "<message>", "--push"}, scopeArgs...)
 		}
 		p.SideEffects = planSideEffects{
 			Network:          d.syncFirst || d.push,
@@ -575,6 +627,80 @@ func (l language) formatEffects(se planSideEffects) string {
 	return strings.Join(items, ", ")
 }
 
+func (l language) renderActionPlanItem(out io.Writer, p actionPlan, label string) {
+	if label == "" {
+		if p.Action == "sync" {
+			label = l.t("menu.opt.sync")
+		} else {
+			label = p.Action
+		}
+	}
+	tag := ""
+	if p.Recommended {
+		tag = l.t("plan.tag.recommended")
+	} else if !p.Available {
+		tag = l.t("plan.tag.blocked")
+	}
+	fmt.Fprintf(out, "  • [%s] %s%s\n", p.Action, label, tag)
+	if p.CLISupported {
+		fmt.Fprintf(out, "      CLI: %s\n", formatCLI(p.CLI))
+	} else if p.CLIGap != "" {
+		fmt.Fprintf(out, "      CLI: %s (%s)\n", l.t("plan.cli_gap"), p.CLIGap)
+	}
+	fmt.Fprintf(out, "      %s: %s\n", l.t("plan.label.effects"), l.formatEffects(p.SideEffects))
+	if len(p.Targets) > 0 {
+		var parts []string
+		for _, t := range p.Targets {
+			parts = append(parts, fmt.Sprintf("%d.%s(%s)", t.Order, t.Path, t.Operation))
+		}
+		orderLabel := ""
+		if p.Order == "children-first" {
+			orderLabel = l.t("plan.label.children_first")
+		}
+		fmt.Fprintf(out, "      %s%s: %s\n", l.t("plan.label.targets"), orderLabel, strings.Join(parts, " -> "))
+	}
+	if len(p.Blocked) > 0 {
+		var parts []string
+		for _, b := range p.Blocked {
+			parts = append(parts, fmt.Sprintf("%s (%s)", b.Path, l.reason(b.Reason)))
+		}
+		fmt.Fprintf(out, "      %s: %s\n", l.t("plan.label.blocked"), strings.Join(parts, ", "))
+	}
+	if p.PointerDifferences != nil && len(p.PointerDifferences.Predicted) > 0 {
+		fmt.Fprintf(out, "      %s: %s\n", l.t("plan.label.predicted_snapshots"), strings.Join(p.PointerDifferences.Predicted, ", "))
+	}
+}
+
+func (l language) renderDryRun(out io.Writer, w *workspace, actionID string, scope planScope, verbose, asJSON bool) error {
+	repoFPs := repoFingerprintMap(w.repos)
+	ap := buildActionPlan(actionID, w, scope, false)
+	for j := range ap.Targets {
+		ap.Targets[j].Fingerprint = repoFPs[ap.Targets[j].Path]
+	}
+	doc := dryRunDocument{
+		DryRun:           true,
+		Source:           "local",
+		SourceNote:       localSourceNote,
+		Scope:            scope,
+		StateFingerprint: workspaceFingerprint(w.repos),
+		RepoFingerprints: repoFPs,
+		Plan:             ap,
+		Repositories:     w.repos,
+		Skipped:          append([]string{}, w.skipped...),
+	}
+	if asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(doc)
+	}
+	if err := l.overview(out, w, verbose); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, l.t("plan.dry_run_header"))
+	l.renderActionPlanItem(out, ap, "")
+	return nil
+}
+
 func (l language) renderPlan(out io.Writer, w *workspace, choices []choice, scope planScope, verbose, asJSON bool) error {
 	doc := buildPlanDocument(w, choices, scope)
 	if asJSON {
@@ -589,48 +715,7 @@ func (l language) renderPlan(out io.Writer, w *workspace, choices []choice, scop
 		labelByAction[c.action] = c.label
 	}
 	for _, p := range doc.Plans {
-		label := labelByAction[p.Action]
-		if label == "" {
-			if p.Action == "sync" {
-				label = l.t("menu.opt.sync")
-			} else {
-				label = p.Action
-			}
-		}
-		tag := ""
-		if p.Recommended {
-			tag = l.t("plan.tag.recommended")
-		} else if !p.Available {
-			tag = l.t("plan.tag.blocked")
-		}
-		fmt.Fprintf(out, "  • [%s] %s%s\n", p.Action, label, tag)
-		if p.CLISupported {
-			fmt.Fprintf(out, "      CLI: %s\n", formatCLI(p.CLI))
-		} else if p.CLIGap != "" {
-			fmt.Fprintf(out, "      CLI: %s (%s)\n", l.t("plan.cli_gap"), p.CLIGap)
-		}
-		fmt.Fprintf(out, "      %s: %s\n", l.t("plan.label.effects"), l.formatEffects(p.SideEffects))
-		if len(p.Targets) > 0 {
-			var parts []string
-			for _, t := range p.Targets {
-				parts = append(parts, fmt.Sprintf("%d.%s(%s)", t.Order, t.Path, t.Operation))
-			}
-			orderLabel := ""
-			if p.Order == "children-first" {
-				orderLabel = l.t("plan.label.children_first")
-			}
-			fmt.Fprintf(out, "      %s%s: %s\n", l.t("plan.label.targets"), orderLabel, strings.Join(parts, " -> "))
-		}
-		if len(p.Blocked) > 0 {
-			var parts []string
-			for _, b := range p.Blocked {
-				parts = append(parts, fmt.Sprintf("%s (%s)", b.Path, l.reason(b.Reason)))
-			}
-			fmt.Fprintf(out, "      %s: %s\n", l.t("plan.label.blocked"), strings.Join(parts, ", "))
-		}
-		if p.PointerDifferences != nil && len(p.PointerDifferences.Predicted) > 0 {
-			fmt.Fprintf(out, "      %s: %s\n", l.t("plan.label.predicted_snapshots"), strings.Join(p.PointerDifferences.Predicted, ", "))
-		}
+		l.renderActionPlanItem(out, p, labelByAction[p.Action])
 	}
 	return nil
 }

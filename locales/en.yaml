@@ -173,6 +173,7 @@ messages:
   plan.effect.pushes: "pushes"
   plan.effect.read_only: "read-only"
   plan.header: "Actions · Read-only preview (local tracking refs only)"
+  plan.dry_run_header: "Dry run · Read-only preview (local tracking refs only)"
   plan.tag.recommended: " (recommended)"
   plan.tag.blocked: " (blocked)"
   plan.cli_gap: "no direct CLI equivalent"

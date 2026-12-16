@@ -126,13 +126,15 @@ func command() *cobra.Command {
 		if initMissing && (len(selectors) > 0 || rf.Exact || rf.hasDynamic()) {
 			return fmt.Errorf("sync --init requires the whole workspace")
 		}
-		if locked {
+		if locked && !runDryRun {
 			if len(selectors) > 0 || rf.Exact || rf.hasDynamic() {
 				return fmt.Errorf("sync --locked operates on all submodules; omit the selector")
 			}
 			if err := restorePins(root, 0); err != nil {
 				return err
 			}
+		} else if locked && (len(selectors) > 0 || rf.Exact || rf.hasDynamic()) {
+			return fmt.Errorf("sync --locked operates on all submodules; omit the selector")
 		}
 		concurrencyChanged := cmd.Flags().Changed("concurrency")
 		localLimit, err := resolveConcurrency(concurrency, concurrencyChanged, defaultLocalConcurrency())
@@ -147,7 +149,7 @@ func command() *cobra.Command {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		w, err := discoverWithConcurrency(ctx, root, action == "init" || initMissing, localLimit)
+		w, err := discoverWithConcurrency(ctx, root, (action == "init" || initMissing) && !runDryRun, localLimit)
 		if err != nil {
 			return err
 		}
@@ -182,6 +184,56 @@ func command() *cobra.Command {
 		}
 		if repos == nil {
 			repos = []repository{}
+		}
+		if runDryRun && (action == "sync" || action == "commit" || action == "push") {
+			whole := isWholeWorkspace(selectors, rf)
+			scope := &workspace{repos: repos}
+			if whole {
+				scope.skipped = w.skipped
+			}
+			ps := planScope{
+				Selectors:      append([]string(nil), selectors...),
+				Exact:          rf.Exact,
+				Since:          rf.Since,
+				Dirty:          rf.Dirty,
+				Clean:          rf.Clean,
+				Staged:         rf.Staged,
+				Behind:         rf.Behind,
+				Ahead:          rf.Ahead,
+				Branch:         rf.Branch,
+				Kind:           rf.Kind,
+				WholeWorkspace: whole,
+			}
+			actionID := action
+			switch action {
+			case "sync":
+				switch {
+				case initMissing:
+					actionID = "init-sync"
+				case locked:
+					actionID = "locked"
+				case behindOnly:
+					actionID = "behind"
+				}
+			case "commit":
+				switch {
+				case d.snapshot && d.push:
+					actionID = "snapshot-push"
+				case d.snapshot:
+					actionID = "snapshot"
+				case d.syncFirst && d.push:
+					actionID = "sync-commit-push"
+				case d.syncFirst:
+					actionID = "sync-commit"
+				case d.push:
+					actionID = "commit-push"
+				}
+			case "push":
+				if d.syncFirst {
+					actionID = "sync-push"
+				}
+			}
+			return l.renderDryRun(out, scope, actionID, ps, verbose, asJSON)
 		}
 		if action == "list" {
 			paths := make([]string, 0, len(repos))
@@ -494,6 +546,9 @@ func command() *cobra.Command {
 			if item.name != "sync" {
 				sub.Flags().BoolVar(&rf.Behind, "behind", false, "include only repositories behind upstream")
 			}
+		}
+		if item.name == "sync" || item.name == "commit" || item.name == "push" {
+			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview target repositories, order, and blockers without modifying repositories")
 		}
 		if item.name == "sync" || item.name == "commit" || item.name == "push" || item.name == "auto" {
 			sub.Flags().StringSliceVar(&expectState, "expect-state", nil, "require state fingerprint(s) from plan --json before executing (fp1:<hash> or <path>=rfp1:<hash>)")

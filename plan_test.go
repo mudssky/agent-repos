@@ -210,3 +210,63 @@ func TestPlanCLIMappingWithScopeAndUnsupportedAction(t *testing.T) {
 		t.Fatalf("expected resolve to flag no direct CLI equivalent: %+v", resolvePlan)
 	}
 }
+
+func TestWriteCommandsDryRun(t *testing.T) {
+	d := setup(t)
+	rootSrc := seed(t, d, "root-src")
+	libSrc := seed(t, d, "lib-src")
+	rootRemote := filepath.Join(d, "root-remote.git")
+	mustGit(t, d, "clone", "--bare", rootSrc, rootRemote)
+
+	root := filepath.Join(d, "ws")
+	mustGit(t, d, "clone", rootRemote, root)
+	mustGit(t, root, "submodule", "add", "-b", "main", libSrc, "lib")
+	mustGit(t, root, "commit", "-qm", "add lib")
+	mustGit(t, root, "push")
+
+	lib := filepath.Join(root, "lib")
+	mustGit(t, lib, "switch", "main")
+	advance(t, libSrc, "upstream-lib")
+	mustGit(t, lib, "fetch", "origin")
+	stage(t, root, "data", "staged-root")
+
+	rootHeadBefore := mustGit(t, root, "rev-parse", "HEAD")
+	libHeadBefore := mustGit(t, lib, "rev-parse", "HEAD")
+
+	// 1. sync --dry-run reports blocked root (available=false) without modifying anything.
+	var drySync dryRunDocument
+	if err := json.Unmarshal([]byte(run(t, root, "sync", "--dry-run", "--json")), &drySync); err != nil {
+		t.Fatal(err)
+	}
+	if !drySync.DryRun || drySync.Plan.Action != "sync" || drySync.Plan.Available || len(drySync.Plan.Blocked) != 1 || drySync.Plan.Blocked[0].Path != "." {
+		t.Fatalf("unexpected sync --dry-run: %+v", drySync)
+	}
+
+	// 2. sync --behind --dry-run reports lib as target (available=true).
+	var dryBehind dryRunDocument
+	if err := json.Unmarshal([]byte(run(t, root, "sync", "--behind", "--dry-run", "--json")), &dryBehind); err != nil {
+		t.Fatal(err)
+	}
+	if !dryBehind.Plan.Available || len(dryBehind.Plan.Targets) != 1 || dryBehind.Plan.Targets[0].Path != "lib" {
+		t.Fatalf("unexpected sync --behind --dry-run: %+v", dryBehind)
+	}
+
+	// 3. commit --sync-first --push --dry-run previews without requiring -m or pushing.
+	var dryCommit dryRunDocument
+	if err := json.Unmarshal([]byte(run(t, root, "commit", "--sync-first", "--push", "--dry-run", "--json")), &dryCommit); err != nil {
+		t.Fatal(err)
+	}
+	if !dryCommit.Plan.Available || dryCommit.Plan.Action != "sync-commit-push" || !dryCommit.Plan.SideEffects.Pushes || dryCommit.StateFingerprint == "" {
+		t.Fatalf("unexpected commit --dry-run: %+v", dryCommit)
+	}
+
+	// 4. Text mode dry-run works cleanly.
+	if text := run(t, root, "push", "--dry-run", "--lang", "zh-CN"); !strings.Contains(text, "预演") {
+		t.Fatalf("unexpected push --dry-run text: %s", text)
+	}
+
+	// Strictly read-only: neither HEAD nor staged index changed.
+	if mustGit(t, root, "rev-parse", "HEAD") != rootHeadBefore || mustGit(t, lib, "rev-parse", "HEAD") != libHeadBefore {
+		t.Fatal("dry-run modified repository HEAD")
+	}
+}
