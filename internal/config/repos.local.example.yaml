@@ -1,0 +1,20 @@
+# Local to this workspace. Never commit repos.local.yaml.
+# Commands default to manual (disabled) unless explicitly configured.
+# Configure any trusted CLI (e.g. ["claude", "-p"], ["codex", "exec", "-"], or the pi preset).
+model: # optional model name used by the pi preset
+commitCommand: # manual, pi, or ["claude", "-p"]
+resolveCommand: # manual, pi, or a separate CLI argument array
+commitPrompt:
+resolvePrompt:
+syncPrompt:
+sync:
+  fetchOnStart: false
+ui:
+  language: auto # auto, zh-CN, en
+  style: dashboard # dashboard, compact, plain
+  theme: auto # auto, light, dark, mono
+  icons: auto # auto, nerdfont, unicode, ascii
+  columns: auto # auto or comma-separated subset of path,remote,source,branch,status
+# Optional local-only cross-directory links (workspace repos.local.yaml only; never commit):
+# links:
+#   external/demo: /absolute/path/to/demo

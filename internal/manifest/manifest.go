@@ -1,0 +1,450 @@
+package manifest
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/mudssky/agent-repos/internal/gitx"
+	"go.yaml.in/yaml/v3"
+)
+
+// Defaults declares default remote alias and branch for child clones in a manifest.
+type Defaults struct {
+	Remote string `yaml:"remote"`
+	Branch string `yaml:"branch"`
+}
+
+// Declaration declares a single direct child clone repository under repos.
+type Declaration struct {
+	Defaults `yaml:",inline"`
+	Repo     string `yaml:"repo"`
+	URL      string `yaml:"url"`
+	Lazy     *bool  `yaml:"lazy,omitempty"`
+}
+
+// ScriptSpec describes a named script declared under scripts in repos.yaml.
+type ScriptSpec struct {
+	Desc     string
+	Shell    string
+	Args     []string
+	Scope    []string
+	Timeout  time.Duration
+	FailFast bool
+}
+
+// UnmarshalYAML parses string, argv array, or structured mapping forms of a script declaration.
+func (s *ScriptSpec) UnmarshalYAML(value *yaml.Node) error {
+	switch value.Kind {
+	case yaml.ScalarNode:
+		if value.Tag != "!!str" || strings.TrimSpace(value.Value) == "" {
+			return errors.New("script must be a non-empty string, string array, or mapping")
+		}
+		s.Shell = value.Value
+		return nil
+	case yaml.SequenceNode:
+		var args []string
+		for _, item := range value.Content {
+			if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+				return errors.New("script command array must contain strings")
+			}
+			args = append(args, item.Value)
+		}
+		if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+			return errors.New("script command array cannot be empty")
+		}
+		s.Args = args
+		return nil
+	case yaml.MappingNode:
+		seen := map[string]bool{}
+		for i := 0; i < len(value.Content); i += 2 {
+			k, v := value.Content[i].Value, value.Content[i+1]
+			if seen[k] {
+				return fmt.Errorf("duplicate script field %q", k)
+			}
+			seen[k] = true
+			switch k {
+			case "desc":
+				if v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
+					return errors.New("script desc must be a string")
+				}
+				s.Desc = v.Value
+			case "cmd":
+				switch v.Kind {
+				case yaml.ScalarNode:
+					if v.Tag != "!!str" || strings.TrimSpace(v.Value) == "" {
+						return errors.New("script cmd must be a non-empty string or string array")
+					}
+					s.Shell = v.Value
+				case yaml.SequenceNode:
+					for _, item := range v.Content {
+						if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+							return errors.New("script cmd array must contain strings")
+						}
+						s.Args = append(s.Args, item.Value)
+					}
+					if len(s.Args) == 0 || strings.TrimSpace(s.Args[0]) == "" {
+						return errors.New("script cmd array cannot be empty")
+					}
+				default:
+					return errors.New("script cmd must be a string or string array")
+				}
+			case "scope":
+				if v.Kind != yaml.SequenceNode {
+					return errors.New("script scope must be a string array")
+				}
+				for _, item := range v.Content {
+					if item.Kind != yaml.ScalarNode || item.Tag != "!!str" || strings.TrimSpace(item.Value) == "" {
+						return errors.New("script scope entries must be non-empty strings")
+					}
+					s.Scope = append(s.Scope, item.Value)
+				}
+			case "timeout":
+				if v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
+					return errors.New("script timeout must be a duration string")
+				}
+				d, err := time.ParseDuration(v.Value)
+				if err != nil || d < 0 {
+					return fmt.Errorf("invalid script timeout %q", v.Value)
+				}
+				s.Timeout = d
+			case "failFast":
+				if v.Kind != yaml.ScalarNode || v.Tag != "!!bool" {
+					return errors.New("script failFast must be a boolean")
+				}
+				s.FailFast = v.Value == "true"
+			default:
+				return fmt.Errorf("unknown script field %q", k)
+			}
+		}
+		if s.Shell == "" && len(s.Args) == 0 {
+			return errors.New("script mapping requires cmd")
+		}
+		return nil
+	default:
+		return errors.New("script must be a string, string array, or mapping")
+	}
+}
+
+// Manifest represents a parsed repos.yaml file.
+type Manifest struct {
+	Agent    map[string]string      `yaml:"agent"`
+	Version  int                    `yaml:"version"`
+	Defaults Defaults               `yaml:"defaults"`
+	Remotes  map[string]string      `yaml:"remotes"`
+	Lazy     []string               `yaml:"lazy"`
+	Repos    map[string]Declaration `yaml:"repos"`
+	Groups   map[string][]string    `yaml:"groups"`
+	Scripts  map[string]ScriptSpec  `yaml:"scripts"`
+}
+
+// Child represents a resolved direct child repository (from repos.yaml or .gitmodules).
+type Child struct {
+	Path   string
+	URL    string
+	Branch string
+	Module string
+	Remote string
+	Skip   bool
+	Lazy   bool
+}
+
+// ValidateLazyPattern checks that a lazy path pattern is local and syntactically valid.
+func ValidateLazyPattern(pattern string) error {
+	if strings.TrimSpace(pattern) == "" {
+		return errors.New("lazy pattern cannot be empty")
+	}
+	base := strings.TrimSuffix(pattern, "/**")
+	if base == "" || !filepath.IsLocal(base) || path.Clean(base) != base || strings.Contains(pattern, "\\") {
+		return fmt.Errorf("invalid lazy pattern %q", pattern)
+	}
+	if _, err := path.Match(base, ""); err != nil {
+		return fmt.Errorf("invalid lazy pattern %q: %w", pattern, err)
+	}
+	return nil
+}
+
+// MatchLazyPattern reports whether rel matches a manifest lazy pattern.
+func MatchLazyPattern(pattern, rel string) bool {
+	if strings.HasSuffix(pattern, "/**") {
+		base := strings.TrimSuffix(pattern, "/**")
+		return rel == base || strings.HasPrefix(rel, base+"/")
+	}
+	if hit, err := path.Match(pattern, rel); err == nil && hit {
+		return true
+	}
+	return rel == pattern || strings.HasPrefix(rel, pattern+"/")
+}
+
+// IsLazyPath reports whether rel matches any manifest-level lazy rule.
+func (m Manifest) IsLazyPath(rel string) bool {
+	for _, pattern := range m.Lazy {
+		if MatchLazyPattern(pattern, rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// MatchRemoteAlias resolves the longest matching remote alias for a Git URL.
+func (m Manifest) MatchRemoteAlias(rawURL string) string {
+	norm := strings.TrimRight(strings.TrimSuffix(strings.TrimSpace(rawURL), ".git"), "/")
+	if norm == "" {
+		return ""
+	}
+	bestAlias := ""
+	bestLen := 0
+	for alias, base := range m.Remotes {
+		prefix := strings.TrimRight(strings.TrimSpace(base), "/")
+		if prefix == "" {
+			continue
+		}
+		if strings.HasPrefix(norm, prefix+"/") || norm == prefix {
+			if len(prefix) > bestLen || (len(prefix) == bestLen && alias < bestAlias) {
+				bestAlias = alias
+				bestLen = len(prefix)
+			}
+		}
+	}
+	return bestAlias
+}
+
+// Load reads and validates repos.yaml in dir, returning a zero Manifest if absent.
+func Load(dir string) (Manifest, error) {
+	var m Manifest
+	file := filepath.Join(dir, "repos.yaml")
+	info, err := os.Lstat(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return m, nil
+	}
+	if err != nil {
+		return m, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return m, fmt.Errorf("%s: expected a regular file up to 1 MiB", file)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return m, err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&m); err != nil {
+		return m, fmt.Errorf("%s: %w", file, err)
+	}
+	if m.Version != 1 || dec.Decode(new(any)) != io.EOF {
+		return m, fmt.Errorf("%s: expected one version: 1 manifest", file)
+	}
+	for key := range m.Agent {
+		if key != "commitPrompt" && key != "resolvePrompt" && key != "syncPrompt" {
+			return m, fmt.Errorf("%s: %s is not a shared prompt, use repos.local.yaml for commands and model", file, key)
+		}
+	}
+	for _, pattern := range m.Lazy {
+		if err := ValidateLazyPattern(pattern); err != nil {
+			return m, fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	for name := range m.Scripts {
+		if strings.TrimSpace(name) == "" || strings.IndexFunc(name, unicode.IsSpace) >= 0 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			return m, fmt.Errorf("%s: invalid script name %q", file, name)
+		}
+	}
+	return m, nil
+}
+
+// CheckPath validates that rel is a safe local checkout path under dir.
+// Checkout paths are also Git pathspecs and anchored .gitignore entries; reject
+// ambiguous or symlink-escaping paths before any network or write operation.
+func CheckPath(dir, rel string) error {
+	if strings.IndexFunc(rel, unicode.IsControl) >= 0 || !filepath.IsLocal(rel) || path.Clean(rel) != rel || rel == "." || strings.ContainsAny(rel, "\\:*?[]\x00\r\n\t") {
+		return fmt.Errorf("unsafe checkout path %q", rel)
+	}
+	for _, part := range strings.Split(rel, "/") {
+		if strings.EqualFold(part, ".git") || strings.TrimSpace(part) != part {
+			return fmt.Errorf("unsafe directory %q", part)
+		}
+		dir = filepath.Join(dir, part)
+		info, err := os.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%s is not a regular directory", dir)
+		}
+	}
+	return nil
+}
+
+// Submodules parses direct submodule entries from dir/.gitmodules (and local Git overrides).
+func Submodules(dir string) (map[string]Child, error) {
+	result := map[string]Child{}
+	file := filepath.Join(dir, ".gitmodules")
+	if !gitx.Exists(file) {
+		return result, nil
+	}
+	if stat, err := os.Lstat(file); err != nil || !stat.Mode().IsRegular() {
+		return nil, fmt.Errorf("invalid %s", file)
+	}
+	data, err := gitx.Git(dir, "config", "-z", "--file", ".gitmodules", "--get-regexp", `^submodule\..*\.(path|branch|update)$`)
+	if gitx.NoMatch(err) {
+		return result, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	byName := map[string]Child{}
+	for _, record := range strings.Split(strings.TrimSuffix(data, "\x00"), "\x00") {
+		key, value, ok := strings.Cut(record, "\n")
+		if !ok {
+			return nil, fmt.Errorf("invalid .gitmodules entry in %s", dir)
+		}
+		i := strings.LastIndexByte(key, '.')
+		name, attr := key[:i], key[i+1:]
+		c := byName[name]
+		c.Module = name
+		switch attr {
+		case "path":
+			c.Path = value
+		case "branch":
+			c.Branch = value
+		case "update":
+			c.Skip = value == "none"
+		}
+		byName[name] = c
+	}
+	for key, c := range byName {
+		if c.Path == "" {
+			return nil, fmt.Errorf("%s: missing path", key)
+		}
+		if _, ok := result[c.Path]; ok {
+			return nil, fmt.Errorf("duplicate submodule %q", c.Path)
+		}
+		override, err := gitx.Git(dir, "config", "--local", "--get", key+".update")
+		if err == nil {
+			c.Skip = override == "none"
+		} else if !gitx.NoMatch(err) {
+			return nil, err
+		}
+		if !c.Skip {
+			if branch, err := gitx.Git(dir, "config", "--local", "--get", key+".branch"); err == nil {
+				c.Branch = branch
+			} else if !gitx.NoMatch(err) {
+				return nil, err
+			}
+		}
+		result[c.Path] = c
+	}
+	return result, nil
+}
+
+// Children combines .gitmodules and repos.yaml declarations into a deterministically ordered list.
+func (m Manifest) Children(dir string) ([]Child, error) {
+	subs, err := Submodules(dir)
+	if err != nil {
+		return nil, err
+	}
+	for rel, decl := range m.Repos {
+		if _, ok := subs[rel]; ok {
+			return nil, fmt.Errorf("%q already belongs to .gitmodules; remove its repos.yaml entry", rel)
+		}
+		url := decl.URL
+		remoteAlias := ""
+		if url != "" && (decl.Remote != "" || decl.Repo != "") {
+			return nil, fmt.Errorf("%s: use url or remote/repo, not both", rel)
+		}
+		if url == "" {
+			alias := decl.Remote
+			if alias == "" {
+				alias = m.Defaults.Remote
+			}
+			base := strings.TrimRight(m.Remotes[alias], "/")
+			if base == "" {
+				return nil, fmt.Errorf("%s: unknown remote %q", rel, alias)
+			}
+			name := decl.Repo
+			if name == "" {
+				name = path.Base(rel)
+			}
+			if !filepath.IsLocal(name) || path.Clean(name) != name || strings.Contains(name, "\\") {
+				return nil, fmt.Errorf("%s: invalid repo name", rel)
+			}
+			url = base + "/" + strings.TrimSuffix(name, ".git") + ".git"
+			remoteAlias = alias
+		} else {
+			remoteAlias = m.MatchRemoteAlias(url)
+		}
+		branch := decl.Branch
+		if branch == "" {
+			branch = m.Defaults.Branch
+		}
+		isLazy := m.IsLazyPath(rel)
+		if decl.Lazy != nil {
+			isLazy = *decl.Lazy
+		}
+		subs[rel] = Child{Path: rel, Branch: branch, URL: url, Remote: remoteAlias, Lazy: isLazy}
+	}
+	list := make([]Child, 0, len(subs))
+	for _, c := range subs {
+		if c.Skip {
+			list = append(list, c)
+			continue
+		}
+		if err := CheckPath(dir, c.Path); err != nil {
+			return nil, err
+		}
+		// A nested repository owns its own children, even if absent from our manifest.
+		for p := path.Dir(c.Path); p != "."; p = path.Dir(p) {
+			if _, ok := subs[p]; ok || gitx.Exists(filepath.Join(dir, p, ".git")) {
+				return nil, fmt.Errorf("declare %q in its direct parent %q", c.Path, p)
+			}
+		}
+		if c.Branch == "." && c.Module == "" {
+			return nil, fmt.Errorf("%s: branch=. requires a submodule", c.Path)
+		}
+		if c.Branch != "" && c.Branch != "." {
+			if validated, err := gitx.Git(dir, "check-ref-format", "--branch", c.Branch); err != nil || validated != c.Branch {
+				return nil, fmt.Errorf("%s: invalid branch %q", c.Path, c.Branch)
+			}
+		}
+		list = append(list, c)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Path < list[j].Path })
+	return list, nil
+}
+
+// FindMappingNode returns the value node for key in a YAML mapping, or nil if absent.
+func FindMappingNode(m *yaml.Node, key string) *yaml.Node {
+	if m == nil || m.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// MappingValue returns the value node for key in a YAML mapping, appending a new entry if absent.
+func MappingValue(node *yaml.Node, key string) *yaml.Node {
+	for i := 0; i < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	v := new(yaml.Node)
+	node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, v)
+	return v
+}

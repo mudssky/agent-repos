@@ -1,0 +1,175 @@
+package ui
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/mattn/go-isatty"
+	"github.com/mudssky/agent-repos/internal/config"
+	"github.com/mudssky/agent-repos/internal/gitx"
+	"github.com/mudssky/agent-repos/internal/i18n"
+	"github.com/mudssky/agent-repos/internal/manifest"
+	"github.com/mudssky/agent-repos/internal/workspace"
+	"github.com/spf13/cobra"
+)
+
+// CommandLanguage resolves the active UI language from CLI flag, env var,
+// workspace local config, global config, and system locale.
+// Help runs before Cobra's pre-run hooks and must also work outside a repository.
+func CommandLanguage(cmd *cobra.Command) i18n.Language {
+	if cmd == nil {
+		return i18n.Resolve(os.Getenv("AGENT_REPOS_LANG"))
+	}
+	flags := cmd.Root().PersistentFlags()
+	value, _ := flags.GetString("lang")
+	if value == "" {
+		value = os.Getenv("AGENT_REPOS_LANG")
+	}
+	if value == "" {
+		dir, _ := flags.GetString("directory")
+		if root, err := workspace.ResolveRoot(dir, flags.Changed("directory")); err == nil && gitx.Exists(filepath.Join(root, config.LocalName)) {
+			if _, cfg, err := config.LocalConfig(root); err == nil {
+				value = cfg["ui.language"]
+			}
+		}
+	}
+	if value == "" {
+		if _, cfg, gf, err := config.GlobalConfig(); err == nil && gf != "" && gitx.Exists(gf) {
+			value = cfg["ui.language"]
+		}
+	}
+	return i18n.Resolve(value)
+}
+
+// ResolveColumns returns the ordered list of display columns for a repository table.
+// When raw is empty or "auto", the remote column is automatically included whenever
+// any repository declares a remote alias or resolves to a recognized hosting platform.
+func ResolveColumns(raw string, repos []workspace.Repository) []string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "auto" {
+		showRemote := false
+		for _, r := range repos {
+			if r.Remote != "" {
+				showRemote = true
+				break
+			}
+			p := manifest.DetectRemotePlatform(r.Remote, r.EffectiveURL())
+			if p == "github" || p == "gitea" || p == "gitlab" || p == "bitbucket" {
+				showRemote = true
+				break
+			}
+		}
+		if showRemote {
+			return []string{"path", "remote", "source", "branch", "status"}
+		}
+		return []string{"path", "source", "branch", "status"}
+	}
+	var cols []string
+	for _, part := range strings.Split(trimmed, ",") {
+		if col := strings.TrimSpace(part); col != "" {
+			cols = append(cols, col)
+		}
+	}
+	if len(cols) == 0 {
+		return []string{"path", "source", "branch", "status"}
+	}
+	return cols
+}
+
+// ResolveIconMode chooses the effective icon rendering mode (nerdfont, unicode, or ascii)
+// from explicit config, environment override, terminal capabilities, and plain/NO_COLOR flags.
+func ResolveIconMode(pref string, out io.Writer, plain bool) string {
+	if env := strings.TrimSpace(os.Getenv("AGENT_REPOS_ICONS")); env != "" && config.ValidatePref("ui.icons", env) == nil {
+		pref = env
+	}
+	if pref == "" || pref == "auto" {
+		if plain || os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+			return "ascii"
+		}
+		if os.Getenv("NERD_FONT") == "0" {
+			return "unicode"
+		}
+		if os.Getenv("NERD_FONT") == "1" {
+			return "nerdfont"
+		}
+		if out == os.Stdout && isatty.IsTerminal(os.Stdout.Fd()) {
+			return "nerdfont"
+		}
+		return "unicode"
+	}
+	return pref
+}
+
+// FormatRemoteCell renders the compact remote platform indicator for a repository.
+func FormatRemoteCell(r workspace.Repository, mode string) string {
+	platform := manifest.DetectRemotePlatform(r.Remote, r.EffectiveURL())
+	switch mode {
+	case "nerdfont":
+		switch platform {
+		case "github":
+			return "" // nf-oct-mark_github
+		case "gitea":
+			return "" // nf-fa-coffee / tea cup
+		case "gitlab":
+			return "" // nf-fa-gitlab
+		case "bitbucket":
+			return "" // nf-fa-bitbucket
+		case "local":
+			return "" // nf-fa-folder
+		case "git":
+			return "" // nf-dev-git
+		default:
+			return "-"
+		}
+	case "unicode":
+		switch platform {
+		case "github":
+			return "◆GH"
+		case "gitea":
+			return "◈GT"
+		case "gitlab":
+			return "▲GL"
+		case "bitbucket":
+			return "■BB"
+		case "local":
+			return "○loc"
+		case "git":
+			return "●git"
+		default:
+			return "-"
+		}
+	default: // ascii
+		if r.Remote != "" {
+			return r.Remote
+		}
+		if platform != "" {
+			return platform
+		}
+		return "-"
+	}
+}
+
+// ColumnHeader returns the localized column heading for col.
+func ColumnHeader(l i18n.Language, col string) string {
+	switch col {
+	case "path":
+		return l.T("display.col.path")
+	case "remote":
+		return l.T("display.col.remote")
+	case "source":
+		return l.T("display.col.source")
+	case "branch":
+		return l.T("display.col.branch")
+	case "status":
+		return l.T("display.col.status")
+	default:
+		return strings.ToUpper(col)
+	}
+}
+
+func hasColumn(cols []string, name string) bool {
+	return slices.Contains(cols, name)
+}
