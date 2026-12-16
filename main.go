@@ -79,6 +79,29 @@ func command() *cobra.Command {
 		if action == "config" {
 			return l.configure(cmd.OutOrStdout(), root, args, asJSON, false)
 		}
+		if action == "doctor" {
+			concurrencyChanged := cmd.Flags().Changed("concurrency")
+			localLimit, err := resolveConcurrency(concurrency, concurrencyChanged, defaultLocalConcurrency())
+			if err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			rep := runDoctor(ctx, root, localLimit)
+			if err := l.renderDoctorReport(cmd.OutOrStdout(), rep, asJSON); err != nil {
+				return err
+			}
+			if !rep.OK {
+				err := fmt.Errorf("doctor found %d error(s)", rep.Errors)
+				if asJSON {
+					return reportedError{err: err}
+				}
+				return err
+			}
+			return nil
+		}
 		selectors := args
 		var execCmdArgs []string
 		var runScriptName string
@@ -491,6 +514,7 @@ func command() *cobra.Command {
 		{"init", "Clone missing repositories and initialize submodules from trusted manifests"},
 		{"sync", "Fetch and fast-forward clean tracking branches"},
 		{"config", "Inspect or edit workspace-local settings and optional agent CLI commands"},
+		{"doctor", "Run read-only diagnostics on Git, manifests, ignore rules, branches, and configuration"},
 		{"auto", "Run configured agent CLI to resolve text conflicts or commit staged changes"},
 		{"commit", "Commit staged files, optionally update snapshots and push"},
 		{"push", "Push existing ahead commits, children first"},
@@ -525,11 +549,11 @@ func command() *cobra.Command {
 			sub.Args = cobra.MaximumNArgs(3)
 			sub.Flags().BoolVar(&configGlobal, "global", false, "inspect or edit user-level global defaults (~/.config/agent-repos/config.yaml)")
 		}
-		if item.name == "init" || item.name == "menu" {
+		if item.name == "init" || item.name == "menu" || item.name == "doctor" {
 			sub.Use = item.name
 			sub.Args = cobra.NoArgs
 		}
-		if item.name != "config" && item.name != "init" && item.name != "menu" {
+		if item.name != "config" && item.name != "init" && item.name != "menu" && item.name != "doctor" {
 			if item.name == "run" {
 				sub.ValidArgsFunction = completeRunArgs
 			} else {

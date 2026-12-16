@@ -18,7 +18,7 @@ agent-repos tree -v
 agent-repos sync --help
 ```
 
-`--lang` 优先于环境变量 `AGENT_REPOS_LANG`，其次是工作区设置 `ui.language`。可选 `zh-CN`、`en` 和 `auto`。自动模式依次检查 LC_ALL、LC_MESSAGES、LANG，中文区域使用中文，其他区域使用英文。底层 Git 报错保留原文，便于排错。切换界面语言不会重写已有提示词或提交规范。
+`--lang` 优先于环境变量 `AGENT_REPOS_LANG`，其次是工作区 `repos.local.yaml` 和用户级全局配置 `~/.config/agent-repos/config.yaml`（可用 `agent-repos config --global set ui.language zh-CN` 在任意目录设置）。在受管子仓目录内不传 `-C` 运行时，会自动向上定位最外层工作区根；显式 `-C` 始终严格以指定目录为准。高频命令支持短别名：`st`（`status`）、`ls`（`list`）、`p`（`plan`）、`x`（`exec`）、`r`（`run`）、`ci`（`commit`）。可选 `zh-CN`、`en` 和 `auto`。自动模式依次检查 LC_ALL、LC_MESSAGES、LANG，中文区域使用中文，其他区域使用英文。底层 Git 报错保留原文，便于排错。切换界面语言不会重写已有提示词或提交规范。
 
 ## 检查与同步
 
@@ -30,12 +30,16 @@ agent-repos sync --help
 | --- | --- |
 | 本地只读工作区概览 | `agent-repos` |
 | 打开交互快捷操作菜单 | `agent-repos menu` |
-| 仅查看本地状态表 | `agent-repos status` |
+| 仅查看本地状态表（别名 `st`） | `agent-repos status` |
+| 输出匹配仓库路径列表（别名 `ls`） | `agent-repos list --since 30d` / `agent-repos list --abs` |
+| 只读体检工作区、清单与本机配置 | `agent-repos doctor` / `agent-repos doctor --json` |
+| 生成 Shell 动态补全脚本 | `agent-repos completion bash\|zsh\|fish` |
 | 按需列出未暂存与未跟踪文件 | `agent-repos status --files --json` |
 | 精确选中根仓或多个路径 | `agent-repos status --exact . apps/api` |
 | 排除与动态筛选（如近 30 天活跃仓） | `agent-repos status --since 30d '!@docs' --dirty` |
 | 刷新远端跟踪引用，不移动工作区 | `agent-repos status --fetch` |
 | 初始化受信任的工作区 | `agent-repos init` |
+| 预演写命令影响（不改仓库不联网） | `agent-repos sync --dry-run` / `commit --dry-run` / `push --dry-run` |
 | 快进干净的同名跟踪分支 | `agent-repos sync` |
 | 仅快进已落后的干净仓库 | `agent-repos sync --behind` |
 | 先初始化，再同步 | `agent-repos sync --init` |

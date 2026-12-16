@@ -25,16 +25,28 @@ go install github.com/mudssky/agent-repos@latest
 go build .
 ```
 
-Run from a Git worktree root or pass `-C <directory>`. For an existing
-submodule project, use these commands directly. No manifest is required.
+Run from anywhere inside a managed workspace—when `-C` is omitted, `agent-repos`
+walks upward to locate the outermost managing workspace root (`repos.yaml` or
+`.gitmodules`), or pass `-C <directory>` to target an explicit directory. For an
+existing submodule project, use these commands directly. No manifest is required.
 
 ```sh
 agent-repos                 # print a local, read-only workspace overview
 agent-repos menu            # open the interactive quick-action menu
+agent-repos list            # print matching repository paths (alias: ls; supports --abs)
+agent-repos doctor          # run read-only diagnostics on Git, manifests, ignore rules & config
 agent-repos tree -v         # show upstreams and skipped paths
 agent-repos init            # populate missing checkouts
+agent-repos sync --dry-run  # preview fast-forward sync without modifying repositories
 agent-repos sync            # fetch and fast-forward tracking branches
 ```
+
+Short aliases are available for frequent commands: `st` (`status`), `ls` (`list`),
+`p` (`plan`), `x` (`exec`), `r` (`run`), and `ci` (`commit`). Run
+`agent-repos completion bash|zsh|fish|powershell` to install dynamic shell
+autocompletion for repository paths, `@groups`, and `repos.yaml` script names.
+Use `--dry-run` on `sync`, `commit`, `push`, and `run` (with optional `--json`)
+for a read-only preview of the exact action before writing.
 
 Running `agent-repos` with no subcommand prints a local, read-only overview and
 exits immediately—it never enters fullscreen mode, fetches remotes, checks for
@@ -314,6 +326,7 @@ argument array.
 
 ```sh
 agent-repos config init
+agent-repos config --global set ui.language zh-CN
 agent-repos config set commitCommand '["claude","-p"]'
 agent-repos config set resolveCommand '["codex","exec","-"]'
 agent-repos config set commitPrompt "Use English"
@@ -322,9 +335,11 @@ agent-repos config set commitCommand manual
 agent-repos config unset commitCommand
 ```
 
-`config set` and `config unset` edit `repos.local.yaml`. Empty keys inherit,
-in order, the root's existing local Git `repos.*` settings from v0.1.0,
-shared project prompts, and defaults (`manual` for commands). Use `config` or
+`config set` and `config unset` edit `repos.local.yaml`; add `--global` to manage
+user-level defaults at `~/.config/agent-repos/config.yaml` (or `$XDG_CONFIG_HOME/agent-repos/config.yaml`,
+overridable with `AGENT_REPOS_CONFIG`). Empty keys inherit, in order, workspace
+`repos.local.yaml`, legacy local Git `repos.*` settings, user-level global config,
+shared project prompts, and built-in defaults (`manual` for commands). Use `config` or
 `config --json` to inspect the file location and effective settings. Custom command arguments are
 hidden. `prompt` prioritizes conflict instructions, then synchronization,
 then commit review. Saved instructions supplement the built-in prompt.

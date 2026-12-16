@@ -8,6 +8,7 @@ commands:
   init: "按受信任的清单初始化缺失仓库与子模块"
   sync: "获取远端更新，只快进干净的跟踪分支"
   config: "查看或编辑工作区根目录的 repos.local.yaml"
+  doctor: "只读体检 Git 环境、仓库清单、忽略规则、分支健康度与配置"
   auto: "调用已配置的外部 Agent CLI 优先处理文本冲突，否则提交暂存内容，不推送"
   commit: "仅提交暂存内容，可显式更新快照或推送"
   push: "推送已有的领先提交，先子仓后父仓"
@@ -160,6 +161,10 @@ messages:
   run.table_header: "脚本\t仓库\t默认范围\t命令\t说明"
   run.scope_root: "(根仓)"
   run.dry_run_header: "预演 · 脚本 %q（并发=%d，超时=%s）\n"
+
+  doctor.header: "工作区体检 · %s\n"
+  doctor.hint: "建议"
+  doctor.summary: "体检汇总：%d 通过，%d 警告，%d 错误\n"
 
   update.updated: "已更新 %s → %s，旧版已保存为 .previous。\n"
   update.available: "发现更新 %s → %s。运行 agent-repos update 安装。\n"

@@ -8,6 +8,7 @@ commands:
   init: "Clone missing repositories and initialize submodules from trusted manifests"
   sync: "Fetch and fast-forward clean tracking branches"
   config: "Inspect or edit workspace-local settings and optional agent CLI commands"
+  doctor: "Run read-only diagnostics on Git, manifests, ignore rules, branches, and configuration"
   auto: "Run configured agent CLI to resolve text conflicts or commit staged changes"
   commit: "Commit staged files, optionally update snapshots and push"
   push: "Push existing ahead commits, children first"
@@ -160,6 +161,10 @@ messages:
   run.table_header: "SCRIPT\tREPO\tSCOPE\tCOMMAND\tDESCRIPTION"
   run.scope_root: "(root)"
   run.dry_run_header: "Dry run · script %q (concurrency=%d, timeout=%s)\n"
+
+  doctor.header: "Doctor · %s\n"
+  doctor.hint: "Hint"
+  doctor.summary: "Doctor summary: %d ok, %d warnings, %d errors\n"
 
   update.updated: "Updated %s → %s. Previous executable saved as .previous.\n"
   update.available: "Update available: %s → %s. Run agent-repos update.\n"
