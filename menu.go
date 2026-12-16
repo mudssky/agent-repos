@@ -17,8 +17,13 @@ import (
 type choice struct{ action, label string }
 
 func options(repos []repository) []choice {
-	var conflict, missing, dirty, blocked, tracked bool
+	var conflict, missing, dirty, blocked, tracked, lag, lagBlocked, pins bool
 	for _, r := range repos {
+		if r.Behind > 0 && (r.Kind != "submodule" || r.Target != "") {
+			lag = true
+			lagBlocked = lagBlocked || r.blocker() != ""
+		}
+		pins = pins || r.PointerChanged
 		conflict = conflict || r.Conflicts > 0
 		missing = missing || r.Missing
 		dirty = dirty || r.Staged || r.Changes > 0
@@ -31,10 +36,33 @@ func options(repos []repository) []choice {
 		list = append(list, choice{"prompt", "输出冲突检查提示词"})
 	case missing:
 		list = append(list, choice{"init", "初始化缺失仓库 · 读取受信任的配置"})
-	case dirty || blocked:
-		list = append(list, choice{"prompt", "输出工作区检查提示词"})
-	case tracked:
-		list = append(list, choice{"sync", "检查远端并同步 · 仅快进"})
+	default:
+		if _, err := (delivery{push: true}).plan(repos); err == nil {
+			if lag && !lagBlocked {
+				list = append(list, choice{"sync-commit-push", "快进落后仓库 → 提交暂存 → 推送全部领先提交"})
+			}
+			list = append(list, choice{"commit-push", "提交暂存 → 推送全部领先提交"})
+		}
+		if _, err := (delivery{}).plan(repos); err == nil {
+			if lag && !lagBlocked {
+				list = append(list, choice{"sync-commit", "快进落后仓库 → 提交暂存"})
+			}
+			list = append(list, choice{"commit", "仅提交暂存"})
+		}
+		if _, err := (delivery{push: true, pushOnly: true}).plan(repos); err == nil {
+			list = append(list, choice{"push", "仅推送已有领先提交"})
+		}
+		if !blocked && tracked {
+			list = append(list, choice{"sync", "检查远端并同步 · 仅快进"})
+		}
+		if dirty || blocked {
+			list = append(list, choice{"prompt", "输出工作区检查提示词"})
+		}
+		if pins {
+			if _, err := (delivery{snapshot: true}).plan(repos); err == nil {
+				list = append(list, choice{"snapshot", "更新子模块快照并提交暂存内容"})
+			}
+		}
 	}
 	return append(list, choice{"details", "查看完整状态"}, choice{"quit", "退出"})
 }
@@ -158,7 +186,8 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 	if err != nil {
 		return err
 	}
-	switch choices[i].action {
+	action := choices[i].action
+	switch action {
 	case "quit":
 		return nil
 	case "details":
@@ -166,13 +195,29 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 	case "prompt":
 		return handoff(out, w.repos)
 	case "sync":
-		if err := syncRepos(w.repos); err != nil {
-			return err
+		err = syncRepos(w.repos)
+	case "init":
+		// discover below initializes the missing checkouts.
+	default:
+		d := delivery{pushOnly: action == "push", push: strings.HasSuffix(action, "push"), snapshot: action == "snapshot", syncFirst: strings.HasPrefix(action, "sync-")}
+		if !d.pushOnly {
+			prompt := promptui.Prompt{Label: "提交说明"}
+			d.message, err = prompt.Run()
+			if errors.Is(err, promptui.ErrInterrupt) || errors.Is(err, promptui.ErrEOF) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
 		}
+		err = d.execute(w.repos)
 	}
-	after, err := discover(root, choices[i].action == "init")
+	after, scanErr := discover(root, action == "init")
+	if scanErr != nil {
+		return errors.Join(err, scanErr)
+	}
 	if err != nil {
-		return err
+		return errors.Join(err, overview(out, after, verbose))
 	}
 	return overview(out, after, verbose)
 }

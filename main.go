@@ -27,6 +27,7 @@ func main() {
 
 func command() *cobra.Command {
 	var dir string
+	var d delivery
 	var verbose, asJSON, locked bool
 	cli := &cobra.Command{Use: "agent-repos", Short: "Inspect and sync a multi-repo workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.CompletionOptions.DisableDefaultCmd = true
@@ -79,9 +80,16 @@ func command() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if action == "sync" && !locked {
-			if err := syncRepos(repos); err != nil {
-				return err
+		if action == "commit" || action == "push" || (action == "sync" && !locked) {
+			if action == "sync" {
+				err = syncRepos(repos)
+			} else {
+				d.pushOnly = action == "push"
+				d.push = d.push || d.pushOnly
+				err = d.execute(repos)
+			}
+			if err != nil {
+				return fmt.Errorf("%w; inspect status before retrying", err)
 			}
 			w, err = discover(root, false)
 			if err != nil {
@@ -126,6 +134,8 @@ func command() *cobra.Command {
 		{"tree", "Show nested repository paths and branches"},
 		{"init", "Clone missing repositories and initialize submodules from trusted manifests"},
 		{"sync", "Fetch and fast-forward clean tracking branches"},
+		{"commit", "Commit staged files, optionally update snapshots and push"},
+		{"push", "Push existing ahead commits, children first"},
 		{"workspace", "Print a VS Code workspace file for the workspace root"},
 		{"prompt", "Print a read-only handoff for a coding agent"},
 	} {
@@ -133,6 +143,12 @@ func command() *cobra.Command {
 		if item.name == "init" {
 			sub.Use = "init"
 			sub.Args = cobra.NoArgs
+		}
+		if item.name == "commit" {
+			sub.Flags().StringVarP(&d.message, "message", "m", "", "commit message")
+			sub.Flags().BoolVar(&d.push, "push", false, "push new and existing ahead commits")
+			sub.Flags().BoolVar(&d.snapshot, "snapshot", false, "record changed submodule pointers in selected parents")
+			sub.Flags().BoolVar(&d.syncFirst, "sync-first", false, "fast-forward other clean behind checkouts first")
 		}
 		if item.name == "sync" {
 			sub.Flags().BoolVar(&locked, "locked", false, "restore submodules to indexed commits, without pulling branches")

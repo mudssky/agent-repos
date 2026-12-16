@@ -115,5 +115,24 @@ automatic Git discovery in VS Code.
   precedence. Modules without a branch are left alone by normal sync.
   Modules marked `update=none` are skipped.
 - Updates across repositories are not atomic. After a failure, inspect
-  `status -v` before retrying. No command stages changes, commits, pushes,
-  runs an agent or resolves conflicts. No database or MCP server is needed.
+  `status -v` before retrying. Inspect and sync commands never stage, commit or push. No database or MCP server is needed.
+
+## Deliver staged changes
+
+```sh
+agent-repos commit apps/api -m "fix: validate parameters"
+agent-repos commit -m "feat: update clients" --sync-first --push
+agent-repos push @product
+agent-repos commit --snapshot -m "chore: record submodule revisions"
+```
+
+A commit uses the index in each selected repository. Unstaged edits stay
+untouched. Manually staged gitlinks are part of that index. Only `--snapshot`
+also records changed submodule revisions in selected parents, working
+from the leaves up. It refuses to overwrite a different staged pointer.
+
+`--sync-first` fast-forwards other checkouts already known to be behind.
+Review newly synced revisions separately before using `--snapshot`.
+`--push` includes all selected ahead commits, even those made earlier.
+A failed push stops later pushes. Local commits and successful pushes
+remain in place. Inspect status before retrying with `push`.

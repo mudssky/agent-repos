@@ -10,22 +10,23 @@ import (
 )
 
 type repository struct {
-	Path           string   `json:"path"`
-	Kind           string   `json:"kind"`
-	Missing        bool     `json:"missing,omitempty"`
-	Branch         string   `json:"branch,omitempty"`
-	Head           string   `json:"head,omitempty"`
-	Upstream       string   `json:"upstream,omitempty"`
-	Target         string   `json:"target,omitempty"`
-	Ahead          int      `json:"ahead"`
-	Behind         int      `json:"behind"`
-	Changes        int      `json:"changes"`
-	StagedFiles    []string `json:"stagedFiles,omitempty"`
-	ConflictFiles  []string `json:"conflictFiles,omitempty"`
-	Staged         bool     `json:"staged"`
-	Conflicts      int      `json:"conflicts"`
-	PointerChanged bool     `json:"pointerChanged,omitempty"`
-	dir, url       string
+	Path               string   `json:"path"`
+	Kind               string   `json:"kind"`
+	Missing            bool     `json:"missing,omitempty"`
+	Branch             string   `json:"branch,omitempty"`
+	Head               string   `json:"head,omitempty"`
+	Upstream           string   `json:"upstream,omitempty"`
+	Target             string   `json:"target,omitempty"`
+	Ahead              int      `json:"ahead"`
+	Behind             int      `json:"behind"`
+	Changes            int      `json:"changes"`
+	StagedFiles        []string `json:"stagedFiles,omitempty"`
+	ConflictFiles      []string `json:"conflictFiles,omitempty"`
+	Staged             bool     `json:"staged"`
+	Conflicts          int      `json:"conflicts"`
+	PointerChanged     bool     `json:"pointerChanged,omitempty"`
+	dir, url           string
+	parent, rel, index string
 }
 
 type workspace struct {
@@ -84,6 +85,7 @@ func (w *workspace) visit(r repository, init bool, depth int) error {
 		}
 		if c.module != "" {
 			sub.Kind = "submodule"
+			sub.parent, sub.rel = r.Path, c.path
 			// Keep "." unresolved for status and locked restores on a detached parent.
 			if c.branch == "." && r.Branch != "(detached)" {
 				sub.Target = r.Branch
@@ -109,7 +111,7 @@ func (w *workspace) visit(r repository, init bool, depth int) error {
 	}
 	if init {
 		// Initializing children can change this repository's ignore file.
-		current := repository{dir: r.dir, Path: r.Path, Kind: r.Kind, Target: r.Target, url: r.url}
+		current := repository{dir: r.dir, Path: r.Path, Kind: r.Kind, Target: r.Target, url: r.url, parent: r.parent, rel: r.rel}
 		if err := current.inspect(); err != nil {
 			return err
 		}
