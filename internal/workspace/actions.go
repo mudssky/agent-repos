@@ -45,8 +45,8 @@ func (d Delivery) Plan(repos []Repository) ([]Change, error) {
 	}
 	pending := map[string][]Repository{}
 	var changes []Change
-	for i := len(repos) - 1; i >= 0; i-- {
-		r := repos[i]
+	for _, r := range slices.Backward(repos) {
+
 		if r.Operation != "" {
 			return nil, fmt.Errorf("%s: finish %s first", r.Path, r.Operation)
 		}
@@ -58,7 +58,7 @@ func (d Delivery) Plan(repos []Repository) ([]Change, error) {
 		if d.Snapshot && r.Kind == "submodule" && (r.PointerChanged || commit) {
 			pending[r.parent] = append(pending[r.parent], r)
 		}
-		if !commit && !(d.Push && r.Ahead > 0) {
+		if !commit && (!d.Push || r.Ahead <= 0) {
 			continue
 		}
 		if r.Branch == "" || r.Branch == "(detached)" || (r.Target != "" && r.Target != r.Branch) || r.Behind > 0 {
@@ -100,10 +100,8 @@ func (r Repository) Recheck() error {
 
 // GenerateTitle invokes a configured external agent CLI to generate a single-line commit title.
 func GenerateTitle(a config.AgentConfig, r Repository, note string) (string, error) {
-	for _, file := range r.StagedFiles {
-		if config.Sensitive.MatchString(file) {
-			return "", errors.New("sensitive staged path; review and commit manually")
-		}
+	if slices.ContainsFunc(r.StagedFiles, config.Sensitive.MatchString) {
+		return "", errors.New("sensitive staged path; review and commit manually")
 	}
 	diff, err := gitx.Git(r.Dir, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "--no-renames")
 	if err != nil {

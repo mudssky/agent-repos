@@ -1,13 +1,13 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/workspace"
-
 	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
 func TestStructuredPlanMixedWorkspaceComparison(t *testing.T) {

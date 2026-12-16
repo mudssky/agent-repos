@@ -1,17 +1,16 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/ops"
-	"github.com/mudssky/agent-repos/internal/workspace"
-
 	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-)
 
+	"github.com/mudssky/agent-repos/internal/ops"
+	"github.com/mudssky/agent-repos/internal/workspace"
+)
 
 func TestExcludeSelectorsAndDynamicFilters(t *testing.T) {
 	d := setup(t)

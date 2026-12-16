@@ -11,11 +11,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/workspace"
-	"go.yaml.in/yaml/v3"
 )
 
 // MoveOptions controls `agent-repos mv` execution mode.
@@ -326,7 +327,7 @@ func RunMoveRepo(root, rawSrc, rawDst string, opts MoveOptions) (MoveReport, err
 	// Perform filesystem move first so we can roll back cleanly if config write fails.
 	movedOnDisk := false
 	if rep.MovedDir {
-		if err := os.MkdirAll(filepath.Dir(dstAbs), 0755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
 			return MoveReport{}, err
 		}
 		if err := os.Rename(srcAbs, dstAbs); err != nil {
@@ -335,14 +336,14 @@ func RunMoveRepo(root, rawSrc, rawDst string, opts MoveOptions) (MoveReport, err
 		movedOnDisk = true
 	}
 
-	if err := gitx.AtomicWriteFile(manifestFile, newYAML, 0644); err != nil {
+	if err := gitx.AtomicWriteFile(manifestFile, newYAML, 0o644); err != nil {
 		if movedOnDisk {
 			_ = os.Rename(dstAbs, srcAbs)
 		}
 		return MoveReport{}, err
 	}
 	if gitignoreChanged {
-		if err := gitx.AtomicWriteFile(filepath.Join(root, ".gitignore"), newGitignore, 0644); err != nil {
+		if err := gitx.AtomicWriteFile(filepath.Join(root, ".gitignore"), newGitignore, 0o644); err != nil {
 			return MoveReport{}, err
 		}
 	}

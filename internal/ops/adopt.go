@@ -13,11 +13,12 @@ import (
 	"sort"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/workspace"
-	"go.yaml.in/yaml/v3"
 )
 
 const maxUnmanagedScanDepth = 8
@@ -156,7 +157,7 @@ func suggestRemoteAlias(prefix string, used map[string]bool) string {
 	if base == "" || base == "git" {
 		host := manifest.ExtractRemoteHost(prefix + "/repo.git")
 		if host != "" {
-			label := strings.Split(host, ".")[0]
+			label, _, _ := strings.Cut(host, ".")
 			if label != "" && label != "www" && label != "git" {
 				base = label
 			}
@@ -435,7 +436,7 @@ func RunAdopt(root string, opts AdoptOptions) (AdoptReport, error) {
 		return rep, nil
 	}
 
-	if err := gitx.AtomicWriteFile(manifestFile, newYAML, 0644); err != nil {
+	if err := gitx.AtomicWriteFile(manifestFile, newYAML, 0o644); err != nil {
 		return AdoptReport{}, err
 	}
 	for _, entry := range rep.Adopted {
@@ -698,7 +699,7 @@ func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 	}
 	var cleanTags []string
 	for _, rawTag := range opts.Tags {
-		for _, part := range strings.Split(rawTag, ",") {
+		for part := range strings.SplitSeq(rawTag, ",") {
 			tag := strings.TrimSpace(part)
 			if tag == "" {
 				continue
@@ -776,7 +777,7 @@ func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 			return AddRepoReport{}, err
 		}
 	}
-	if err := gitx.AtomicWriteFile(manifestFile, newYAML, 0644); err != nil {
+	if err := gitx.AtomicWriteFile(manifestFile, newYAML, 0o644); err != nil {
 		return AddRepoReport{}, err
 	}
 	return rep, nil

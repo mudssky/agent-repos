@@ -1,15 +1,15 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/config"
-	"github.com/mudssky/agent-repos/internal/gitx"
-	"github.com/mudssky/agent-repos/internal/i18n"
-	"github.com/mudssky/agent-repos/internal/workspace"
-
 	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mudssky/agent-repos/internal/config"
+	"github.com/mudssky/agent-repos/internal/gitx"
+	"github.com/mudssky/agent-repos/internal/i18n"
+	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
 func TestMenuPreview(t *testing.T) {

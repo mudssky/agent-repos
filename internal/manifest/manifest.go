@@ -14,8 +14,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/mudssky/agent-repos/internal/gitx"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/mudssky/agent-repos/internal/gitx"
 )
 
 const (
@@ -252,8 +253,8 @@ func (m Manifest) MatchesDiscover(rel string) bool {
 		if p == "" {
 			continue
 		}
-		if strings.HasPrefix(p, "!") {
-			if MatchLazyPattern(strings.TrimPrefix(p, "!"), rel) {
+		if after, ok := strings.CutPrefix(p, "!"); ok {
+			if MatchLazyPattern(after, rel) {
 				matched = false
 			}
 			continue
@@ -349,8 +350,8 @@ func ValidateLazyPattern(pattern string) error {
 
 // MatchLazyPattern reports whether rel matches a manifest lazy pattern.
 func MatchLazyPattern(pattern, rel string) bool {
-	if strings.HasSuffix(pattern, "/**") {
-		base := strings.TrimSuffix(pattern, "/**")
+	if before, ok := strings.CutSuffix(pattern, "/**"); ok {
+		base := before
 		return rel == base || strings.HasPrefix(rel, base+"/")
 	}
 	if hit, err := path.Match(pattern, rel); err == nil && hit {
@@ -418,7 +419,7 @@ func Load(dir string) (Manifest, error) {
 	if err := dec.Decode(&m); err != nil {
 		return m, fmt.Errorf("%s: %w", file, err)
 	}
-	if m.Version != 1 || dec.Decode(new(any)) != io.EOF {
+	if m.Version != 1 || !errors.Is(dec.Decode(new(any)), io.EOF) {
 		return m, fmt.Errorf("%s: expected one version: 1 manifest", file)
 	}
 	for key := range m.Agent {
@@ -464,7 +465,7 @@ func CheckPath(dir, rel string) error {
 	if strings.IndexFunc(rel, unicode.IsControl) >= 0 || !filepath.IsLocal(rel) || path.Clean(rel) != rel || rel == "." || strings.ContainsAny(rel, "\\:*?[]\x00\r\n\t") {
 		return fmt.Errorf("unsafe checkout path %q", rel)
 	}
-	for _, part := range strings.Split(rel, "/") {
+	for part := range strings.SplitSeq(rel, "/") {
 		if strings.EqualFold(part, ".git") || strings.TrimSpace(part) != part {
 			return fmt.Errorf("unsafe directory %q", part)
 		}
@@ -501,7 +502,7 @@ func Submodules(dir string) (map[string]Child, error) {
 		return nil, err
 	}
 	byName := map[string]Child{}
-	for _, record := range strings.Split(strings.TrimSuffix(data, "\x00"), "\x00") {
+	for record := range strings.SplitSeq(strings.TrimSuffix(data, "\x00"), "\x00") {
 		key, value, ok := strings.Cut(record, "\n")
 		if !ok {
 			return nil, fmt.Errorf("invalid .gitmodules entry in %s", dir)

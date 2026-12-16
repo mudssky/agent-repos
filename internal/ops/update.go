@@ -112,8 +112,8 @@ func UpdateNotice() string {
 	if err != nil {
 		return ""
 	}
-	if os.MkdirAll(filepath.Dir(path), 0700) == nil {
-		_ = os.WriteFile(path, []byte(rel.Tag), 0600)
+	if os.MkdirAll(filepath.Dir(path), 0o700) == nil {
+		_ = os.WriteFile(path, []byte(rel.Tag), 0o600)
 	}
 	if rel.Newer() {
 		return rel.Tag

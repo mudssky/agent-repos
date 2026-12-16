@@ -15,8 +15,10 @@ import (
 	"github.com/mudssky/agent-repos/internal/manifest"
 )
 
-var conflictMarker = regexp.MustCompile(`(?m)^(<<<<<<<|=======|>>>>>>>|\|{7})`)
-var conflictBlock = regexp.MustCompile(`(?ms)^<<<<<<< [^\n]*\n.*?^=======\r?\n.*?^>>>>>>> [^\n]*(?:\n|$)`)
+var (
+	conflictMarker = regexp.MustCompile(`(?m)^(<<<<<<<|=======|>>>>>>>|\|{7})`)
+	conflictBlock  = regexp.MustCompile(`(?ms)^<<<<<<< [^\n]*\n.*?^=======\r?\n.*?^>>>>>>> [^\n]*(?:\n|$)`)
+)
 
 type conflictEdit struct {
 	dir, file, path, head, stages, source, result string
@@ -39,7 +41,7 @@ func readConflict(r Repository, file string) (conflictEdit, error) {
 	}
 	e.stages = stages
 	var ours, theirs bool
-	for _, entry := range strings.Split(strings.TrimSuffix(stages, "\x00"), "\x00") {
+	for entry := range strings.SplitSeq(strings.TrimSuffix(stages, "\x00"), "\x00") {
 		meta, name, _ := strings.Cut(entry, "\t")
 		if name != file || !strings.HasPrefix(meta, "100") {
 			return e, errors.New("expected a regular file conflict")

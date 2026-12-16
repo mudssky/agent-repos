@@ -1,16 +1,16 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/gitx"
-	"github.com/mudssky/agent-repos/internal/manifest"
-	"github.com/mudssky/agent-repos/internal/ops"
-
 	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mudssky/agent-repos/internal/gitx"
+	"github.com/mudssky/agent-repos/internal/manifest"
+	"github.com/mudssky/agent-repos/internal/ops"
 )
 
 func TestRunRootAndPolymorphicScriptsWithFilters(t *testing.T) {

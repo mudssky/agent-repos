@@ -1,15 +1,15 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/gitx"
-	"github.com/mudssky/agent-repos/internal/workspace"
-
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mudssky/agent-repos/internal/gitx"
+	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
 func TestManifestInitStatusAndGroups(t *testing.T) {

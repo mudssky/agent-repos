@@ -54,7 +54,7 @@ func RunBounded[T any](ctx context.Context, count, limit int, fn func(ctx contex
 		return results, errs
 	}
 	if limit <= 1 || count == 1 {
-		for i := 0; i < count; i++ {
+		for i := range count {
 			if err := ctx.Err(); err != nil {
 				errs[i] = err
 				continue
@@ -66,7 +66,7 @@ func RunBounded[T any](ctx context.Context, count, limit int, fn func(ctx contex
 	workers := min(limit, count)
 	jobs := make(chan int)
 	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
+	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -79,7 +79,7 @@ func RunBounded[T any](ctx context.Context, count, limit int, fn func(ctx contex
 			}
 		}()
 	}
-	for i := 0; i < count; i++ {
+	for i := range count {
 		select {
 		case <-ctx.Done():
 			errs[i] = ctx.Err()

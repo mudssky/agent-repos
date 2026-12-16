@@ -31,7 +31,7 @@ func TestRunBoundedRespectsLimitAndOrder(t *testing.T) {
 	if peak.Load() < 2 {
 		t.Fatalf("expected concurrent execution, peak=%d", peak.Load())
 	}
-	for i := 0; i < total; i++ {
+	for i := range total {
 		if errs[i] != nil || results[i] != i*10 {
 			t.Fatalf("index %d: got (%d, %v), want (%d, nil)", i, results[i], errs[i], i*10)
 		}

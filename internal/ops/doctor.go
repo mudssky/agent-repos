@@ -204,7 +204,7 @@ func RunDoctor(ctx context.Context, root string, localLimit int) DoctorReport {
 						Hint:    "reconcile with rebase or merge manually",
 					})
 				}
-				if r.Branch == "(detached)" && !(r.Kind == "submodule" && r.Target == "") {
+				if r.Branch == "(detached)" && (r.Kind != "submodule" || r.Target != "") {
 					repoIssues++
 					rep.add(DoctorCheck{
 						Category: "repo", Status: "warn", Path: r.Path,

@@ -1,14 +1,14 @@
 package cli
 
 import (
+	"path/filepath"
+	"strings"
+	"testing"
+
 	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/ui"
 	"github.com/mudssky/agent-repos/internal/workspace"
-
-	"path/filepath"
-	"strings"
-	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"

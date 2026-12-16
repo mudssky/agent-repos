@@ -263,8 +263,8 @@ func (w *Workspace) SelectAndFilter(ctx context.Context, selectors []string, rf 
 func (w *Workspace) SelectReposWithExcludes(filters []string, exact bool) ([]Repository, error) {
 	var includes, excludes []string
 	for _, raw := range filters {
-		if strings.HasPrefix(raw, "!") {
-			expr := strings.TrimPrefix(raw, "!")
+		if after, ok := strings.CutPrefix(raw, "!"); ok {
+			expr := after
 			if expr == "" {
 				return nil, fmt.Errorf("invalid exclude selector %q", raw)
 			}
@@ -327,7 +327,7 @@ func applyDynamicFilter(ctx context.Context, repos []Repository, rf Filter, loca
 
 	var stage1 []Repository
 	for _, r := range repos {
-		if rf.Dirty && !(r.Changes > 0 || r.Staged || r.Conflicts > 0) {
+		if rf.Dirty && (r.Changes <= 0 && !r.Staged && r.Conflicts <= 0) {
 			continue
 		}
 		if rf.Clean && (r.Missing || r.Changes > 0 || r.Staged || r.Conflicts > 0 || r.Operation != "") {

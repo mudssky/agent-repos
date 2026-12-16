@@ -1,15 +1,14 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/workspace"
-
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-)
 
+	"github.com/mudssky/agent-repos/internal/workspace"
+)
 
 func TestExecutionReportPartialPushFailure(t *testing.T) {
 	d := setup(t)
@@ -91,11 +90,11 @@ func TestExecutionReportPartialCommitFailureAndNotRun(t *testing.T) {
 
 	// Fail root's commit via a pre-commit hook after child commits successfully.
 	hookDir := filepath.Join(root, ".git", "hooks")
-	if err := os.MkdirAll(hookDir, 0755); err != nil {
+	if err := os.MkdirAll(hookDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	hook := filepath.Join(hookDir, "pre-commit")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'hook rejected' >&2\nexit 1\n"), 0755); err != nil {
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'hook rejected' >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

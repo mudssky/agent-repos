@@ -65,8 +65,8 @@ func directChildExcludes(repoPath string, allRepos []workspace.Repository) []str
 		var rel string
 		if repoPath == "." {
 			rel = other.Path
-		} else if strings.HasPrefix(other.Path, repoPath+"/") {
-			rel = strings.TrimPrefix(other.Path, repoPath+"/")
+		} else if after, ok := strings.CutPrefix(other.Path, repoPath+"/"); ok {
+			rel = after
 		} else {
 			continue
 		}
@@ -97,10 +97,8 @@ func hasAnyFlag(args []string, names ...string) bool {
 		if a == "--" {
 			break
 		}
-		for _, n := range names {
-			if a == n {
-				return true
-			}
+		if slices.Contains(names, a) {
+			return true
 		}
 	}
 	return false

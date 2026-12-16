@@ -1,15 +1,15 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/config"
-	"github.com/mudssky/agent-repos/internal/gitx"
-
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/mudssky/agent-repos/internal/config"
+	"github.com/mudssky/agent-repos/internal/gitx"
 )
 
 func TestFakeAgent(t *testing.T) {
@@ -21,7 +21,7 @@ func TestFakeAgent(t *testing.T) {
 		os.Exit(2)
 	}
 	if os.Getenv("REPLACE_INDEX") == "1" {
-		if os.WriteFile("data", []byte("changed"), 0644) != nil {
+		if os.WriteFile("data", []byte("changed"), 0o644) != nil {
 			os.Exit(3)
 		}
 		if _, err := gitx.Git(".", "add", "data"); err != nil {
@@ -31,7 +31,6 @@ func TestFakeAgent(t *testing.T) {
 	fmt.Println(os.Getenv("AGENT_REPLY"))
 	os.Exit(0)
 }
-
 
 func TestAutoCommit(t *testing.T) {
 	root := seed(t, setup(t), "root")

@@ -15,12 +15,13 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-isatty"
+	"github.com/spf13/cobra"
+
 	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/ops"
 	"github.com/mudssky/agent-repos/internal/workspace"
-	"github.com/spf13/cobra"
 )
 
 // Dashboard implements the Bubble Tea interactive menu model.
@@ -181,7 +182,7 @@ func (m *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.fetchErr != nil {
 			m.Page = "problem"
 			m.Problem = m.L.T("dashboard.refresh_failed") + "\n" + v.fetchErr.Error()
-			if v.fetchErr == context.Canceled {
+			if errors.Is(v.fetchErr, context.Canceled) {
 				m.Problem = m.L.T("dashboard.refresh_cancelled")
 			}
 		} else if !m.NoFetch {
@@ -629,9 +630,7 @@ func (m *Dashboard) ReposView() string {
 			detailLines = append(detailLines, fit("tags: "+strings.Join(sel.Tags, ", ")))
 		}
 		if desc := strings.TrimSpace(sel.Desc); desc != "" {
-			for _, dl := range strings.Split(wrap(desc), "\n") {
-				detailLines = append(detailLines, dl)
-			}
+			detailLines = append(detailLines, strings.Split(wrap(desc), "\n")...)
 		} else {
 			detailLines = append(detailLines, fit(l.T("dashboard.repos.no_desc")))
 		}

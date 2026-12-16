@@ -844,7 +844,7 @@ func HasAnchoredIgnoreLine(parentDir, rel string) (bool, error) {
 		return false, err
 	}
 	rule := "/" + rel + "/"
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		if strings.TrimSuffix(line, "\r") == rule {
 			return true, nil
 		}
@@ -865,7 +865,7 @@ func IgnoreClone(parent, rel string) error {
 		return err
 	}
 	rule := "/" + rel + "/"
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		if strings.TrimSuffix(line, "\r") == rule {
 			return nil
 		}
@@ -873,7 +873,7 @@ func IgnoreClone(parent, rel string) error {
 	if len(data) > 0 && data[len(data)-1] != '\n' {
 		rule = "\n" + rule
 	}
-	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}

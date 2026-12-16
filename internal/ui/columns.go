@@ -10,12 +10,13 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 	"github.com/mattn/go-isatty"
+	"github.com/spf13/cobra"
+
 	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/workspace"
-	"github.com/spf13/cobra"
 )
 
 // CommandLanguage resolves the active UI language from CLI flag, env var,
@@ -85,7 +86,7 @@ func ResolveColumns(raw string, repos []workspace.Repository) []string {
 		return cols
 	}
 	var cols []string
-	for _, part := range strings.Split(trimmed, ",") {
+	for part := range strings.SplitSeq(trimmed, ",") {
 		if col := strings.TrimSpace(part); col != "" {
 			cols = append(cols, col)
 		}

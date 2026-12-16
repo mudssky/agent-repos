@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mudssky/agent-repos/internal/ui"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	"github.com/mudssky/agent-repos/internal/ui"
 )
 
 func installHelp(root *cobra.Command) {

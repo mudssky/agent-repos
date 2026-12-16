@@ -1,15 +1,15 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/config"
-	"github.com/mudssky/agent-repos/internal/i18n"
-
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/mudssky/agent-repos/internal/config"
+	"github.com/mudssky/agent-repos/internal/i18n"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"

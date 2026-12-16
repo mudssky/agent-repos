@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,13 +11,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/ops"
 	"github.com/mudssky/agent-repos/internal/ui"
 	"github.com/mudssky/agent-repos/internal/workspace"
-	"github.com/spf13/cobra"
 )
 
 // Execute initializes version info and runs the root Cobra CLI, returning an exit code.
@@ -218,13 +220,13 @@ func NewCommand() *cobra.Command {
 		if action == "exec" {
 			dash := cmd.ArgsLenAtDash()
 			if dash < 0 || dash >= len(args) {
-				return fmt.Errorf("expected command after '--', e.g. agent-repos exec [selectors...] -- <command> [args...]")
+				return errors.New("expected command after '--', e.g. agent-repos exec [selectors...] -- <command> [args...]")
 			}
 			selectors = args[:dash]
 			execCmdArgs = args[dash:]
 			if workspaceRootOnly {
 				if len(selectors) > 0 || rf.HasDynamic() {
-					return fmt.Errorf("--workspace-root (-w) cannot be combined with selectors or dynamic filters")
+					return errors.New("--workspace-root (-w) cannot be combined with selectors or dynamic filters")
 				}
 				selectors = []string{"."}
 				rf.Exact = true
@@ -234,7 +236,7 @@ func NewCommand() *cobra.Command {
 			dash := cmd.ArgsLenAtDash()
 			if dash >= 0 {
 				if dash >= len(args) {
-					return fmt.Errorf("expected search pattern after '--', e.g. agent-repos search [selectors...] -- <pattern>")
+					return errors.New("expected search pattern after '--', e.g. agent-repos search [selectors...] -- <pattern>")
 				}
 				selectors = args[:dash]
 				execCmdArgs = args[dash:]
@@ -242,7 +244,7 @@ func NewCommand() *cobra.Command {
 				selectors = nil
 				execCmdArgs = args
 			} else {
-				return fmt.Errorf("expected '<pattern>' or '[selectors...] -- <rg args...>', e.g. agent-repos search @apps -- ResolveColumns")
+				return errors.New("expected '<pattern>' or '[selectors...] -- <rg args...>', e.g. agent-repos search @apps -- ResolveColumns")
 			}
 		}
 		if action == "run" {
@@ -263,7 +265,7 @@ func NewCommand() *cobra.Command {
 			}
 			if workspaceRootOnly {
 				if runRecursive || len(selectors) > 0 || rf.HasDynamic() {
-					return fmt.Errorf("--workspace-root (-w) cannot be combined with --recursive, selectors, or dynamic filters")
+					return errors.New("--workspace-root (-w) cannot be combined with --recursive, selectors, or dynamic filters")
 				}
 			}
 		}
@@ -280,17 +282,17 @@ func NewCommand() *cobra.Command {
 			}
 		}
 		if initMissing && (len(selectors) > 0 || rf.Exact || rf.HasDynamic()) {
-			return fmt.Errorf("sync --init requires the whole workspace")
+			return errors.New("sync --init requires the whole workspace")
 		}
 		if locked && !runDryRun {
 			if len(selectors) > 0 || rf.Exact || rf.HasDynamic() {
-				return fmt.Errorf("sync --locked operates on all submodules; omit the selector")
+				return errors.New("sync --locked operates on all submodules; omit the selector")
 			}
 			if err := workspace.RestorePins(root, 0); err != nil {
 				return err
 			}
 		} else if locked && (len(selectors) > 0 || rf.Exact || rf.HasDynamic()) {
-			return fmt.Errorf("sync --locked operates on all submodules; omit the selector")
+			return errors.New("sync --locked operates on all submodules; omit the selector")
 		}
 		concurrencyChanged := cmd.Flags().Changed("concurrency")
 		localLimit, err := gitx.ResolveConcurrency(concurrency, concurrencyChanged, gitx.DefaultLocalConcurrency())
@@ -492,7 +494,7 @@ func NewCommand() *cobra.Command {
 		}
 		if action == "exec" {
 			if stream && asJSON {
-				return fmt.Errorf("--stream and --json cannot be combined")
+				return errors.New("--stream and --json cannot be combined")
 			}
 			allowCodes, err := ops.ParseAllowExit(execAllowExit)
 			if err != nil {

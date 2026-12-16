@@ -32,7 +32,7 @@ func TestReleaseUpdate(t *testing.T) {
 		default:
 			t.Fatal(req.URL)
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	rel, err := LatestRelease(client)
 	if err != nil || !rel.Newer() {
@@ -40,7 +40,7 @@ func TestReleaseUpdate(t *testing.T) {
 	}
 	dir := t.TempDir()
 	target := filepath.Join(dir, "agent-repos")
-	if err := os.WriteFile(target, []byte("original"), 0755); err != nil {
+	if err := os.WriteFile(target, []byte("original"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{"truncated", data + "!", strings.Repeat("x", len(data))} {
@@ -85,10 +85,10 @@ func TestUpdateNotice(t *testing.T) {
 	if err != nil || !strings.HasPrefix(cache, dir) {
 		t.Skip("no isolated cache")
 	}
-	if err := os.MkdirAll(filepath.Join(cache, "agent-repos"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(cache, "agent-repos"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cache, "agent-repos", "latest"), []byte("v1.0.0"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(cache, "agent-repos", "latest"), []byte("v1.0.0"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("AGENT_REPOS_UPDATE_CHECK", "1")

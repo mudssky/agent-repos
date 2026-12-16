@@ -44,7 +44,7 @@ type ExecOptions struct {
 func ParseAllowExit(raw []string) ([]int, error) {
 	var codes []int
 	for _, entry := range raw {
-		for _, part := range strings.Split(entry, ",") {
+		for part := range strings.SplitSeq(entry, ",") {
 			s := strings.TrimSpace(part)
 			if s == "" {
 				continue

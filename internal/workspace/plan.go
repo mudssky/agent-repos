@@ -234,13 +234,7 @@ func scopeCLIArgs(scope PlanScope) []string {
 
 func appendUniqueArgs(base, extra []string) []string {
 	out := append([]string(nil), base...)
-	hasBehind := false
-	for _, a := range out {
-		if a == "--behind" {
-			hasBehind = true
-			break
-		}
-	}
+	hasBehind := slices.Contains(out, "--behind")
 	for _, a := range extra {
 		if a == "--behind" && hasBehind {
 			continue
@@ -298,8 +292,8 @@ func BuildActionPlan(action string, w *Workspace, scope PlanScope, recommended b
 		moving := map[string]bool{}
 		hasTracked := false
 		order := 0
-		for i := len(w.Repos) - 1; i >= 0; i-- {
-			r := w.Repos[i]
+		for _, r := range slices.Backward(w.Repos) {
+
 			if r.IsLazyUncloned() {
 				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "lazy (not cloned)"})
 				continue
@@ -346,8 +340,8 @@ func BuildActionPlan(action string, w *Workspace, scope PlanScope, recommended b
 		p.OrderReason = childrenFirstNote
 		moving := map[string]bool{}
 		order := 0
-		for i := len(w.Repos) - 1; i >= 0; i-- {
-			r := w.Repos[i]
+		for _, r := range slices.Backward(w.Repos) {
+
 			if r.Behind > 0 && (r.Kind != "submodule" || r.Target != "") {
 				if why := r.Blocker(); why != "" {
 					p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: why})
@@ -538,8 +532,7 @@ func BuildActionPlan(action string, w *Workspace, scope PlanScope, recommended b
 		touched := map[string]bool{}
 		order := 0
 		if d.SyncFirst {
-			for i := len(w.Repos) - 1; i >= 0; i-- {
-				r := w.Repos[i]
+			for _, r := range slices.Backward(w.Repos) {
 				if r.Behind > 0 && (r.Kind != "submodule" || r.Target != "") {
 					if why := r.Blocker(); why != "" {
 						p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: why})

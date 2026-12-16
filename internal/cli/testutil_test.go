@@ -41,7 +41,7 @@ func mustGit(t *testing.T, dir string, args ...string) string {
 
 func write(t *testing.T, dir, name, data string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }

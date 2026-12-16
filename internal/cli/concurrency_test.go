@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -12,12 +13,14 @@ func TestConcurrentDiscoveryAndSyncMatchesSerial(t *testing.T) {
 	var remotes []string
 	var manifestLines string
 	manifestLines = "version: 1\nrepos:\n"
-	for i := 0; i < 6; i++ {
+	var manifestLinesSb15 strings.Builder
+	for i := range 6 {
 		name := fmt.Sprintf("svc-%d", i)
 		r := seed(t, d, name)
 		remotes = append(remotes, r)
-		manifestLines += fmt.Sprintf("  apps/%s: {url: %q, branch: main}\n", name, r)
+		manifestLinesSb15.WriteString(fmt.Sprintf("  apps/%s: {url: %q, branch: main}\n", name, r))
 	}
+	manifestLines += manifestLinesSb15.String()
 	skipRemote := seed(t, d, "skip-remote")
 	mustGit(t, rootRemote, "submodule", "add", skipRemote, "vendor/skip")
 	mustGit(t, rootRemote, "config", "--file", ".gitmodules", "submodule.vendor/skip.update", "none")
@@ -33,7 +36,7 @@ func TestConcurrentDiscoveryAndSyncMatchesSerial(t *testing.T) {
 
 	// Advance half the clones upstream to exercise concurrent preflight fetch and sync.
 	wantHeads := map[string]string{}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		wantHeads[fmt.Sprintf("apps/svc-%d", i)] = advance(t, remotes[i], fmt.Sprintf("upstream-%d", i))
 	}
 

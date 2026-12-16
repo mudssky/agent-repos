@@ -1,15 +1,14 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/gitx"
-	"github.com/mudssky/agent-repos/internal/workspace"
-
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-)
 
+	"github.com/mudssky/agent-repos/internal/gitx"
+	"github.com/mudssky/agent-repos/internal/workspace"
+)
 
 func TestAutoConflictBeforeCommit(t *testing.T) {
 	root := conflictRepo(t)
@@ -29,7 +28,6 @@ func TestAutoConflictBeforeCommit(t *testing.T) {
 		t.Fatal("continued merge")
 	}
 }
-
 
 func TestRejectConflict(t *testing.T) {
 	root := conflictRepo(t)
@@ -105,7 +103,7 @@ func TestRebaseStateRequiresActiveDirectory(t *testing.T) {
 	if mustDiscover(t, root)[0].Operation != "" {
 		t.Fatal("stale REBASE_HEAD blocked a clean worktree")
 	}
-	if err := os.Mkdir(filepath.Join(dir, "rebase-merge"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, "rebase-merge"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if mustDiscover(t, root)[0].Operation != "rebase-merge" {

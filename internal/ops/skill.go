@@ -43,14 +43,14 @@ type SkillInstallOptions struct {
 
 // SkillInstallReport summarizes the planned or completed `agent-repos skill install`.
 type SkillInstallReport struct {
-	DryRun        bool   `json:"dryRun"`
-	Scope         string `json:"scope"` // global, workspace, custom
-	Lang          string `json:"lang"`
-	SkillFile     string `json:"skillFile"`
-	Status        string `json:"status"` // installed, updated, unchanged
-	ClaudeLink    string `json:"claudeLink,omitempty"`
-	ClaudeLinked  bool   `json:"claudeLinked,omitempty"`
-	ReplacedLink  bool   `json:"replacedSymlink,omitempty"`
+	DryRun       bool   `json:"dryRun"`
+	Scope        string `json:"scope"` // global, workspace, custom
+	Lang         string `json:"lang"`
+	SkillFile    string `json:"skillFile"`
+	Status       string `json:"status"` // installed, updated, unchanged
+	ClaudeLink   string `json:"claudeLink,omitempty"`
+	ClaudeLinked bool   `json:"claudeLinked,omitempty"`
+	ReplacedLink bool   `json:"replacedSymlink,omitempty"`
 }
 
 // SkillLocationStatus reports installation state for a single skill location.
@@ -190,10 +190,10 @@ func RunSkillInstall(opts SkillInstallOptions) (SkillInstallReport, error) {
 		}
 	}
 	if rep.Status != "unchanged" {
-		if err := os.MkdirAll(skillDir, 0755); err != nil {
+		if err := os.MkdirAll(skillDir, 0o755); err != nil {
 			return SkillInstallReport{}, err
 		}
-		if err := gitx.AtomicWriteFile(skillFile, content, 0644); err != nil {
+		if err := gitx.AtomicWriteFile(skillFile, content, 0o644); err != nil {
 			return SkillInstallReport{}, err
 		}
 	}

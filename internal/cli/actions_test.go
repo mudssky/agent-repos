@@ -1,14 +1,13 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/i18n"
-	"github.com/mudssky/agent-repos/internal/workspace"
-
 	"path/filepath"
 	"strings"
 	"testing"
-)
 
+	"github.com/mudssky/agent-repos/internal/i18n"
+	"github.com/mudssky/agent-repos/internal/workspace"
+)
 
 func TestCommitPushAndRecheck(t *testing.T) {
 	d := setup(t)

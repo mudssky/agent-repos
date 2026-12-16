@@ -5,11 +5,12 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/spf13/cobra"
+
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/ops"
 	"github.com/mudssky/agent-repos/internal/workspace"
-	"github.com/spf13/cobra"
 )
 
 func completionRoot(cmd *cobra.Command) (string, error) {

@@ -1,16 +1,16 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/gitx"
-	"github.com/mudssky/agent-repos/internal/ops"
-	"github.com/mudssky/agent-repos/internal/workspace"
-
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mudssky/agent-repos/internal/gitx"
+	"github.com/mudssky/agent-repos/internal/ops"
+	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
 // TestDoctorHealthyAndMultiIssueWorkspace 验证健康工作区通过，以及多问题工作区非短路全量检出。

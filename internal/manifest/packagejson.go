@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -212,20 +213,10 @@ func EffectiveScripts(dir string) (map[string]ScriptSpec, error) {
 	pkg := LoadPackageJSON(dir)
 	py := LoadPyprojectTOML(dir)
 	out := make(map[string]ScriptSpec, len(py.FallbackScripts)+len(pkg.FallbackScripts)+len(py.ExplicitScripts)+len(pkg.ExplicitScripts)+len(m.Scripts))
-	for k, v := range py.FallbackScripts {
-		out[k] = v
-	}
-	for k, v := range pkg.FallbackScripts {
-		out[k] = v
-	}
-	for k, v := range py.ExplicitScripts {
-		out[k] = v
-	}
-	for k, v := range pkg.ExplicitScripts {
-		out[k] = v
-	}
-	for k, v := range m.Scripts {
-		out[k] = v
-	}
+	maps.Copy(out, py.FallbackScripts)
+	maps.Copy(out, pkg.FallbackScripts)
+	maps.Copy(out, py.ExplicitScripts)
+	maps.Copy(out, pkg.ExplicitScripts)
+	maps.Copy(out, m.Scripts)
 	return out, nil
 }

@@ -201,7 +201,7 @@ func RenderCatalogMarkdown(l i18n.Language, doc CatalogDocument) string {
 			b.WriteString(sec.Name)
 			b.WriteString("/`")
 		}
-		b.WriteString(fmt.Sprintf(" (%d)\n", len(sec.Entries)))
+		fmt.Fprintf(&b, " (%d)\n", len(sec.Entries))
 		if sec.Desc != "" {
 			b.WriteString("\n")
 			b.WriteString(sec.Desc)
@@ -244,8 +244,8 @@ func RenderCatalogMarkdown(l i18n.Language, doc CatalogDocument) string {
 			if descCell == "" {
 				descCell = "-"
 			}
-			b.WriteString(fmt.Sprintf("| %s | %s | %s | %s | %s |\n",
-				pathCell, escapeMDCell(remoteCell), escapeMDCell(branchCell), tagsCell, descCell))
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n",
+				pathCell, escapeMDCell(remoteCell), escapeMDCell(branchCell), tagsCell, descCell)
 		}
 	}
 	return b.String()
@@ -259,10 +259,10 @@ func WriteCatalogFile(filePath, markdown string) (CatalogWriteResult, error) {
 		if !errors.Is(err, os.ErrNotExist) {
 			return CatalogWriteResult{}, err
 		}
-		if err := os.MkdirAll(filepath.Dir(filePath), 0755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(filePath), 0o755); err != nil {
 			return CatalogWriteResult{}, err
 		}
-		if err := gitx.AtomicWriteFile(filePath, []byte(block), 0644); err != nil {
+		if err := gitx.AtomicWriteFile(filePath, []byte(block), 0o644); err != nil {
 			return CatalogWriteResult{}, err
 		}
 		return CatalogWriteResult{File: filePath, Created: true, Updated: true}, nil
@@ -296,7 +296,7 @@ func WriteCatalogFile(filePath, markdown string) (CatalogWriteResult, error) {
 	if next == raw {
 		return CatalogWriteResult{File: filePath, Updated: false}, nil
 	}
-	if err := gitx.AtomicWriteFile(filePath, []byte(next), 0644); err != nil {
+	if err := gitx.AtomicWriteFile(filePath, []byte(next), 0o644); err != nil {
 		return CatalogWriteResult{}, err
 	}
 	return CatalogWriteResult{File: filePath, Updated: true}, nil

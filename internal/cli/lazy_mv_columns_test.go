@@ -1,14 +1,6 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/config"
-	"github.com/mudssky/agent-repos/internal/gitx"
-	"github.com/mudssky/agent-repos/internal/i18n"
-	"github.com/mudssky/agent-repos/internal/manifest"
-	"github.com/mudssky/agent-repos/internal/ops"
-	"github.com/mudssky/agent-repos/internal/ui"
-	"github.com/mudssky/agent-repos/internal/workspace"
-
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -16,6 +8,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mudssky/agent-repos/internal/config"
+	"github.com/mudssky/agent-repos/internal/gitx"
+	"github.com/mudssky/agent-repos/internal/i18n"
+	"github.com/mudssky/agent-repos/internal/manifest"
+	"github.com/mudssky/agent-repos/internal/ops"
+	"github.com/mudssky/agent-repos/internal/ui"
+	"github.com/mudssky/agent-repos/internal/workspace"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -319,10 +319,10 @@ func TestRemoteColumnsIconsAndFilter(t *testing.T) {
 	root := seed(t, d, "workspace")
 	ghDir := filepath.Join(d, "github")
 	gtDir := filepath.Join(d, "gitea")
-	if err := os.MkdirAll(ghDir, 0755); err != nil {
+	if err := os.MkdirAll(ghDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(gtDir, 0755); err != nil {
+	if err := os.MkdirAll(gtDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	seed(t, ghDir, "cli.git")

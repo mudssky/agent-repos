@@ -1,16 +1,16 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/gitx"
-	"github.com/mudssky/agent-repos/internal/ops"
-	"github.com/mudssky/agent-repos/internal/workspace"
-
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mudssky/agent-repos/internal/gitx"
+	"github.com/mudssky/agent-repos/internal/ops"
+	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
 func TestExecMultiRepoGroupedOutputAndMissingSkip(t *testing.T) {
@@ -44,7 +44,7 @@ groups:
 	idxA := strings.Index(out, "==> apps/a (succeeded")
 	idxB := strings.Index(out, "==> apps/b (succeeded")
 	idxM := strings.Index(out, "==> apps/missing (skipped: missing checkout)")
-	if idxA < 0 || idxB < 0 || idxM < 0 || !(idxA < idxB && idxB < idxM) {
+	if idxA < 0 || idxB < 0 || idxM < 0 || (idxA >= idxB || idxB >= idxM) {
 		t.Fatalf("expected deterministic grouped output order, got:\n%s", out)
 	}
 	if !strings.Contains(out, filepath.Join(root, "apps/a")) || !strings.Contains(out, filepath.Join(root, "apps/b")) {

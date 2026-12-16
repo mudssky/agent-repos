@@ -15,9 +15,10 @@ import (
 	"strings"
 	"unicode"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/manifest"
-	"go.yaml.in/yaml/v3"
 )
 
 // LocalName is the untracked workspace-local configuration filename.
@@ -111,7 +112,7 @@ func validateLinkKey(key string) error {
 	if strings.IndexFunc(key, unicode.IsControl) >= 0 || !filepath.IsLocal(key) || path.Clean(key) != key || key == "." || strings.ContainsAny(key, "\\:*?[]\x00\r\n\t") || strings.HasPrefix(key, "@") || strings.HasPrefix(key, "!") {
 		return fmt.Errorf("unsafe link key %q", key)
 	}
-	for _, part := range strings.Split(key, "/") {
+	for part := range strings.SplitSeq(key, "/") {
 		if strings.EqualFold(part, ".git") || strings.TrimSpace(part) != part {
 			return fmt.Errorf("unsafe link key segment %q", part)
 		}
@@ -256,7 +257,7 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 	if err := dec.Decode(&doc); err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", file, err)
 	}
-	if dec.Decode(new(any)) != io.EOF || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+	if !errors.Is(dec.Decode(new(any)), io.EOF) || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, nil, fmt.Errorf("%s: expected one mapping", file)
 	}
 	values := map[string]string{}
@@ -394,10 +395,10 @@ func ignoreLocalConfig(root string) error {
 	if slices.Contains(strings.Split(string(data), "\n"), rule) {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
@@ -429,7 +430,7 @@ func editConfigFile(file, gitRoot string, isLocal bool, args []string) error {
 			return fmt.Errorf("%s already exists", file)
 		}
 	} else {
-		if len(args) < 2 || !slices.Contains(Keys, args[1]) || !(args[0] == "set" && len(args) == 3 || args[0] == "unset" && len(args) == 2) {
+		if len(args) < 2 || !slices.Contains(Keys, args[1]) || ((args[0] != "set" || len(args) != 3) && (args[0] != "unset" || len(args) != 2)) {
 			return fmt.Errorf("expected config init, set KEY VALUE or unset KEY, keys: %s", strings.Join(Keys, ", "))
 		}
 		key := args[1]
@@ -472,7 +473,7 @@ func editConfigFile(file, gitRoot string, isLocal bool, args []string) error {
 			return err
 		}
 	} else {
-		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 			return err
 		}
 	}

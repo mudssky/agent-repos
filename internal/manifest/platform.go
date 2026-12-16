@@ -31,7 +31,7 @@ func ValidateColumns(raw string) error {
 		return nil
 	}
 	seen := map[string]bool{}
-	for _, part := range strings.Split(trimmed, ",") {
+	for part := range strings.SplitSeq(trimmed, ",") {
 		col := strings.TrimSpace(part)
 		if col == "" {
 			return fmt.Errorf("ui.columns: empty column name in %q", raw)

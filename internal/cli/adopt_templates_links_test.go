@@ -1,18 +1,18 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/config"
-	"github.com/mudssky/agent-repos/internal/gitx"
-	"github.com/mudssky/agent-repos/internal/manifest"
-	"github.com/mudssky/agent-repos/internal/ops"
-	"github.com/mudssky/agent-repos/internal/workspace"
-
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mudssky/agent-repos/internal/config"
+	"github.com/mudssky/agent-repos/internal/gitx"
+	"github.com/mudssky/agent-repos/internal/manifest"
+	"github.com/mudssky/agent-repos/internal/ops"
+	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
 func TestInitTemplatesAndGitInit(t *testing.T) {
@@ -68,10 +68,10 @@ func TestAdoptAndDoctorUnmanaged(t *testing.T) {
 	// Prepare two upstream directories to trigger remote prefix clustering.
 	giteaDir := filepath.Join(d, "gitea-org")
 	githubDir := filepath.Join(d, "github-org")
-	if err := os.MkdirAll(giteaDir, 0755); err != nil {
+	if err := os.MkdirAll(giteaDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(githubDir, 0755); err != nil {
+	if err := os.MkdirAll(githubDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	app1Src := seed(t, giteaDir, "app1.git")
@@ -168,7 +168,7 @@ func TestAddRepoCommand(t *testing.T) {
 	mustGit(t, d, "clone", "-q", wsRemote, root)
 
 	remoteDir := filepath.Join(d, "remotes")
-	if err := os.MkdirAll(remoteDir, 0755); err != nil {
+	if err := os.MkdirAll(remoteDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	apiSrc := seed(t, remoteDir, "api.git")
@@ -240,7 +240,7 @@ func TestLocalLinksInWorkspace(t *testing.T) {
 	// External repo outside the workspace directory tree.
 	extRemote := seed(t, d, "external-remote.git")
 	extDir := filepath.Join(d, "elsewhere", "external-tool")
-	if err := os.MkdirAll(filepath.Dir(extDir), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(extDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	mustGit(t, d, "clone", "-q", extRemote, extDir)
@@ -303,7 +303,7 @@ func TestLocalLinksInWorkspace(t *testing.T) {
 
 	// Global config must reject links.
 	globalCfg := os.Getenv("AGENT_REPOS_CONFIG")
-	if err := os.WriteFile(globalCfg, []byte(fmt.Sprintf("links:\n  ext/a: %q\n", extDir)), 0644); err != nil {
+	if err := os.WriteFile(globalCfg, []byte(fmt.Sprintf("links:\n  ext/a: %q\n", extDir)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, _, err := config.GlobalConfig(); err == nil || !strings.Contains(err.Error(), "only supported in workspace") {

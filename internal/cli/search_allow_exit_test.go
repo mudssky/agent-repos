@@ -58,7 +58,7 @@ groups:
 	run(t, root, "init")
 
 	// Add ignored node_modules inside apps/a to verify child .gitignore is still respected.
-	if err := os.MkdirAll(filepath.Join(root, "apps/a/node_modules/pkg"), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "apps/a/node_modules/pkg"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(root, "apps/a"), "node_modules/pkg/fake.js", "UniqueNeedle in node_modules\n")
@@ -468,7 +468,7 @@ repos:
 	// 6. Global install with fake HOME auto-links ~/.claude/skills/agent-repos and guards symlinks.
 	fakeHome := filepath.Join(d, "fake-home")
 	claudeSkills := filepath.Join(fakeHome, ".claude", "skills")
-	if err := os.MkdirAll(claudeSkills, 0755); err != nil {
+	if err := os.MkdirAll(claudeSkills, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", fakeHome)
@@ -496,11 +496,11 @@ repos:
 
 	// Symlink guard on custom --dir: refuse without --force, succeed with --force.
 	customBase := filepath.Join(d, "custom-skills")
-	if err := os.MkdirAll(customBase, 0755); err != nil {
+	if err := os.MkdirAll(customBase, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	dummySrc := filepath.Join(d, "dummy-src")
-	if err := os.MkdirAll(dummySrc, 0755); err != nil {
+	if err := os.MkdirAll(dummySrc, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(dummySrc, filepath.Join(customBase, "agent-repos")); err != nil {

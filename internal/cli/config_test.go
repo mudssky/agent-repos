@@ -1,13 +1,13 @@
 package cli
 
 import (
-	"github.com/mudssky/agent-repos/internal/config"
-	"github.com/mudssky/agent-repos/internal/workspace"
-
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mudssky/agent-repos/internal/config"
+	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
 func TestLocalAndSharedAgentSettings(t *testing.T) {
@@ -83,7 +83,7 @@ func TestAutoRootDiscoveryAndGlobalConfig(t *testing.T) {
 
 	// Nested directory inside a managed child clone auto-discovers the top workspace root.
 	nestedDir := filepath.Join(root, "apps", "api", "pkg", "sub")
-	if err := os.MkdirAll(nestedDir, 0755); err != nil {
+	if err := os.MkdirAll(nestedDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	resolved, err := workspace.ResolveRoot(nestedDir, false)
@@ -104,7 +104,7 @@ func TestAutoRootDiscoveryAndGlobalConfig(t *testing.T) {
 
 	// Global config works outside a Git repo and acts as fallback for workspace settings & language.
 	nonGit := filepath.Join(d, "non-git")
-	if err := os.MkdirAll(nonGit, 0755); err != nil {
+	if err := os.MkdirAll(nonGit, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	c := NewCommand()

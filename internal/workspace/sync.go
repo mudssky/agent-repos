@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/mudssky/agent-repos/internal/gitx"
@@ -158,8 +159,7 @@ func SyncReposWithOptions(ctx context.Context, repos []Repository, netLimit int)
 		}
 	}
 	if err := errors.Join(problems...); err != nil {
-		for i := len(repos) - 1; i >= 0; i-- {
-			r := repos[i]
+		for _, r := range slices.Backward(repos) {
 			if why, ok := failedPreflight[r.Path]; ok {
 				report.Results = append(report.Results, RepoResult{
 					Path: r.Path, Operation: "fast-forward", Status: "failed", BeforeHead: r.Head, Error: why,
@@ -180,8 +180,7 @@ func SyncReposWithOptions(ctx context.Context, repos []Repository, netLimit int)
 
 	// Build children-first execution queue so remaining targets can be marked not_run on partial failure.
 	var queue []Repository
-	for i := len(repos) - 1; i >= 0; i-- {
-		r := repos[i]
+	for _, r := range slices.Backward(repos) {
 		if _, ok := targets[r.Path]; ok {
 			queue = append(queue, r)
 		} else {

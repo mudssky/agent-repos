@@ -10,6 +10,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/charmbracelet/lipgloss"
+
 	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/workspace"
@@ -165,7 +166,7 @@ func DisplayWithOptions(l i18n.Language, out io.Writer, repos []workspace.Reposi
 			name := r.Path
 			if tree && name != "." {
 				var parts []string
-				for _, component := range strings.Split(path.Dir(name), "/") {
+				for component := range strings.SplitSeq(path.Dir(name), "/") {
 					if component == "." {
 						continue
 					}
