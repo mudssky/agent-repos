@@ -1,0 +1,32 @@
+{
+  "id": "execution-report-and-drift-guard",
+  "name": "execution-report-and-drift-guard",
+  "title": "04 逐仓执行回执与跨调用状态防漂移",
+  "description": "为 sync/commit/push 提供逐仓成功/失败/未执行与新 SHA 结构化回执，并在 plan 与 execute 间引入状态指纹校验防止跨调用漂移与重复提交",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-16-control-plane-and-concurrency",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "fernflow": {
+      "depends_on": [
+        "12-16-structured-plan-preview"
+      ]
+    }
+  }
+}

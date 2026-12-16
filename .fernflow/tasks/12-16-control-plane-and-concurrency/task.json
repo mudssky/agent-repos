@@ -1,0 +1,33 @@
+{
+  "id": "control-plane-and-concurrency",
+  "name": "control-plane-and-concurrency",
+  "title": "agent-repos 多仓控制面演进与受控并发",
+  "description": "收口默认只读入口与显式 menu、补齐精确选仓与逐仓预演/回执闭环，并引入分级默认安全并发上限与轻量跨仓并发 exec",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-16-默认只读入口-显式-tui-命令与内置-pi-降级",
+    "12-16-scope-and-cli-parity",
+    "12-16-structured-plan-preview",
+    "12-16-execution-report-and-drift-guard",
+    "12-16-git-bounded-concurrency",
+    "12-16-multi-repo-exec"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

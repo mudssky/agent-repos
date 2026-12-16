@@ -1,0 +1,33 @@
+{
+  "id": "multi-repo-exec",
+  "name": "multi-repo-exec",
+  "title": "06 轻量跨仓并发命令执行（exec）",
+  "description": "复用多仓选仓与受控并发池，提供带保守默认并发上限、单仓超时、按仓归拢日志和逐仓 JSON 退出码摘要的 agent-repos exec 命令",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-16-control-plane-and-concurrency",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "fernflow": {
+      "depends_on": [
+        "12-16-scope-and-cli-parity",
+        "12-16-git-bounded-concurrency"
+      ]
+    }
+  }
+}
