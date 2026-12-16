@@ -210,6 +210,10 @@ func restorePins(dir string, depth int) error {
 	return nil
 }
 
+func canRefresh(r repository) bool {
+	return !r.Missing && r.Conflicts == 0 && r.Operation == "" && r.Upstream == "origin/"+r.Branch
+}
+
 // Fetch independent tracking refs without moving worktrees or blocking on a password prompt.
 func refresh(repos []repository) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -218,7 +222,7 @@ func refresh(repos []repository) error {
 	var wg sync.WaitGroup
 	failures := make([]error, len(repos))
 	for i, r := range repos {
-		if r.Missing || r.Conflicts > 0 || r.Operation != "" || r.Upstream != "origin/"+r.Branch {
+		if !canRefresh(r) {
 			continue
 		}
 		wg.Add(1)

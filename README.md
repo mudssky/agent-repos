@@ -53,6 +53,32 @@ To reproduce the parent's recorded submodule versions, use
 index recursively through submodules, including staged pins. It skips
 manifest clones and their descendants, and accepts no selector.
 
+## Menu styles
+
+Choose `--style dashboard` for a workspace summary with repository rows,
+`--style compact` for totals and actions, or `--style plain` for a read-only
+preview. Use `--theme auto|light|dark|mono`. Auto uses the terminal palette.
+`NO_COLOR` disables color. Save preferences with
+`agent-repos config set ui.style compact` and `agent-repos config set ui.theme dark`.
+Use j/k or arrows to move, PgUp/PgDn to scroll rows, d to print full
+diagnostics and Esc to cancel. The selected action wraps on narrow screens.
+
+## Non-interactive use
+
+Use `agent-repos plan --json` for a local, read-only decision. Pass a path or
+group to limit the scope, e.g. `agent-repos plan @product --json`.
+The result includes `source`, `repositories`, `syncBlockers` by path,
+`skipped` (whole workspace only), ordered `actions` and `recommended`
+(the first action or an empty string). IDs are suggestions, never commands
+or authorization. For example, `refresh` means `status --fetch` followed by a
+new plan. Review staged files and obtain push approval before using
+`commit -m "..." --push` for `commit-push`. Repeat the selector on every command.
+
+`status --json` and bare `--json` keep the repository array format.
+`--plain` gives a text preview even on a pseudo-terminal. These previews
+never launch the agent, fetch, check for updates or prompt. Explicit
+write commands still perform their requested actions.
+
 ## Language
 
 Use `--lang zh-CN` or `--lang en` for one invocation, including help.

@@ -10,3 +10,5 @@ sync:
   fetchOnStart: false
 ui:
   language: auto # auto, zh-CN, en
+  style: dashboard # dashboard, compact, plain
+  theme: auto # auto, light, dark, mono

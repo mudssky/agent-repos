@@ -118,3 +118,37 @@ func TestLocalFirst(t *testing.T) {
 		t.Fatal("refresh moved HEAD")
 	}
 }
+
+func TestAgentPlan(t *testing.T) {
+	d := setup(t)
+	remote := seed(t, d, "remote")
+	root := filepath.Join(d, "clone")
+	mustGit(t, d, "clone", remote, root)
+	run(t, root, "config", "set", "sync.fetchOnStart", "true")
+	stage(t, root, "data", "mine")
+	before := mustGit(t, root, "rev-parse", "origin/main")
+	advance(t, remote, "theirs")
+	got := run(t, root, "plan", "--json", "-v", "--lang", "zh-CN")
+	if got != run(t, root, "plan", "--json", "--lang", "en") {
+		t.Fatal(got)
+	}
+	var p struct {
+		Recommended  string
+		Actions      []string
+		Repositories []repository
+		SyncBlockers map[string]string
+	}
+	if err := json.Unmarshal([]byte(got), &p); err != nil || p.Recommended != "commit-push" || p.Actions[0] != p.Recommended || len(p.Repositories) != 1 || p.SyncBlockers["."] != "local changes" || strings.Contains(got, "quit") {
+		t.Fatal(got, err)
+	}
+	if plain := run(t, root, "--plain"); strings.Contains(plain, "\x1b") || !strings.Contains(plain, "Read-only preview") {
+		t.Fatal(plain)
+	}
+	if mustGit(t, root, "rev-parse", "origin/main") != before || mustGit(t, root, "rev-parse", "HEAD") != before || mustGit(t, root, "diff", "--cached", "--name-only") != "data" {
+		t.Fatal("preview changed Git state")
+	}
+	write(t, root, "repos.yaml", "version: 1\nrepos:\n  child: {url: https://example.org/child}\n")
+	if got := run(t, root, "plan", "child", "--json"); strings.Contains(got, `"init"`) || strings.Contains(got, `"init-sync"`) || strings.Contains(got, `"path":"."`) {
+		t.Fatal(got)
+	}
+}

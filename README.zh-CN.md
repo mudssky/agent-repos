@@ -34,6 +34,20 @@ agent-repos sync --help
 
 子模块未配置分支时默认固定版本，`update=none` 会跳过。“快照差异”表示子模块当前提交与父仓索引中的指针不同，日常开发可以保留这种差异。
 
+## 界面风格
+
+用 `--style dashboard` 查看分仓明细和推荐操作，`--style compact` 只看汇总和操作，`--style plain` 输出只读预览。`--theme` 支持 `auto`（终端配色）、`light`、`dark` 和 `mono`。设置 `NO_COLOR` 可关闭颜色。方向键或 j/k 移动，PgUp/PgDn 滚动仓库列表，d 输出完整诊断，Esc 取消。
+
+可通过 `agent-repos config set ui.style compact` 和 `agent-repos config set ui.theme dark` 保存偏好。
+
+## Agent 非交互操作
+
+用 `agent-repos plan --json` 读取本地计划。可加路径或分组缩小范围，例如 `agent-repos plan @product --json`。输出包含数据来源 `source`、所选仓库 `repositories`、按路径列出的同步受阻原因 `syncBlockers`、跳过项 `skipped`（仅全工作区）、可选动作 `actions` 和推荐动作 `recommended`（首项或空字符串）。
+
+动作 ID 仅作建议。遇到 `refresh`，可显式执行 `status --fetch` 后重新查看计划。遇到 `commit-push`，先核对暂存内容并确认推送授权，再执行 `commit -m "..." --push`。每次执行都需带上相同的选择范围。
+
+`status --json` 和单独的 `--json` 仍返回仓库数组。伪终端里可用 `--plain` 强制纯文本预览。这些预览不会等待输入、调用模型、刷新远端或检查更新。显式指定写命令时仍然执行相应操作。
+
 ## 仓库清单
 
 每个仓库只声明自己的直接子仓。示例 `repos.yaml` 如下。

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,7 +11,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/manifoldco/promptui"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 )
@@ -87,9 +88,15 @@ func names(files []string) string {
 	return strings.Join(parts, "、")
 }
 
-func (l language) overview(out io.Writer, w *workspace, verbose bool) error {
+type summary struct {
+	title, counts string
+	rows          [][3]string
+	pins          []string
+}
+
+func (l language) summarize(w *workspace, filenames bool) summary {
 	var pins []string
-	var lines strings.Builder
+	var lines [][3]string
 	var conflicts, staged, changed, behind, ahead int
 	for _, r := range w.repos {
 		var state []string
@@ -98,14 +105,22 @@ func (l language) overview(out io.Writer, w *workspace, verbose bool) error {
 		}
 		if r.Conflicts > 0 {
 			conflicts += r.Conflicts
-			state = append(state, l.text("conflict ", "冲突 ")+names(r.ConflictFiles))
+			if filenames {
+				state = append(state, l.text("conflict ", "冲突 ")+names(r.ConflictFiles))
+			} else {
+				state = append(state, fmt.Sprintf(l.text("%d conflicts", "%d 个冲突"), r.Conflicts))
+			}
 		}
 		if r.Operation != "" {
 			state = append(state, l.text("in progress ", "进行中 ")+r.Operation)
 		}
 		if r.Staged {
 			staged += len(r.StagedFiles)
-			state = append(state, l.text("staged ", "已暂存 ")+names(r.StagedFiles))
+			if filenames {
+				state = append(state, l.text("staged ", "已暂存 ")+names(r.StagedFiles))
+			} else {
+				state = append(state, fmt.Sprintf(l.text("%d staged", "%d 项已暂存"), len(r.StagedFiles)))
+			}
 		}
 		if r.Changes > 0 {
 			changed++
@@ -135,20 +150,31 @@ func (l language) overview(out io.Writer, w *workspace, verbose bool) error {
 			if name == "." {
 				name = l.text("root", "父仓")
 			}
-			fmt.Fprintf(&lines, "  %s\t%s\t%s\n", name, r.Branch, strings.Join(state, " · "))
+			lines = append(lines, [3]string{name, r.Branch, strings.Join(state, " · ")})
 		}
 	}
 	source := l.text("Local refs", "本地记录")
 	if w.refreshed {
 		source = l.text("Refreshed refs", "已刷新跟踪分支")
 	}
-	fmt.Fprintf(out, l.text("\nWorkspace · %d repositories · %s\n", "\n工作区 · %d 个仓库 · %s\n"), len(w.repos), source)
-	fmt.Fprintf(out, l.text("  %d conflicts   %d staged   %d modified repos   %d ahead   %d behind\n", "  %d 个冲突文件   %d 项已暂存   %d 仓有改动   %d 仓领先   %d 仓落后\n"), conflicts, staged, changed, ahead, behind)
+	return summary{
+		title:  fmt.Sprintf(l.text("Workspace · %d repositories · %s", "工作区 · %d 个仓库 · %s"), len(w.repos), source),
+		counts: fmt.Sprintf(l.text("%d conflicts   %d staged   %d modified repos   %d ahead   %d behind", "%d 个冲突文件   %d 项已暂存   %d 仓有改动   %d 仓领先   %d 仓落后"), conflicts, staged, changed, ahead, behind),
+		rows:   lines, pins: pins,
+	}
+}
+
+func (l language) overview(out io.Writer, w *workspace, verbose bool) error {
+	s := l.summarize(w, true)
+	fmt.Fprintf(out, "\n%s\n  %s\n", s.title, s.counts)
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprint(table, lines.String())
+	for _, row := range s.rows {
+		fmt.Fprintf(table, "  %s\t%s\t%s\n", row[0], row[1], row[2])
+	}
 	if err := table.Flush(); err != nil {
 		return err
 	}
+	pins := s.pins
 	if len(pins) > 0 {
 		fmt.Fprintf(out, l.text("\n  Snapshot differences (%d)\n", "\n  快照差异 (%d)\n"), len(pins))
 		for _, pin := range pins {
@@ -200,24 +226,19 @@ func (l language) handoff(out io.Writer, root string, repos []repository, note s
 }
 
 func interactive(cmd *cobra.Command) bool {
-	return cmd.InOrStdin() == os.Stdin && cmd.OutOrStdout() == os.Stdout && isatty.IsTerminal(os.Stdin.Fd()) && isatty.IsTerminal(os.Stdout.Fd()) && os.Getenv("TERM") != "dumb"
+	plain, _ := cmd.Flags().GetBool("plain")
+	return !plain && cmd.InOrStdin() == os.Stdin && cmd.OutOrStdout() == os.Stdout && isatty.IsTerminal(os.Stdin.Fd()) && isatty.IsTerminal(os.Stdout.Fd()) && os.Getenv("TERM") != "dumb"
 }
 
-func (l language) menuOptions(w *workspace) []choice {
+func (l language) recommend(root string, w *workspace) ([]choice, error) {
 	choices := l.options(w.repos)
-	if !w.refreshed && slices.ContainsFunc(w.repos, func(r repository) bool { return r.Upstream == "origin/"+r.Branch }) && !slices.ContainsFunc(w.repos, func(r repository) bool { return r.Conflicts > 0 }) {
-		return append([]choice{{"refresh", l.text("Refresh remotes and recompute recommendations", "刷新远端并重新推荐")}}, choices...)
+	if !w.refreshed && slices.ContainsFunc(w.repos, canRefresh) {
+		at := len(choices) - 2
+		if choices[0].action == "sync" {
+			at = 0
+		}
+		choices = slices.Insert(choices, at, choice{"refresh", l.text("Refresh remotes and recompute recommendations", "刷新远端并重新推荐")})
 	}
-	return choices
-}
-
-func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
-	l := commandLanguage(cmd)
-	out := cmd.OutOrStdout()
-	if err := l.overview(out, w, verbose); err != nil {
-		return err
-	}
-	choices := l.menuOptions(w)
 	if choices[0].action == "prompt" {
 		for _, r := range w.repos {
 			if r.Conflicts == 0 {
@@ -225,7 +246,7 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 			}
 			a, err := loadAgent(root, "resolve")
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if len(a.args) > 0 {
 				choices = append([]choice{{"resolve", a.label + l.text(" · Resolve and stage text conflicts", " 处理文本冲突并暂存")}}, choices...)
@@ -233,32 +254,93 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 			break
 		}
 	}
-	labels := make([]string, len(choices))
-	for i, c := range choices {
-		labels[i] = c.label
-	}
-	labels[0] += l.text(" (recommended)", "（推荐）")
-	if !interactive(cmd) {
-		fmt.Fprintln(out, l.text("Actions · Read-only preview", "可选操作 · 只读预览"))
-		for _, label := range labels[:len(labels)-1] {
-			fmt.Fprintln(out, "  •", label)
+	return choices, nil
+}
+
+func (l language) preview(out io.Writer, w *workspace, choices []choice, verbose, asJSON bool) error {
+	// Details and exit only apply to the interactive menu.
+	actions := choices[:len(choices)-2]
+	if asJSON {
+		ids := make([]string, len(actions))
+		for i, c := range actions {
+			ids[i] = c.action
 		}
-		return nil
-	}
-	if w.refreshed {
-		if tag := updateNotice(); tag != "" {
-			fmt.Fprintf(out, l.text("Update available %s → %s. Run agent-repos update.\n", "发现新版本 %s → %s，运行 agent-repos update 安装。\n"), version, tag)
+		recommended := ""
+		if len(ids) > 0 {
+			recommended = ids[0]
 		}
+		blocked := map[string]string{}
+		for _, r := range w.repos {
+			if why := r.blocker(); why != "" {
+				blocked[r.Path] = why
+			}
+		}
+		return json.NewEncoder(out).Encode(map[string]any{
+			"source": "local", "recommended": recommended, "actions": ids,
+			"repositories": w.repos, "syncBlockers": blocked, "skipped": append([]string{}, w.skipped...),
+		})
 	}
-	selector := promptui.Select{Label: l.text("Select  ↑↓ move · Enter confirm · Ctrl+C cancel", "选择操作  ↑↓ 移动 · 回车确认 · Ctrl+C 取消"), Items: labels, Size: len(labels), HideHelp: true}
-	i, _, err := selector.Run()
-	if cancelled(err) {
-		return nil
+	if err := l.overview(out, w, verbose); err != nil {
+		return err
 	}
+	fmt.Fprintln(out, l.text("Actions · Read-only preview", "可选操作 · 只读预览"))
+	for i, c := range actions {
+		label := c.label
+		if i == 0 {
+			label += l.text(" (recommended)", "（推荐）")
+		}
+		fmt.Fprintln(out, "  •", label)
+	}
+	return nil
+}
+
+func menu(cmd *cobra.Command, root string, w *workspace, verbose, noFetch bool) error {
+	l := commandLanguage(cmd)
+	out := cmd.OutOrStdout()
+	choices, err := l.recommend(root, w)
 	if err != nil {
 		return err
 	}
-	action := choices[i].action
+	_, prefs, err := localConfig(root)
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"style", "theme"} {
+		value, _ := cmd.Flags().GetString(name)
+		key := "ui." + name
+		if value != "" {
+			if err := validatePref(key, value); err != nil {
+				return err
+			}
+			prefs[key] = value
+		}
+	}
+	if !interactive(cmd) || prefs["ui.style"] == "plain" {
+		return l.preview(out, w, choices, verbose, false)
+	}
+	if !noFetch && prefs["sync.fetchOnStart"] == "true" {
+		if err := refresh(w.repos); err != nil {
+			return err
+		}
+		w, err = discover(root, false)
+		if err != nil {
+			return err
+		}
+		w.refreshed = true
+		choices, err = l.recommend(root, w)
+		if err != nil {
+			return err
+		}
+	}
+	m := &dashboard{root: root, l: l, w: w, choices: choices, verbose: verbose, prefs: prefs, width: 80, height: 24}
+	if _, err = tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+		return err
+	}
+	if m.err != nil {
+		return m.err
+	}
+	action := m.action
+	w, l = m.w, m.l
 	switch action {
 	case "refresh":
 		if err := refresh(w.repos); err != nil {
@@ -269,29 +351,15 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 			return err
 		}
 		next.refreshed = true
-		return menu(cmd, root, next, verbose)
-	case "quit":
+		return menu(cmd, root, next, verbose, true)
+	case "", "quit":
 		return nil
 	case "details":
-		return l.display(out, w.repos, false, true)
+		return l.overview(out, w, true)
 	case "prompt":
-		note, err := input(l.text("Additional instructions (optional)", "补充要求（留空使用默认提示词）"))
-		if cancelled(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		return l.handoff(out, root, w.repos, note)
+		return l.handoff(out, root, w.repos, m.d.note)
 	case "resolve":
-		note, inputErr := input(l.text("Additional instructions (optional)", "补充要求（留空使用默认提示词）"))
-		if cancelled(inputErr) {
-			return nil
-		}
-		if inputErr != nil {
-			return inputErr
-		}
-		err = resolveConflicts(root, w.repos, note)
+		err = resolveConflicts(root, w.repos, m.d.note)
 		if err == nil {
 			fmt.Fprintln(out, l.text("Resolutions staged. Review and continue Git manually.", "已暂存冲突处理结果，请复核后手动继续 Git 操作。"))
 		}
@@ -308,35 +376,7 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 	case "init":
 		// discover below initializes the missing checkouts.
 	default:
-		d := delivery{pushOnly: action == "push" || action == "sync-push", push: strings.HasSuffix(action, "push"), snapshot: action == "snapshot", syncFirst: strings.HasPrefix(action, "sync-")}
-		if !d.pushOnly {
-			a, err := loadAgent(root, "commit")
-			if err != nil {
-				return err
-			}
-			label := l.text("Commit message", "提交说明")
-			if len(a.args) > 0 {
-				label += fmt.Sprintf(l.text(" (blank to use %s on the staged diff)", "（留空由 %s 根据暂存差异生成）"), a.label)
-			}
-			d.message, err = input(label)
-			if cancelled(err) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if d.message == "" && len(a.args) > 0 {
-				d.agent = &a
-				d.note, err = input(l.text("Additional instructions (optional)", "补充要求（留空使用默认提示词）"))
-				if cancelled(err) {
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-			}
-		}
-		err = d.execute(w.repos)
+		err = m.d.execute(w.repos)
 	}
 	after, scanErr := discover(root, action == "init")
 	if scanErr != nil {
@@ -346,14 +386,4 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 		return errors.Join(err, l.overview(out, after, verbose))
 	}
 	return l.overview(out, after, verbose)
-}
-
-func input(label string) (string, error) {
-	p := promptui.Prompt{Label: label}
-	text, err := p.Run()
-	return strings.TrimSpace(text), err
-}
-
-func cancelled(err error) bool {
-	return errors.Is(err, promptui.ErrInterrupt) || errors.Is(err, promptui.ErrEOF)
 }

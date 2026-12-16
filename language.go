@@ -47,6 +47,7 @@ func commandLanguage(cmd *cobra.Command) language {
 
 var zhCommands = map[string]string{
 	"agent-repos": "查看多仓工作区状态，选择同步、提交或推送操作",
+	"plan":        "只读查看推荐操作及同步受阻原因，支持 --json",
 	"status":      "查看本地状态，可用 --fetch 刷新跟踪分支",
 	"tree":        "按目录层级查看仓库和分支",
 	"init":        "按受信任的清单初始化缺失仓库与子模块",
@@ -62,7 +63,9 @@ var zhCommands = map[string]string{
 }
 var zhFlags = map[string]string{
 	"directory": "工作区根目录", "json": "输出机器可读的 JSON", "verbose": "显示上游分支和跳过的仓库",
-	"lang": "界面语言，可选 auto、zh-CN、en", "no-fetch": "跳过自动刷新和版本检查", "version": "显示版本",
+	"style": "界面风格，可选 dashboard、compact、plain", "theme": "配色，可选 auto、light、dark、mono",
+	"plain": "禁用交互菜单及自动检查",
+	"lang":  "界面语言，可选 auto、zh-CN、en", "no-fetch": "跳过自动刷新和版本检查", "version": "显示版本",
 	"note": "本次额外的 Agent 要求", "agent": "由 Agent 根据各仓暂存差异生成提交说明", "message": "手动提交说明",
 	"push": "提交后推送全部选中仓库的领先提交", "snapshot": "在选中的父仓记录子模块指针变化", "sync-first": "提交前先快进其他干净的落后仓库",
 	"fetch": "先刷新 origin 跟踪分支，再显示状态", "init": "同步前先初始化缺失仓库", "locked": "按父仓索引恢复子模块版本，不拉取分支",

@@ -37,8 +37,11 @@ func command() *cobra.Command {
 	cli.CompletionOptions.DisableDefaultCmd = true
 	cli.Flags().Bool("version", false, "print version")
 	cli.AddCommand(updateCommand())
+	cli.Flags().String("style", "", "menu style: dashboard, compact, plain")
+	cli.Flags().String("theme", "", "color theme: auto, light, dark, mono")
 	cli.Flags().BoolVar(&noFetch, "no-fetch", false, "skip automatic remote and version checks in the menu")
 	flags := cli.PersistentFlags()
+	flags.Bool("plain", false, "disable the interactive menu and automatic checks")
 	flags.String("lang", "", "interface language: auto, zh-CN, en")
 	cli.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		v, _ := cmd.Flags().GetString("lang")
@@ -48,7 +51,7 @@ func command() *cobra.Command {
 		return nil
 	}
 	installHelp(cli)
-	cli.Example = "  agent-repos --no-fetch\n  agent-repos status --json\n  agent-repos config set ui.language zh-CN"
+	cli.Example = "  agent-repos --plain\n  agent-repos plan --json\n  agent-repos status --json\n  agent-repos config set ui.language zh-CN"
 	flags.StringVarP(&dir, "directory", "C", ".", "workspace root")
 	flags.BoolVar(&asJSON, "json", false, "print machine-readable status")
 	flags.BoolVarP(&verbose, "verbose", "v", false, "show upstream and skipped repositories")
@@ -104,26 +107,9 @@ func command() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if action == cli.Name() && !asJSON && !noFetch && interactive(cmd) {
-			_, prefs, err := localConfig(root)
-			if err != nil {
-				return err
-			}
-			fetch = prefs["sync.fetchOnStart"] == "true"
-		}
 		if fetch || d.syncFirst {
-			if action == cli.Name() {
-				fmt.Fprint(cmd.ErrOrStderr(), l.text("Refreshing remotes…\r", "正在检查远端…\r"))
-			}
-			refreshErr := refresh(repos)
-			if action == cli.Name() {
-				fmt.Fprint(cmd.ErrOrStderr(), "\033[2K\r")
-			}
-			if refreshErr != nil {
-				if action == cli.Name() {
-					return fmt.Errorf("刷新失败，可用 agent-repos --no-fetch 查看本地状态\n%w", refreshErr)
-				}
-				return refreshErr
+			if err := refresh(repos); err != nil {
+				return err
 			}
 			w, err = discover(root, false)
 			if err != nil {
@@ -170,9 +156,24 @@ func command() *cobra.Command {
 		}
 		out := cmd.OutOrStdout()
 		if action == cli.Name() && !asJSON {
-			return menu(cmd, root, w, verbose)
+			return menu(cmd, root, w, verbose, noFetch)
 		}
-		if verbose {
+		if action == "plan" {
+			scope := &workspace{repos: repos}
+			if selector == "" || selector == "." {
+				scope.skipped = w.skipped
+			}
+			choices, err := l.recommend(root, scope)
+			if err != nil {
+				return err
+			}
+			if selector != "" && selector != "." {
+				// Initialization is workspace-wide, even if only one checkout is missing.
+				choices = slices.DeleteFunc(choices, func(c choice) bool { return c.action == "init" || c.action == "init-sync" })
+			}
+			return l.preview(out, scope, choices, verbose, asJSON)
+		}
+		if verbose && !asJSON {
 			for _, skip := range w.skipped {
 				fmt.Fprintf(cmd.ErrOrStderr(), l.text("skip %s (update=none)\n", "跳过 %s (update=none)\n"), skip)
 			}
@@ -202,6 +203,7 @@ func command() *cobra.Command {
 	cli.RunE = run
 	for _, item := range []struct{ name, desc string }{
 		{"status", "Show local Git status without fetching"},
+		{"plan", "Preview recommended actions and sync blockers without fetching"},
 		{"tree", "Show nested repository paths and branches"},
 		{"init", "Clone missing repositories and initialize submodules from trusted manifests"},
 		{"sync", "Fetch and fast-forward clean tracking branches"},
