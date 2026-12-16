@@ -14,6 +14,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var version = "dev"
+
 func main() {
 	cli := command()
 	if err := cli.Execute(); err != nil {
@@ -31,8 +33,9 @@ func command() *cobra.Command {
 	var d delivery
 	var agent bool
 	var verbose, asJSON, locked bool
-	cli := &cobra.Command{Use: "agent-repos", Short: "Inspect and sync a multi-repo workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
+	cli := &cobra.Command{Use: "agent-repos", Version: version, Short: "Inspect and sync a multi-repo workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.CompletionOptions.DisableDefaultCmd = true
+	cli.Flags().Bool("version", false, "print version")
 	flags := cli.PersistentFlags()
 	flags.StringVarP(&dir, "directory", "C", ".", "workspace root")
 	flags.BoolVar(&asJSON, "json", false, "print machine-readable status")
