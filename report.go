@@ -140,7 +140,7 @@ func (l language) renderExecutionReport(out io.Writer, report executionReport, a
 		return enc.Encode(report)
 	}
 	if len(report.Drift) > 0 {
-		fmt.Fprintln(out, l.text("State drift detected (aborted before writing):", "检测到状态变化（已在写入前中止）："))
+		fmt.Fprintln(out, l.t("report.drift_header"))
 		for _, d := range report.Drift {
 			fmt.Fprintf(out, "  ! %s  %s\n", d.Path, d.Reason)
 		}

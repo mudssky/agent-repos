@@ -374,7 +374,7 @@ func command() *cobra.Command {
 		}
 		if verbose && !asJSON {
 			for _, skip := range w.skipped {
-				fmt.Fprintf(cmd.ErrOrStderr(), l.text("skip %s (update=none)\n", "跳过 %s (update=none)\n"), skip)
+				fmt.Fprintf(cmd.ErrOrStderr(), l.t("display.skip_update_none"), skip)
 			}
 		}
 		encoder := json.NewEncoder(out)
@@ -392,7 +392,7 @@ func command() *cobra.Command {
 			return encoder.Encode(repos)
 		}
 		if resolve {
-			fmt.Fprintln(out, l.text("Resolutions staged. Review and continue Git manually.", "已暂存冲突处理结果，请复核后手动继续 Git 操作。"))
+			fmt.Fprintln(out, l.t("display.resolutions_staged"))
 		}
 		if action == "prompt" {
 			return l.handoff(out, root, repos, d.note)
@@ -496,11 +496,11 @@ func command() *cobra.Command {
 
 func (l language) display(out io.Writer, repos []repository, tree, verbose bool) error {
 	if len(repos) == 0 {
-		fmt.Fprintln(out, l.text("No matching repositories.", "没有符合筛选条件的仓库。"))
+		fmt.Fprintln(out, l.t("display.no_matches"))
 		return nil
 	}
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, l.text("PATH\tSOURCE\tBRANCH\tSTATUS", "路径\t来源\t分支\t状态"))
+	fmt.Fprintln(table, l.t("display.table_header"))
 	printed := map[string]bool{}
 	for _, r := range repos {
 		name := r.Path
@@ -525,24 +525,24 @@ func (l language) display(out io.Writer, repos []repository, tree, verbose bool)
 			states = append(states, r.Operation)
 		}
 		if r.Missing {
-			states = append(states, l.text("missing", "缺少检出"))
+			states = append(states, l.t("common.missing"))
 		}
 		if r.Conflicts > 0 {
-			states = append(states, fmt.Sprintf(l.text("%d conflicts", "%d 个冲突"), r.Conflicts))
+			states = append(states, l.tf("common.conflicts_count", r.Conflicts))
 		}
 		if r.Changes == 1 {
-			states = append(states, l.text("1 change", "1 项改动"))
+			states = append(states, l.t("common.one_change"))
 		} else if r.Changes > 0 {
-			states = append(states, fmt.Sprintf(l.text("%d changes", "%d 项改动"), r.Changes))
+			states = append(states, l.tf("common.many_changes", r.Changes))
 		}
 		if r.Staged {
-			states = append(states, l.text("staged", "已暂存"))
+			states = append(states, l.t("common.staged"))
 		}
 		if len(r.UnstagedFiles) > 0 {
-			states = append(states, l.text("unstaged ", "未暂存 ")+names(r.UnstagedFiles))
+			states = append(states, l.t("common.prefix_unstaged")+names(r.UnstagedFiles))
 		}
 		if len(r.UntrackedFiles) > 0 {
-			states = append(states, l.text("untracked ", "未跟踪 ")+names(r.UntrackedFiles))
+			states = append(states, l.t("common.prefix_untracked")+names(r.UntrackedFiles))
 		}
 		if r.Ahead > 0 {
 			states = append(states, fmt.Sprintf("↑%d", r.Ahead))
@@ -551,20 +551,20 @@ func (l language) display(out io.Writer, repos []repository, tree, verbose bool)
 			states = append(states, fmt.Sprintf("↓%d", r.Behind))
 		}
 		if r.PointerChanged {
-			states = append(states, l.text("snapshot differs", "快照差异"))
+			states = append(states, l.t("common.snapshot_differs"))
 		}
 		if r.Kind == "submodule" && r.Target == "" {
-			states = append(states, l.text("pinned", "固定版本"))
+			states = append(states, l.t("common.pinned"))
 		} else if !r.Missing && r.Upstream == "" {
-			states = append(states, l.text("no upstream", "无上游"))
+			states = append(states, l.t("common.no_upstream"))
 		}
 		if r.Target == "." {
-			states = append(states, l.text("parent branch required", "需要父仓分支"))
+			states = append(states, l.t("common.parent_branch_required"))
 		} else if !r.Missing && r.Target != "" && r.Branch != r.Target {
-			states = append(states, l.text("target ", "目标 ")+r.Target)
+			states = append(states, l.t("common.prefix_target")+r.Target)
 		}
 		if len(states) == 0 {
-			states = append(states, l.text("clean", "干净"))
+			states = append(states, l.t("common.clean"))
 		}
 		if verbose && r.Upstream != "" {
 			states = append(states, r.Upstream)

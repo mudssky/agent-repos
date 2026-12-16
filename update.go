@@ -199,11 +199,11 @@ func updateCommand() *cobra.Command {
 		}
 		switch {
 		case install:
-			fmt.Fprintf(out, l.text("Updated %s → %s. Previous executable saved as .previous.\n", "已更新 %s → %s，旧版已保存为 .previous。\n"), version, rel.Tag)
+			fmt.Fprintf(out, l.t("update.updated"), version, rel.Tag)
 		case rel.newer():
-			fmt.Fprintf(out, l.text("Update available: %s → %s. Run agent-repos update.\n", "发现更新 %s → %s。运行 agent-repos update 安装。\n"), version, rel.Tag)
+			fmt.Fprintf(out, l.t("update.available"), version, rel.Tag)
 		default:
-			fmt.Fprintf(out, l.text("agent-repos %s is up to date.\n", "agent-repos %s 已是最新版本。\n"), version)
+			fmt.Fprintf(out, l.t("update.up_to_date"), version)
 		}
 		return nil
 	}}

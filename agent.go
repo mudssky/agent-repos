@@ -139,7 +139,7 @@ func (l language) configure(out io.Writer, root string, args []string, asJSON bo
 	if exists(values["file"]) {
 		fmt.Fprintln(out, values["file"])
 	} else {
-		fmt.Fprintln(out, l.text("Run agent-repos config init to create", "运行 agent-repos config init 创建"), values["file"])
+		fmt.Fprintln(out, l.t("agent.config_init_hint"), values["file"])
 	}
 	for _, key := range keys {
 		fmt.Fprintf(out, "%-16s %s\n", key, values[key])

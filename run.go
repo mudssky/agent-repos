@@ -128,13 +128,13 @@ func (l language) renderScriptList(out io.Writer, entries []scriptEntry, asJSON 
 		return enc.Encode(entries)
 	}
 	if len(entries) == 0 {
-		fmt.Fprintln(out, l.text("No scripts defined in repos.yaml.", "repos.yaml 中未定义脚本。"))
+		fmt.Fprintln(out, l.t("run.no_scripts"))
 		return nil
 	}
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, l.text("SCRIPT\tREPO\tSCOPE\tCOMMAND\tDESCRIPTION", "脚本\t仓库\t默认范围\t命令\t说明"))
+	fmt.Fprintln(table, l.t("run.table_header"))
 	for _, e := range entries {
-		scope := l.text("(root)", "(根仓)")
+		scope := l.t("run.scope_root")
 		if len(e.Scope) > 0 {
 			scope = strings.Join(e.Scope, " ")
 		} else if e.Repo != "." {
@@ -297,10 +297,10 @@ func (l language) executeRunCommand(ctx context.Context, out, errOut io.Writer, 
 			enc.SetIndent("", "  ")
 			return enc.Encode(plan)
 		}
-		fmt.Fprintf(out, l.text("Dry run · script %q (concurrency=%d, timeout=%s)\n", "预演 · 脚本 %q（并发=%d，超时=%s）\n"), plan.Script, plan.Concurrency, plan.Timeout)
+		fmt.Fprintf(out, l.t("run.dry_run_header"), plan.Script, plan.Concurrency, plan.Timeout)
 		for _, t := range plan.Targets {
 			if t.Status == "skipped" {
-				fmt.Fprintf(out, "  - %-20s %s (%s)\n", t.Path, l.text("skipped", "跳过"), t.SkipReason)
+				fmt.Fprintf(out, "  - %-20s %s (%s)\n", t.Path, l.t("common.skipped"), t.SkipReason)
 				continue
 			}
 			displayCmd := formatCLI(t.Command)

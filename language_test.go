@@ -1,8 +1,15 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 func TestLanguageSelection(t *testing.T) {
@@ -33,5 +40,115 @@ func TestLanguageSelection(t *testing.T) {
 	}
 	if err := editConfig(root, []string{"set", "ui.language", "no-such-language"}); err == nil {
 		t.Fatal("invalid language accepted")
+	}
+}
+
+func formatVerbs(s string) []string {
+	re := regexp.MustCompile(`%[%#0\-\+ \.\d]*[a-zA-Z]`)
+	var out []string
+	for _, m := range re.FindAllString(s, -1) {
+		if m == "%%" {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func TestLocaleCompletenessAndCobraCoverage(t *testing.T) {
+	en := locales["en"]
+	zh := locales["zh-CN"]
+
+	checkMaps := func(section string, a, b map[string]string) {
+		t.Helper()
+		for k, v := range a {
+			if strings.TrimSpace(v) == "" {
+				t.Errorf("en.%s[%q] is empty", section, k)
+			}
+			bv, ok := b[k]
+			if !ok || strings.TrimSpace(bv) == "" {
+				t.Errorf("zh-CN.%s[%q] missing or empty", section, k)
+				continue
+			}
+			if !reflect.DeepEqual(formatVerbs(v), formatVerbs(bv)) {
+				t.Errorf("%s[%q] format verbs mismatch: en=%v zh=%v", section, k, formatVerbs(v), formatVerbs(bv))
+			}
+		}
+		for k := range b {
+			if _, ok := a[k]; !ok {
+				t.Errorf("en.%s[%q] missing (present in zh-CN)", section, k)
+			}
+		}
+	}
+
+	checkMaps("commands", en.Commands, zh.Commands)
+	checkMaps("flags", en.Flags, zh.Flags)
+	checkMaps("reasons", en.Reasons, zh.Reasons)
+	checkMaps("messages", en.Messages, zh.Messages)
+
+	if len(en.Diagnostics.Rules) == 0 || len(en.Diagnostics.Rules) != len(zh.Diagnostics.Rules) {
+		t.Fatalf("diagnostics rules length mismatch: en=%d zh=%d", len(en.Diagnostics.Rules), len(zh.Diagnostics.Rules))
+	}
+
+	// Verify every visible Cobra command and flag is covered in both locales.
+	root := command()
+	root.InitDefaultHelpCmd()
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		if c.Hidden {
+			return
+		}
+		c.InitDefaultHelpFlag()
+		if _, ok := en.Commands[c.Name()]; !ok {
+			t.Errorf("command %q missing in locales/en.yaml", c.Name())
+		}
+		if _, ok := zh.Commands[c.Name()]; !ok {
+			t.Errorf("command %q missing in locales/zh-CN.yaml", c.Name())
+		}
+		checkFlags := func(fs *pflag.FlagSet) {
+			fs.VisitAll(func(f *pflag.Flag) {
+				if f.Hidden {
+					return
+				}
+				if _, ok := en.Flags[f.Name]; !ok {
+					t.Errorf("flag --%s (on %s) missing in locales/en.yaml", f.Name, c.Name())
+				}
+				if _, ok := zh.Flags[f.Name]; !ok {
+					t.Errorf("flag --%s (on %s) missing in locales/zh-CN.yaml", f.Name, c.Name())
+				}
+			})
+		}
+		checkFlags(c.LocalFlags())
+		checkFlags(c.PersistentFlags())
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk(root)
+
+	// Static check: no inline l.text() left in source, and every l.t()/l.tf() key exists.
+	keyRef := regexp.MustCompile(`\.\btf?\("([^"]+)"`)
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		if strings.Contains(text, ".text(") {
+			t.Errorf("%s still contains inline .text() call; move text to locales/*.yaml", f)
+		}
+		for _, m := range keyRef.FindAllStringSubmatch(text, -1) {
+			key := m[1]
+			if _, ok := en.Messages[key]; !ok {
+				t.Errorf("%s references unknown locale key %q", f, key)
+			}
+		}
 	}
 }

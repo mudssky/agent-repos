@@ -160,9 +160,9 @@ func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if v.fetchErr != nil {
 			m.page = "problem"
-			m.problem = m.l.text("Refresh failed. Check local state.", "刷新失败，请复核本地状态。") + "\n" + v.fetchErr.Error()
+			m.problem = m.l.t("dashboard.refresh_failed") + "\n" + v.fetchErr.Error()
 			if v.fetchErr == context.Canceled {
-				m.problem = m.l.text("Refresh cancelled. Local state reloaded.", "已取消刷新，已重新读取本地状态。")
+				m.problem = m.l.t("dashboard.refresh_cancelled")
 			}
 		} else if !m.noFetch {
 			return m, func() tea.Msg { return updateTag(updateNotice()) }
@@ -258,29 +258,29 @@ func (m *dashboard) View() string {
 	wrap := func(s string) string { return ansi.Hardwrap(s, width, false) }
 	switch m.page {
 	case "help":
-		return wrap(l.text("Workspace shortcuts\n\n↑↓ or j/k   Choose an action\nEnter       Confirm the selection\nr           Refresh tracking refs only\ns           Workspace settings\nd           Print detailed status and exit\nPgUp/PgDn   Scroll repositories\nEsc         Cancel or return\n\n↑ ahead · ↓ behind · Push includes existing commits. Only snapshot actions add submodule pointers.", "工作区快捷键\n\n↑↓ 或 j/k   移动光标\n回车        确认所选操作\nr           仅刷新远端跟踪分支\ns           工作区设置\nd           输出详细状态并退出\nPgUp/PgDn   滚动仓库列表\nEsc         取消或返回\n\n↑ 领先 · ↓ 落后。推送包含已有的领先提交。仅快照操作会额外暂存子模块指针。"))
+		return wrap(l.t("dashboard.help"))
 	case "settings":
 		return wrap(m.settingsView())
 	case "refresh":
-		return m.spin.View() + " " + wrap(l.text("Refreshing tracking refs…  Esc cancel", "正在刷新跟踪分支…  Esc 取消"))
+		return m.spin.View() + " " + wrap(l.t("dashboard.refreshing"))
 	case "problem":
-		return wrap(m.problem + "\n\n" + l.text("Esc to return", "Esc 返回"))
+		return wrap(m.problem + "\n\n" + l.t("dashboard.esc_return"))
 	}
 	current := m.choices[m.cursor]
 	if m.page != "" {
-		prompt := l.text("Enter to push · Esc to cancel", "回车确认推送 · Esc 取消")
+		prompt := l.t("dashboard.confirm_push")
 		switch m.page {
 		case "title":
-			prompt = l.text("Commit message (required)", "提交说明（必填）")
+			prompt = l.t("dashboard.commit_required")
 			if m.d.agent != nil {
-				prompt = fmt.Sprintf(l.text("Commit message (blank to send staged diff to %s)", "提交说明（留空发送暂存差异给 %s）"), m.d.agent.label)
+				prompt = l.tf("dashboard.commit_optional", m.d.agent.label)
 			}
 		case "note":
-			prompt = l.text("Additional instructions (optional)", "补充要求（留空使用默认提示词）")
+			prompt = l.t("dashboard.note_prompt")
 		}
 		view := m.accent(wrap(current.label)) + "\n\n" + wrap(prompt)
 		if m.page != "confirm" {
-			view += "\n" + m.field.View() + "\n" + fit(l.text("Enter confirm · Esc cancel", "回车确认 · Esc 取消"))
+			view += "\n" + m.field.View() + "\n" + fit(l.t("dashboard.enter_confirm_esc"))
 		}
 		return view
 	}
@@ -307,28 +307,28 @@ func (m *dashboard) View() string {
 		}
 	}
 	if len(s.pins) > 0 {
-		row := fmt.Sprintf(l.text("  Snapshots differ (%d)", "  快照差异 (%d)"), len(s.pins))
+		row := l.tf("dashboard.snapshots_differ", len(s.pins))
 		if !compact || m.verbose {
 			row += "   " + strings.Join(s.pins, " · ")
 		}
 		rows = append(rows, row)
 	}
 	if len(m.w.skipped) > 0 {
-		row := fmt.Sprintf(l.text("  Skipped (%d)   update=none", "  已跳过 (%d)   update=none"), len(m.w.skipped))
+		row := l.tf("dashboard.skipped_update_none", len(m.w.skipped))
 		if m.verbose {
 			row += "   " + strings.Join(m.w.skipped, " · ")
 		}
 		rows = append(rows, row)
 	}
 	top := []string{m.accent(fit(title)), ansi.Wrap(s.counts, width, "")}
-	footer := l.text("↑↓ move  Enter select  ? help  s settings  r refresh  Esc exit", "↑↓ 移动  回车选择  ? 帮助  s 设置  r 刷新  Esc 退出")
+	footer := l.t("dashboard.footer")
 	if m.notice != "" {
 		footer = m.notice + " → agent-repos update  ·  " + footer
 	}
 	count := len(m.choices)
-	heading := fmt.Sprintf(l.text("Actions  %d/%d", "操作  %d/%d"), m.cursor+1, count)
+	heading := l.tf("dashboard.actions_heading", m.cursor+1, count)
 	if m.cursor == 0 {
-		heading += l.text("  ·  Recommended", "  ·  推荐")
+		heading += l.t("dashboard.recommended_badge")
 	}
 	selected := wrap("› " + current.label)
 	space := m.height - lipgloss.Height(top[1]) - lipgloss.Height(selected) - 4
@@ -402,8 +402,8 @@ func (m *dashboard) settingKey(key string) tea.Cmd {
 
 func (m *dashboard) settingsView() string {
 	l := m.l
-	labels := []string{l.text("Language", "语言"), l.text("Layout", "风格"), l.text("Theme", "主题"), l.text("Fetch on startup", "启动刷新")}
-	rows := []string{l.text("Workspace settings", "工作区设置") + "  ·  " + localName, ""}
+	labels := []string{l.t("dashboard.setting.language"), l.t("dashboard.setting.layout"), l.t("dashboard.setting.theme"), l.t("dashboard.setting.fetch_on_start")}
+	rows := []string{l.t("dashboard.settings_title") + "  ·  " + localName, ""}
 	for i, name := range menuSettings {
 		prefix, value := "  ", m.prefs[name]
 		if value == "" {
@@ -415,5 +415,5 @@ func (m *dashboard) settingsView() string {
 		}
 		rows = append(rows, prefix+labels[i]+"   "+value)
 	}
-	return strings.Join(rows, "\n") + l.text("\n\n↑↓ setting   ←→ value   Enter save row   Esc cancel\nFlags and AGENT_REPOS_LANG override saved values.", "\n\n↑↓ 选择设置   ←→ 切换值   回车保存当前项   Esc 取消\n命令行选项及 AGENT_REPOS_LANG 优先。")
+	return strings.Join(rows, "\n") + l.t("dashboard.settings_footer")
 }

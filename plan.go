@@ -552,25 +552,25 @@ func formatCLI(args []string) string {
 func (l language) formatEffects(se planSideEffects) string {
 	var items []string
 	if se.Network {
-		items = append(items, l.text("network", "联网"))
+		items = append(items, l.t("plan.effect.network"))
 	}
 	if se.WritesWorktree {
-		items = append(items, l.text("writes worktree", "修改工作树"))
+		items = append(items, l.t("plan.effect.writes_worktree"))
 	}
 	if se.WritesRefs {
-		items = append(items, l.text("writes refs", "更新引用"))
+		items = append(items, l.t("plan.effect.writes_refs"))
 	}
 	if se.InvokesCommand {
-		items = append(items, l.text("invokes command", "调用外部命令"))
+		items = append(items, l.t("plan.effect.invokes_command"))
 	}
 	if se.UpdatesSnapshots {
-		items = append(items, l.text("updates snapshots", "更新子模块指针"))
+		items = append(items, l.t("plan.effect.updates_snapshots"))
 	}
 	if se.Pushes {
-		items = append(items, l.text("pushes", "推送远端"))
+		items = append(items, l.t("plan.effect.pushes"))
 	}
 	if len(items) == 0 {
-		return l.text("read-only", "只读")
+		return l.t("plan.effect.read_only")
 	}
 	return strings.Join(items, ", ")
 }
@@ -583,7 +583,7 @@ func (l language) renderPlan(out io.Writer, w *workspace, choices []choice, scop
 	if err := l.overview(out, w, verbose); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, l.text("Actions · Read-only preview (local tracking refs only)", "可选操作 · 只读预览（仅依据本地跟踪记录）"))
+	fmt.Fprintln(out, l.t("plan.header"))
 	labelByAction := map[string]string{}
 	for _, c := range choices {
 		labelByAction[c.action] = c.label
@@ -592,24 +592,24 @@ func (l language) renderPlan(out io.Writer, w *workspace, choices []choice, scop
 		label := labelByAction[p.Action]
 		if label == "" {
 			if p.Action == "sync" {
-				label = l.text("Fetch and sync · Fast-forward only", "检查远端并同步 · 仅快进")
+				label = l.t("menu.opt.sync")
 			} else {
 				label = p.Action
 			}
 		}
 		tag := ""
 		if p.Recommended {
-			tag = l.text(" (recommended)", "（推荐）")
+			tag = l.t("plan.tag.recommended")
 		} else if !p.Available {
-			tag = l.text(" (blocked)", "（受阻）")
+			tag = l.t("plan.tag.blocked")
 		}
 		fmt.Fprintf(out, "  • [%s] %s%s\n", p.Action, label, tag)
 		if p.CLISupported {
 			fmt.Fprintf(out, "      CLI: %s\n", formatCLI(p.CLI))
 		} else if p.CLIGap != "" {
-			fmt.Fprintf(out, "      CLI: %s (%s)\n", l.text("no direct CLI equivalent", "无等价 CLI 命令"), p.CLIGap)
+			fmt.Fprintf(out, "      CLI: %s (%s)\n", l.t("plan.cli_gap"), p.CLIGap)
 		}
-		fmt.Fprintf(out, "      %s: %s\n", l.text("Effects", "影响"), l.formatEffects(p.SideEffects))
+		fmt.Fprintf(out, "      %s: %s\n", l.t("plan.label.effects"), l.formatEffects(p.SideEffects))
 		if len(p.Targets) > 0 {
 			var parts []string
 			for _, t := range p.Targets {
@@ -617,19 +617,19 @@ func (l language) renderPlan(out io.Writer, w *workspace, choices []choice, scop
 			}
 			orderLabel := ""
 			if p.Order == "children-first" {
-				orderLabel = l.text(" [children first]", " [先子后父]")
+				orderLabel = l.t("plan.label.children_first")
 			}
-			fmt.Fprintf(out, "      %s%s: %s\n", l.text("Targets", "目标"), orderLabel, strings.Join(parts, " -> "))
+			fmt.Fprintf(out, "      %s%s: %s\n", l.t("plan.label.targets"), orderLabel, strings.Join(parts, " -> "))
 		}
 		if len(p.Blocked) > 0 {
 			var parts []string
 			for _, b := range p.Blocked {
 				parts = append(parts, fmt.Sprintf("%s (%s)", b.Path, l.reason(b.Reason)))
 			}
-			fmt.Fprintf(out, "      %s: %s\n", l.text("Blocked", "受阻"), strings.Join(parts, ", "))
+			fmt.Fprintf(out, "      %s: %s\n", l.t("plan.label.blocked"), strings.Join(parts, ", "))
 		}
 		if p.PointerDifferences != nil && len(p.PointerDifferences.Predicted) > 0 {
-			fmt.Fprintf(out, "      %s: %s\n", l.text("Predicted new snapshot differences (not staged)", "预计新增快照差异（不隐式暂存）"), strings.Join(p.PointerDifferences.Predicted, ", "))
+			fmt.Fprintf(out, "      %s: %s\n", l.t("plan.label.predicted_snapshots"), strings.Join(p.PointerDifferences.Predicted, ", "))
 		}
 	}
 	return nil

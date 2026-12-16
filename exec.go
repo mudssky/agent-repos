@@ -329,7 +329,7 @@ func (l language) renderExecReport(out io.Writer, report execReport, asJSON bool
 	if !streamed {
 		for _, res := range report.Results {
 			if res.Status == "skipped" {
-				fmt.Fprintf(out, "==> %s (%s: %s)\n", res.Path, l.text("skipped", "跳过"), res.Error)
+				fmt.Fprintf(out, "==> %s (%s: %s)\n", res.Path, l.t("common.skipped"), res.Error)
 				continue
 			}
 			header := fmt.Sprintf("==> %s (%s", res.Path, res.Status)
@@ -351,7 +351,7 @@ func (l language) renderExecReport(out io.Writer, report execReport, asJSON bool
 				}
 			}
 			if res.Truncated {
-				fmt.Fprintln(out, l.text("[output truncated]", "[输出已截断]"))
+				fmt.Fprintln(out, l.t("exec.output_truncated"))
 			}
 			if res.Error != "" && res.Stderr == "" && res.Status != "succeeded" {
 				fmt.Fprintln(out, res.Error)
@@ -364,9 +364,6 @@ func (l language) renderExecReport(out io.Writer, report execReport, asJSON bool
 			}
 		}
 	}
-	fmt.Fprintf(out, l.text(
-		"Summary: %d succeeded, %d failed, %d timed_out, %d canceled, %d skipped (concurrency=%d, %dms)\n",
-		"汇总：%d 成功，%d 失败，%d 超时，%d 取消，%d 跳过（并发=%d，%dms）\n",
-	), report.Succeeded, report.Failed, report.TimedOut, report.Canceled, report.Skipped, report.Concurrency, report.DurationMs)
+	fmt.Fprintf(out, l.t("exec.summary"), report.Succeeded, report.Failed, report.TimedOut, report.Canceled, report.Skipped, report.Concurrency, report.DurationMs)
 	return nil
 }
