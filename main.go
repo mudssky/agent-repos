@@ -196,7 +196,7 @@ func command() *cobra.Command {
 	} {
 		sub := &cobra.Command{Use: item.name + " [path|@group]", Short: item.desc, Args: cobra.MaximumNArgs(1), RunE: run}
 		if item.name == "config" {
-			sub.Use = "config [set KEY VALUE | unset KEY]"
+			sub.Use = "config [init | set KEY VALUE | unset KEY]"
 			sub.Args = cobra.MaximumNArgs(3)
 		}
 		if item.name == "init" {

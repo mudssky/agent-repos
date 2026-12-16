@@ -27,6 +27,7 @@ type declaration struct {
 }
 
 type manifest struct {
+	Agent    map[string]string      `yaml:"agent"`
 	Version  int                    `yaml:"version"`
 	Defaults defaults               `yaml:"defaults"`
 	Remotes  map[string]string      `yaml:"remotes"`
@@ -63,6 +64,11 @@ func loadManifest(dir string) (manifest, error) {
 	}
 	if m.Version != 1 || dec.Decode(new(any)) != io.EOF {
 		return m, fmt.Errorf("%s: expected one version: 1 manifest", file)
+	}
+	for key := range m.Agent {
+		if key != "commitPrompt" && key != "resolvePrompt" && key != "syncPrompt" {
+			return m, fmt.Errorf("%s: %s is not a shared prompt, use repos.local.yaml for commands and model", file, key)
+		}
 	}
 	return m, nil
 }

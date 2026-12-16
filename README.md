@@ -166,11 +166,34 @@ title with optional instructions. `prompt` prints a read-only handoff.
 `auto` never pushes. Only request `--push` to publish commits.
 
 The default command is Pi with model `local/glm-5.3-flash`, tools disabled.
-Configure it in the workspace root's local Git config. A custom command
+Configure it in the workspace root. A custom command
 receives the prompt and staged diff on stdin and must output a single
 title. Arguments are passed directly without a shell.
 
+### Configuration files
+
+Run `agent-repos config init` at the workspace root to create
+[`repos.local.yaml`](repos.local.example.yaml). The CLI adds it to Git's
+local exclude file. Edit it in your editor or use the commands below.
+This works with a submodule-only workspace too.
+
+```yaml
+# repos.local.yaml — personal settings
+model: local/glm-5.3-flash
+commitCommand: pi
+resolveCommand: pi
+commitPrompt: "Preserve package names"
+syncPrompt: "Explain the order of updates"
+```
+
+Use [`repos.yaml`](repos.yaml) for shared project instructions. Its
+`agent` mapping accepts only `commitPrompt`, `resolvePrompt` and
+`syncPrompt`. Only the root workspace supplies agent settings. A tracked
+or symlinked `repos.local.yaml` is rejected. Keep credentials outside both
+files. A local command can be `pi`, `manual` or a YAML argument array.
+
 ```sh
+agent-repos config init
 agent-repos config set model local/glm-5.3-flash
 agent-repos config set commitCommand '["my-title-tool","--stdin"]'
 agent-repos config set commitPrompt "Use English"
@@ -179,9 +202,10 @@ agent-repos config set commitCommand manual
 agent-repos config unset commitCommand
 ```
 
-These settings use the workspace root's local `repos.*` Git keys. For
-example, `config set commitPrompt` sets `repos.commitPrompt`. Use `config`
-or `config --json` to inspect the settings. Custom command arguments are
+`config set` and `config unset` edit `repos.local.yaml`. Empty keys inherit,
+in order, the root's existing local Git `repos.*` settings from v0.1.0,
+shared project prompts and built-in defaults. Use `config` or
+`config --json` to inspect the file location and effective settings. Custom command arguments are
 hidden. `prompt` prioritizes conflict instructions, then synchronization,
 then commit review. Saved instructions supplement the built-in prompt.
 Use `--note` for one-off instructions.
@@ -206,7 +230,7 @@ agent-repos config set resolvePrompt "Preserve public API compatibility"
 agent-repos auto --note "Keep both supported formats"
 ```
 
-Set `repos.resolveCommand` to `manual` to disable this step, or use a
+Set `resolveCommand` to `manual` to disable this step, or use a
 separate JSON command array. A custom or disabled commit command also
 disables automatic conflict resolution until you configure it explicitly.
 Binary files, symlinks, gitlinks and nonstandard conflict markers require

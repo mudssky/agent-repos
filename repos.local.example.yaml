@@ -1,0 +1,8 @@
+# Local to this workspace. Never commit repos.local.yaml.
+# A blank value inherits Git config, then project prompts, then built-in defaults.
+model: # local/glm-5.3-flash
+commitCommand: # pi, manual, or ["my-title-tool", "--stdin"]
+resolveCommand: # pi, manual, or a separate command array
+commitPrompt:
+resolvePrompt:
+syncPrompt:

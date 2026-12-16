@@ -1,0 +1,6 @@
+version: 1
+repos: {}
+agent:
+  commitPrompt: 保留 Go、Git、CLI 和命令名称的原文，说明改动目的。
+  resolvePrompt: 保留双方的安全校验、错误处理和测试覆盖。
+  syncPrompt: 分别说明分支快进、子模块快照差异和未提交改动。

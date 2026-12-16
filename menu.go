@@ -179,12 +179,12 @@ func handoff(out io.Writer, root string, repos []repository, note string) error 
 	}):
 		key, task = "syncPrompt", syncPrompt
 	}
-	extra, err := setting(root, key)
+	values, err := settings(root)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintln(out, task)
-	if extra != "" {
+	if extra := values[key]; extra != "" {
 		fmt.Fprintln(out, extra)
 	}
 	if note != "" {
