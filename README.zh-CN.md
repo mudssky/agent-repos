@@ -33,6 +33,7 @@ agent-repos sync --help
 | 仅查看本地状态表 | `agent-repos status` |
 | 按需列出未暂存与未跟踪文件 | `agent-repos status --files --json` |
 | 精确选中根仓或多个路径 | `agent-repos status --exact . apps/api` |
+| 排除与动态筛选（如近 30 天活跃仓） | `agent-repos status --since 30d '!@docs' --dirty` |
 | 刷新远端跟踪引用，不移动工作区 | `agent-repos status --fetch` |
 | 初始化受信任的工作区 | `agent-repos init` |
 | 快进干净的同名跟踪分支 | `agent-repos sync` |

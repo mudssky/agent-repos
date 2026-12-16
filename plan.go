@@ -10,6 +10,14 @@ import (
 type planScope struct {
 	Selectors      []string `json:"selectors,omitempty"`
 	Exact          bool     `json:"exact,omitempty"`
+	Since          string   `json:"since,omitempty"`
+	Dirty          bool     `json:"dirty,omitempty"`
+	Clean          bool     `json:"clean,omitempty"`
+	Staged         bool     `json:"staged,omitempty"`
+	Behind         bool     `json:"behind,omitempty"`
+	Ahead          bool     `json:"ahead,omitempty"`
+	Branch         string   `json:"branch,omitempty"`
+	Kind           string   `json:"kind,omitempty"`
 	WholeWorkspace bool     `json:"wholeWorkspace"`
 }
 
@@ -82,11 +90,37 @@ func scopeCLIArgs(scope planScope) []string {
 	if scope.WholeWorkspace {
 		return nil
 	}
-	var args []string
-	if scope.Exact {
-		args = append(args, "--exact")
+	rf := repoFilter{
+		Exact:  scope.Exact,
+		Since:  scope.Since,
+		Dirty:  scope.Dirty,
+		Clean:  scope.Clean,
+		Staged: scope.Staged,
+		Behind: scope.Behind,
+		Ahead:  scope.Ahead,
+		Branch: scope.Branch,
+		Kind:   scope.Kind,
 	}
+	args := rf.cliFlags()
 	return append(args, scope.Selectors...)
+}
+
+func appendUniqueArgs(base, extra []string) []string {
+	out := append([]string(nil), base...)
+	hasBehind := false
+	for _, a := range out {
+		if a == "--behind" {
+			hasBehind = true
+			break
+		}
+	}
+	for _, a := range extra {
+		if a == "--behind" && hasBehind {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 func existingPointers(repos []repository) []string {
@@ -174,7 +208,7 @@ func buildActionPlan(action string, w *workspace, scope planScope, recommended b
 
 	case "behind":
 		p.CLISupported = true
-		p.CLI = append([]string{"agent-repos", "sync", "--behind"}, scopeArgs...)
+		p.CLI = appendUniqueArgs([]string{"agent-repos", "sync", "--behind"}, scopeArgs)
 		p.SideEffects = planSideEffects{Network: true, WritesWorktree: true, WritesRefs: true}
 		p.Order = "children-first"
 		p.OrderReason = childrenFirstNote

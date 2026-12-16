@@ -157,14 +157,18 @@ file exists, `init` creates an empty `repos.yaml`.
 agent-repos status apps                        # all checkouts under apps/
 agent-repos status --exact .                   # root repository only, without children
 agent-repos status apps/api libs/core          # combine multiple paths or @groups
+agent-repos status '!.' '!@docs'               # exclude root or a group from the workspace
+agent-repos status --since 30d --dirty         # repos updated in the last 30 days with local changes
 agent-repos status @product --files --json     # include unstaged and untracked file paths
 agent-repos sync --behind                      # fast-forward only clean checkouts that are behind
 agent-repos sync apps/api                      # only this subtree
 agent-repos push --sync-first @product         # fast-forward other clean behind checkouts, then push
-agent-repos exec @product -- go test ./...     # run a command across selected repos with safe concurrency
+agent-repos exec --since 30d '!@docs' -- go test ./... # run across recently active repos
 agent-repos prompt @product                    # read-only handoff for an agent
 agent-repos workspace @product > product.code-workspace
 ```
+
+Prefix any path, glob, or `@group` with `!` to exclude it (`!.` excludes only the root repository). Combine selectors with dynamic Git filter flags shared across commands: `--since <30d|2w|24h|YYYY-MM-DD>`, `--dirty`, `--clean`, `--staged`, `--behind` (on non-`sync` commands), `--ahead`, `--branch <pattern>`, and `--kind <root|clone|submodule>`. `--since` queries latest commit timestamps concurrently only when specified.
 
 `agent-repos exec [selectors...] -- <command> [args...]` runs a command directly
 (without implicit shell string concatenation) across selected repositories using

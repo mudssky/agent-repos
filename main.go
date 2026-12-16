@@ -40,7 +40,8 @@ func command() *cobra.Command {
 	var concurrency int
 	var execTimeout time.Duration
 	var failFast bool
-	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, exact, showFiles bool
+	var rf repoFilter
+	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles bool
 	cli := &cobra.Command{Use: "agent-repos", Version: version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.CompletionOptions.DisableDefaultCmd = true
 	cli.Flags().Bool("version", false, "print version")
@@ -104,11 +105,11 @@ func command() *cobra.Command {
 				}
 			}
 		}
-		if initMissing && (len(selectors) > 0 || exact) {
+		if initMissing && (len(selectors) > 0 || rf.Exact || rf.hasDynamic()) {
 			return fmt.Errorf("sync --init requires the whole workspace")
 		}
 		if locked {
-			if len(selectors) > 0 || exact {
+			if len(selectors) > 0 || rf.Exact || rf.hasDynamic() {
 				return fmt.Errorf("sync --locked operates on all submodules; omit the selector")
 			}
 			if err := restorePins(root, 0); err != nil {
@@ -132,9 +133,12 @@ func command() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		repos, err := w.selectRepos(selectors, exact)
+		repos, err := w.selectAndFilter(ctx, selectors, rf, localLimit)
 		if err != nil {
 			return err
+		}
+		if repos == nil {
+			repos = []repository{}
 		}
 		out := cmd.OutOrStdout()
 		if action == "exec" {
@@ -201,9 +205,12 @@ func command() *cobra.Command {
 				return err
 			}
 			w.refreshed = true
-			repos, err = w.selectRepos(selectors, exact)
+			repos, err = w.selectAndFilter(ctx, selectors, rf, localLimit)
 			if err != nil {
 				return err
+			}
+			if repos == nil {
+				repos = []repository{}
 			}
 		}
 		resolve := action == "auto" && slices.ContainsFunc(repos, func(r repository) bool { return r.Conflicts > 0 })
@@ -240,7 +247,7 @@ func command() *cobra.Command {
 			if err != nil {
 				if execReport != nil {
 					if afterW, scanErr := discoverWithConcurrency(ctx, root, false, localLimit); scanErr == nil {
-						if afterRepos, selErr := afterW.selectRepos(selectors, exact); selErr == nil {
+						if afterRepos, selErr := afterW.selectAndFilter(ctx, selectors, rf, localLimit); selErr == nil {
 							if showFiles {
 								afterRepos = withFiles(afterRepos)
 							}
@@ -264,9 +271,12 @@ func command() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			repos, err = w.selectRepos(selectors, exact)
+			repos, err = w.selectAndFilter(ctx, selectors, rf, localLimit)
 			if err != nil {
 				return err
+			}
+			if repos == nil {
+				repos = []repository{}
 			}
 		}
 		if showFiles {
@@ -289,7 +299,7 @@ func command() *cobra.Command {
 			return menu(cmd, root, w, verbose, noFetch)
 		}
 		if action == "plan" {
-			whole := isWholeWorkspace(selectors, exact)
+			whole := isWholeWorkspace(selectors, rf)
 			scope := &workspace{repos: repos}
 			if whole {
 				scope.skipped = w.skipped
@@ -304,7 +314,15 @@ func command() *cobra.Command {
 			}
 			ps := planScope{
 				Selectors:      append([]string(nil), selectors...),
-				Exact:          exact,
+				Exact:          rf.Exact,
+				Since:          rf.Since,
+				Dirty:          rf.Dirty,
+				Clean:          rf.Clean,
+				Staged:         rf.Staged,
+				Behind:         rf.Behind,
+				Ahead:          rf.Ahead,
+				Branch:         rf.Branch,
+				Kind:           rf.Kind,
 				WholeWorkspace: whole,
 			}
 			return l.renderPlan(out, scope, choices, ps, verbose, asJSON)
@@ -369,7 +387,17 @@ func command() *cobra.Command {
 			sub.Args = cobra.NoArgs
 		}
 		if item.name != "config" && item.name != "init" && item.name != "menu" {
-			sub.Flags().BoolVar(&exact, "exact", false, "match exact repository paths without descending into children")
+			sub.Flags().BoolVar(&rf.Exact, "exact", false, "match exact repository paths without descending into children")
+			sub.Flags().StringVar(&rf.Since, "since", "", "include only repositories with commits since duration/date (e.g. 30d, 2w, 2026-11-16)")
+			sub.Flags().BoolVar(&rf.Dirty, "dirty", false, "include only repositories with unstaged, untracked, staged, or conflicted changes")
+			sub.Flags().BoolVar(&rf.Clean, "clean", false, "include only clean repositories")
+			sub.Flags().BoolVar(&rf.Staged, "staged", false, "include only repositories with staged changes")
+			sub.Flags().BoolVar(&rf.Ahead, "ahead", false, "include only repositories ahead of upstream")
+			sub.Flags().StringVar(&rf.Branch, "branch", "", "include only repositories whose branch matches pattern (exact or glob)")
+			sub.Flags().StringVar(&rf.Kind, "kind", "", "include only repositories of kind: root, clone, submodule")
+			if item.name != "sync" {
+				sub.Flags().BoolVar(&rf.Behind, "behind", false, "include only repositories behind upstream")
+			}
 		}
 		if item.name == "sync" || item.name == "commit" || item.name == "push" || item.name == "auto" {
 			sub.Flags().StringSliceVar(&expectState, "expect-state", nil, "require state fingerprint(s) from plan --json before executing (fp1:<hash> or <path>=rfp1:<hash>)")
@@ -411,6 +439,10 @@ func command() *cobra.Command {
 }
 
 func (l language) display(out io.Writer, repos []repository, tree, verbose bool) error {
+	if len(repos) == 0 {
+		fmt.Fprintln(out, l.text("No matching repositories.", "没有符合筛选条件的仓库。"))
+		return nil
+	}
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(table, l.text("PATH\tSOURCE\tBRANCH\tSTATUS", "路径\t来源\t分支\t状态"))
 	printed := map[string]bool{}

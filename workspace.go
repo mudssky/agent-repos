@@ -376,59 +376,16 @@ func normalizeSelector(filter string) string {
 	return strings.TrimPrefix(cleaned, "./")
 }
 
-func isWholeWorkspace(filters []string, exact bool) bool {
-	if exact {
+func isWholeWorkspace(filters []string, rf repoFilter) bool {
+	if rf.Exact || rf.hasDynamic() {
 		return false
 	}
 	if len(filters) == 0 {
 		return true
 	}
-	return len(filters) == 1 && (filters[0] == "" || normalizeSelector(filters[0]) == ".")
+	return len(filters) == 1 && !strings.HasPrefix(filters[0], "!") && (filters[0] == "" || normalizeSelector(filters[0]) == ".")
 }
 
 func (w *workspace) selectRepos(filters []string, exact bool) ([]repository, error) {
-	if exact && len(filters) == 0 {
-		return nil, errors.New("--exact requires at least one selector")
-	}
-	if isWholeWorkspace(filters, exact) {
-		return w.repos, nil
-	}
-	selected := map[string]bool{}
-	for _, raw := range filters {
-		filter := normalizeSelector(raw)
-		if !exact && (filter == "" || filter == ".") {
-			for _, r := range w.repos {
-				selected[r.Path] = true
-			}
-			continue
-		}
-		patterns := []string{filter}
-		if strings.HasPrefix(filter, "@") {
-			patterns = w.groups[filter[1:]]
-		}
-		matched := false
-		for _, r := range w.repos {
-			for _, p := range patterns {
-				hit, err := path.Match(p, r.Path)
-				if err != nil {
-					return nil, err
-				}
-				if hit || (!exact && strings.HasPrefix(r.Path, p+"/")) {
-					selected[r.Path] = true
-					matched = true
-					break
-				}
-			}
-		}
-		if !matched {
-			return nil, fmt.Errorf("no repositories match %q", raw)
-		}
-	}
-	var out []repository
-	for _, r := range w.repos {
-		if selected[r.Path] {
-			out = append(out, r)
-		}
-	}
-	return out, nil
+	return w.selectReposWithExcludes(filters, exact)
 }
