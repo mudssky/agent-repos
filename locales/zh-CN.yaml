@@ -3,6 +3,7 @@ commands:
   plan: "只读查看推荐操作及同步受阻原因，支持 --json"
   menu: "打开交互式快捷操作菜单（同步、提交、推送与冲突辅助）"
   status: "查看本地状态，可用 --fetch 刷新跟踪分支"
+  list: "按每行一个路径输出匹配的仓库列表"
   tree: "按目录层级查看仓库和分支"
   init: "按受信任的清单初始化缺失仓库与子模块"
   sync: "获取远端更新，只快进干净的跟踪分支"
@@ -15,6 +16,11 @@ commands:
   workspace: "输出 VS Code 多根工作区配置"
   prompt: "生成供 Agent 只读检查的提示词"
   update: "检查或安装 GitHub 最新稳定版"
+  completion: "为指定 Shell 生成自动补全脚本"
+  bash: "为 bash 生成自动补全脚本"
+  zsh: "为 zsh 生成自动补全脚本"
+  fish: "为 fish 生成自动补全脚本"
+  powershell: "为 powershell 生成自动补全脚本"
   help: "查看指定命令的帮助"
 
 flags:
@@ -54,6 +60,8 @@ flags:
   recursive: "跨选中仓库受控并发执行各仓同名脚本（类似 pnpm -r）"
   dry-run: "只读预演命中的仓库与命令，不实际执行"
   global: "查看或编辑用户级全局默认配置（~/.config/agent-repos/config.yaml）"
+  abs: "输出仓库的绝对路径"
+  no-descriptions: "禁用补全候选描述"
   check: "只检查更新，不安装"
   help: "显示帮助"
 

@@ -39,11 +39,10 @@ func command() *cobra.Command {
 	var expectState []string
 	var concurrency int
 	var execTimeout time.Duration
-	var failFast, stream, runRecursive, runDryRun, configGlobal bool
+	var failFast, stream, runRecursive, runDryRun, configGlobal, listAbs bool
 	var rf repoFilter
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles bool
 	cli := &cobra.Command{Use: "agent-repos", Version: version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
-	cli.CompletionOptions.DisableDefaultCmd = true
 	cli.Flags().Bool("version", false, "print version")
 	cli.Flags().BoolVar(&showFiles, "files", false, "include unstaged and untracked file paths")
 	cli.AddCommand(updateCommand())
@@ -183,6 +182,25 @@ func command() *cobra.Command {
 		}
 		if repos == nil {
 			repos = []repository{}
+		}
+		if action == "list" {
+			paths := make([]string, 0, len(repos))
+			for _, r := range repos {
+				if listAbs {
+					paths = append(paths, r.dir)
+				} else {
+					paths = append(paths, r.Path)
+				}
+			}
+			if asJSON {
+				enc := json.NewEncoder(out)
+				enc.SetIndent("", "  ")
+				return enc.Encode(paths)
+			}
+			for _, p := range paths {
+				fmt.Fprintln(out, p)
+			}
+			return nil
 		}
 		if action == "exec" {
 			if stream && asJSON {
@@ -404,8 +422,17 @@ func command() *cobra.Command {
 		return l.display(out, repos, action == "tree", verbose)
 	}
 	cli.RunE = run
+	aliases := map[string][]string{
+		"status": {"st"},
+		"plan":   {"p"},
+		"exec":   {"x"},
+		"run":    {"r"},
+		"commit": {"ci"},
+		"list":   {"ls"},
+	}
 	for _, item := range []struct{ name, desc string }{
 		{"status", "Show local Git status without fetching"},
+		{"list", "Print matching repository paths, one per line"},
 		{"plan", "Preview recommended actions and sync blockers without fetching"},
 		{"menu", "Open the interactive quick-action menu for sync, commit, push, and conflicts"},
 		{"tree", "Show nested repository paths and branches"},
@@ -420,7 +447,10 @@ func command() *cobra.Command {
 		{"workspace", "Print a VS Code workspace file for the workspace root"},
 		{"prompt", "Print a read-only handoff for a coding agent"},
 	} {
-		sub := &cobra.Command{Use: item.name + " [path|@group ...]", Short: item.desc, Args: cobra.ArbitraryArgs, RunE: run}
+		sub := &cobra.Command{Use: item.name + " [path|@group ...]", Aliases: aliases[item.name], Short: item.desc, Args: cobra.ArbitraryArgs, RunE: run}
+		if item.name == "list" {
+			sub.Flags().BoolVar(&listAbs, "abs", false, "print absolute repository paths")
+		}
 		if item.name == "exec" {
 			sub.Use = "exec [path|@group ...] -- <command> [args...]"
 			sub.Example = "  agent-repos exec -- git status -s\n  agent-repos exec --since 30d '!@docs' -- go test ./...\n  agent-repos exec --stream @product -- make test"
@@ -448,6 +478,11 @@ func command() *cobra.Command {
 			sub.Args = cobra.NoArgs
 		}
 		if item.name != "config" && item.name != "init" && item.name != "menu" {
+			if item.name == "run" {
+				sub.ValidArgsFunction = completeRunArgs
+			} else {
+				sub.ValidArgsFunction = completeSelectors
+			}
 			sub.Flags().BoolVar(&rf.Exact, "exact", false, "match exact repository paths without descending into children")
 			sub.Flags().StringVar(&rf.Since, "since", "", "include only repositories with commits since duration/date (e.g. 30d, 2w, 2026-11-16)")
 			sub.Flags().BoolVar(&rf.Dirty, "dirty", false, "include only repositories with unstaged, untracked, staged, or conflicted changes")
@@ -496,6 +531,7 @@ func command() *cobra.Command {
 		}
 		cli.AddCommand(sub)
 	}
+	cli.InitDefaultCompletionCmd()
 	return cli
 }
 

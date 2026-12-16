@@ -3,6 +3,7 @@ commands:
   plan: "Preview recommended actions and sync blockers without fetching"
   menu: "Open the interactive quick-action menu for sync, commit, push, and conflicts"
   status: "Show local Git status without fetching"
+  list: "Print matching repository paths, one per line"
   tree: "Show nested repository paths and branches"
   init: "Clone missing repositories and initialize submodules from trusted manifests"
   sync: "Fetch and fast-forward clean tracking branches"
@@ -15,6 +16,11 @@ commands:
   workspace: "Print a VS Code workspace file for the workspace root"
   prompt: "Print a read-only handoff for a coding agent"
   update: "Check or install the latest stable GitHub release"
+  completion: "Generate the autocompletion script for the specified shell"
+  bash: "Generate the autocompletion script for bash"
+  zsh: "Generate the autocompletion script for zsh"
+  fish: "Generate the autocompletion script for fish"
+  powershell: "Generate the autocompletion script for powershell"
   help: "Help about any command"
 
 flags:
@@ -54,6 +60,8 @@ flags:
   recursive: "run script concurrently across selected repositories (like pnpm -r)"
   dry-run: "preview target repositories and commands without executing"
   global: "inspect or edit user-level global defaults (~/.config/agent-repos/config.yaml)"
+  abs: "print absolute repository paths"
+  no-descriptions: "disable completion descriptions"
   check: "check only, without installing"
   help: "help for command"
 
