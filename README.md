@@ -44,6 +44,8 @@ agent-repos add <url> [dir] # clone or adopt a single repository (supports --rem
 agent-repos mv <src> <dst>  # move or archive a manifest clone and sync agent-repos.yaml & .gitignore (optional --drop)
 agent-repos catalog         # generate a Markdown or JSON repository catalog from manifests (optional --write README.md)
 agent-repos search <pat>    # search code concurrently across selected repos via ripgrep (alias: grep)
+agent-repos run -l          # list runnable scripts from .agent-repos.yaml, package.json, or pyproject.toml
+agent-repos skill install --global --lang en # install the bundled agent skill (en / zh-CN)
 agent-repos sync --dry-run  # preview fast-forward sync without modifying repositories
 agent-repos sync            # fetch and fast-forward tracking branches
 ```

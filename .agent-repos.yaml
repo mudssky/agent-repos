@@ -1,0 +1,20 @@
+version: 1
+desc: 面向人与编程 Agent 的多仓 Git 工作区控制面 CLI/TUI（Go）
+tags: [tool, go, cli, agent, oss, core]
+
+scripts:
+  check:
+    desc: 静态检查与竞态全量测试（与 GitHub Actions CI 一致）
+    cmd: "go mod verify && go vet ./... && go test -race -count=1 ./..."
+  test:
+    desc: 快速运行全量单元测试
+    cmd: ["go", "test", "-count=1", "./..."]
+  build:
+    desc: 编译当前平台二进制到 ./agent-repos
+    cmd: ["go", "build", "."]
+  install:
+    desc: 编译并安装本地二进制到 ~/.local/bin/agent-repos
+    cmd: "go build -trimpath -o \"$HOME/.local/bin/agent-repos\" ."
+  release:
+    desc: 打稳定 tag 并推送至 GitHub 触发跨平台 Release（用法：agent-repos run release -- vX.Y.Z）
+    cmd: "tag=\"$1\"; test -n \"$tag\" || { echo 'usage: agent-repos run release -- vX.Y.Z' >&2; exit 2; }; git tag -a \"$tag\" -m \"Release $tag\" && git push origin main \"$tag\""

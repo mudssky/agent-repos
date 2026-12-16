@@ -1,0 +1,78 @@
+---
+name: agent-repos
+description: 在由 agent-repos 管理的多仓 Git 工作区（包含 agent-repos.yaml、.agent-repos.yaml 或 .gitmodules 的目录）中安全高效地定位仓库、跨仓搜索代码、查询与执行脚本、查看状态计划以及维护清单。Use when 用户在多仓工作区中找仓库、跨仓搜代码（避免 .gitignore 静默跳过或 --no-ignore 扫爆）、查项目的测试/构建/发布脚本、批量执行命令、同步提交推送、归档或纳管仓库。
+---
+
+# agent-repos 多仓工作区操作指南
+
+只要当前目录或祖先目录存在 `agent-repos.yaml`、`.agent-repos.yaml` 或 `.gitmodules`，均按本工作流操作。
+
+## 1. 先查清单再动手（严禁在根目录盲扫）
+
+**不要**通过全盘遍历目录来猜测有哪些仓库，也**不要**先翻 CI workflow 猜测试/构建/发布命令——直接查清单与可执行脚本（纯清单读取，不触发 `git status`）：
+
+```bash
+agent-repos catalog --json          # 查全部仓库的路径、说明(desc)、标签(tags)、远端与分支
+agent-repos run -l <repo|@group>    # 查各仓可执行脚本（自动兼容 .agent-repos.yaml、package.json、pyproject.toml）
+agent-repos list --tag <tag>        # 按标签筛选仓库（支持通配符）
+agent-repos list @<group>           # 按分组筛选仓库
+agent-repos status <scope> --json   # 延迟检查（仅对命中仓库执行 git status）
+```
+
+- **查仓库**：优先 `agent-repos catalog --json` 或 `agent-repos list`。
+- **查测试/构建/安装/发布入口**：先跑 `agent-repos run`（当前仓）或 `agent-repos run -l <路径|@分组|--tag> --json`。
+- **对标 `pnpm` 的就近工作区解析**：
+  - 在嵌套聚合父仓（如 `hubs/agent-hub`）或其子仓内运行 `agent-repos`，默认停在**最近一层**工作区根，不越界到最外层总仓。
+  - 在子仓内运行 `agent-repos run [脚本]` 优先执行当前仓自身脚本（无则回退父仓）；`agent-repos run -w [脚本]` 显式针对父工作区根；`agent-repos exec -w -- <命令>` 在父工作区根执行临时命令；加全局 `--top` 跳至最外层总工作区；`agent-repos root` 输出当前解析到的根路径。
+- 进入具体子仓或 `hubs/*` 领域父仓后，遵循该仓库自身的 `AGENTS.md` / `CLAUDE.md` / 领域规范。
+
+## 2. 多仓 CLI 避坑规则
+
+独立子仓路径都写在父仓 `.gitignore` 中（如 `/apps/foo/`），在根目录直接跑常规 CLI 会出现隐蔽陷阱：
+
+| 场景 | 常见陷阱 | 正确做法 |
+| --- | --- | --- |
+| **跨多仓搜索代码** | 在根目录直接跑 `rg <pat>` 或 `rg <pat> apps/` 会被 `.gitignore` 静默跳过返回空；加 `rg --no-ignore` 会连带 `node_modules/` 与全部仓库扫爆 | 使用 `agent-repos search [范围...] -- <rg参数>`（别名 `grep`；遵守各子仓 `.gitignore`、嵌套父仓自动去重、退出码 `1` 记为 `no_match` 不报错） |
+| **单仓搜索 / 找文件** | 在根目录不传精确子仓路径跑 `rg` / `fd` | 传精确仓库路径（如 `rg <pat> apps/foo`、`fd <pat> apps/foo`）或进入目标子仓目录 |
+| **禁用根目录盲扫命令** | 在根目录执行 `find .` / `grep -r` 会扫穿所有仓、`.git` 与依赖目录 | 始终限定到目标子仓，或改用 `agent-repos list` / `agent-repos search` |
+| **跨仓通用命令** | `grep` / `diff` / `git diff --quiet` 返回退出码 `1` 会被 `exec` 判成失败 | `agent-repos exec --allow-exit 1 <范围> -- <命令>` 或 `agent-repos run -r <脚本>` |
+| **单仓 Git 操作** | 在根目录直接跑 `git status`/`diff`/`add` 只作用于父仓 | 使用 `git -C <仓库路径> ...` 或切入目标子仓 |
+| **GitHub CLI (`gh`)** | `gh` 依据当前目录 remote 推断仓库，在 Gitea 父仓下会报错 | 切入对应 GitHub 子仓，或显式传 `-R owner/repo` |
+| **构建 / 测试 / Lint** | 在多仓根目录直接跑 `go test`、`pnpm`、`pytest`、`biome` | 在目标子仓执行，或用 `agent-repos exec` / `agent-repos run -r` |
+
+### `.ignore` 配置约定
+- **大型顶层总工作区**（几十个无关项目）：默认不加 `.ignore`，防止误扫无关仓；搜索统一走 `agent-repos search` 或精确路径。
+- **高内聚领域父仓**（如 `hubs/agent-hub`、`hubs/eternity-kingdom`）：可在父仓 `.ignore` 写入 `!/<子仓>/` 放开检索，同时子仓自己的 `.gitignore`（如 `node_modules/`）依然生效。
+
+## 3. 安全确定性交付流程
+
+写操作始终遵循 **只读检查 → 计划 → 防漂移显式写入**：
+
+1. **先看计划**：
+   ```bash
+   agent-repos plan [范围...] --json
+   ```
+   读取 `recommended`、`stateFingerprint`、`repoFingerprints` 与 `plans`（含目标顺序、受阻原因与副作用）。
+2. **防止状态漂移**：
+   将 `plan --json` 返回的指纹传给 `--expect-state <stateFingerprint>`（或 `<path>=<repoFingerprint>`）再执行 `sync`、`commit` 或 `push`。
+3. **复杂写操作先预演**：
+   `sync`、`commit`、`push`、`mv`、`add`、`adopt`、`run` 均支持 `--dry-run [--json]`。
+4. **提交与推送红线**：
+   - 按仓库显式暂存（`git -C <repo> add ...`），再用 `agent-repos commit <scope> -m "..."` 提交。
+   - **未经用户明确授权，绝不执行 `push`（或 `commit --push`）**。
+   - 在编程 Agent 会话内**不要调用 `agent-repos auto`**，避免套娃拉起外部 CLI。
+
+## 4. 工作区维护常用命令
+
+```bash
+agent-repos init --template workspace --git-init          # 用模板初始化新工作区
+agent-repos add <url|repo> <path> --desc "..." --tag a,b  # 登记并克隆单个仓库
+agent-repos mv <src> archive/<name> --drop                # 移动/归档并安全清理干净检出
+agent-repos adopt --dry-run                               # 扫描并纳管未登记的本地仓库
+agent-repos catalog --write README.md                     # 自动刷新 README.md 仓库目录区块
+agent-repos doctor --json                                 # 只读体检工作区、清单与配置
+agent-repos skill install --global --lang zh-CN           # 安装或更新本 Skill（支持 zh-CN / en）
+```
+
+- 叶子仓可通过 `.agent-repos.yaml`、`package.json`（`"agentRepos"` 与原生 `"scripts"`）或 `pyproject.toml`（`[tool.agent-repos]`、`[project].description`、`[tool.poe.tasks]`）声明自身的 `desc`、`tags` 与 `scripts`（子仓 `desc` 覆盖父仓，`tags` 父子合并去重）。
+- 本机偏好与跨目录外挂仓 `links` 写在未跟踪的 `agent-repos.local.yaml`。

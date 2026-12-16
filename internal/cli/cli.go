@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mudssky/agent-repos/internal/config"
@@ -42,7 +44,7 @@ func NewCommand() *cobra.Command {
 	var expectState []string
 	var concurrency int
 	var execTimeout time.Duration
-	var failFast, stream, runRecursive, runDryRun, configGlobal, listAbs bool
+	var failFast, stream, runRecursive, runList, runDryRun, configGlobal, listAbs bool
 	var includeLazy, showAll, mvDrop bool
 	var initTemplate string
 	var initGitInit, initScan bool
@@ -53,6 +55,8 @@ func NewCommand() *cobra.Command {
 	var execAllowExit []string
 	var searchFilesOnly, searchIgnoreCase bool
 	var topWorkspace, workspaceRootOnly bool
+	var skillGlobal, skillForce bool
+	var skillDir string
 	var rf workspace.Filter
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles bool
 
@@ -86,6 +90,53 @@ func NewCommand() *cobra.Command {
 		action := cmd.Name()
 		if action == "config" && configGlobal {
 			return config.Configure(l, cmd.OutOrStdout(), "", args, asJSON, true)
+		}
+		if action == "skill" {
+			sub := "status"
+			if len(args) > 0 {
+				sub = args[0]
+			}
+			switch sub {
+			case "print":
+				_, content, err := ops.SkillContent(l)
+				if err != nil {
+					return err
+				}
+				_, err = cmd.OutOrStdout().Write(content)
+				return err
+			case "status":
+				dirExplicit := cmd.Root().PersistentFlags().Changed("directory")
+				root := ""
+				if r, err := workspace.ResolveRootWithOptions(dir, dirExplicit, topWorkspace); err == nil && gitx.Exists(filepath.Join(r, ".git")) {
+					root = r
+				}
+				rep := ops.RunSkillStatus(root, l)
+				return ops.RenderSkillStatusReport(l, cmd.OutOrStdout(), rep, asJSON)
+			case "install":
+				root := ""
+				if !skillGlobal && strings.TrimSpace(skillDir) == "" {
+					dirExplicit := cmd.Root().PersistentFlags().Changed("directory")
+					r, err := workspace.ResolveRootWithOptions(dir, dirExplicit, topWorkspace)
+					if err != nil {
+						return err
+					}
+					root = r
+				}
+				rep, err := ops.RunSkillInstall(ops.SkillInstallOptions{
+					Root:   root,
+					Global: skillGlobal,
+					Dir:    skillDir,
+					Lang:   l,
+					Force:  skillForce,
+					DryRun: runDryRun,
+				})
+				if err != nil {
+					return err
+				}
+				return ops.RenderSkillInstallReport(l, cmd.OutOrStdout(), rep, asJSON)
+			default:
+				return fmt.Errorf("unknown skill action %q (expected: status, install, print)", sub)
+			}
 		}
 		dirExplicit := cmd.Root().PersistentFlags().Changed("directory")
 		root, err := workspace.ResolveRootWithOptions(dir, dirExplicit, topWorkspace)
@@ -201,7 +252,10 @@ func NewCommand() *cobra.Command {
 				head = args[:dash]
 				execCmdArgs = args[dash:]
 			}
-			if len(head) > 0 {
+			if runList {
+				runScriptName = ""
+				selectors = head
+			} else if len(head) > 0 {
 				runScriptName = head[0]
 				selectors = head[1:]
 			} else {
@@ -271,7 +325,7 @@ func NewCommand() *cobra.Command {
 				initOpts.Targets = targets
 			}
 			w, err = workspace.DiscoverWithOptions(ctx, root, true, initOpts, localLimit)
-		} else if action == "catalog" || ((action == "list" || action == "workspace" || action == "search") && !rf.RequiresInspect() && rf.Remote == "") {
+		} else if action == "catalog" || ((action == "list" || action == "workspace" || action == "search" || action == "run") && !rf.RequiresInspect() && rf.Remote == "") {
 			// Manifest-only discovery skips per-repo Git status calls for instant catalog/list output.
 			w, err = workspace.DiscoverManifestOnly(ctx, root, localLimit)
 			if err == nil && (rf.RequiresInspect() || rf.Remote != "") {
@@ -319,23 +373,43 @@ func NewCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			currentRepoPath := ""
+			if !dirExplicit {
+				if absDir, aerr := filepath.Abs(dir); aerr == nil {
+					bestLen := 0
+					for _, r := range w.Repos {
+						if r.Dir == "" {
+							continue
+						}
+						if absDir == r.Dir || strings.HasPrefix(absDir, r.Dir+string(filepath.Separator)) {
+							if len(r.Dir) > bestLen {
+								bestLen = len(r.Dir)
+								currentRepoPath = r.Path
+							}
+						}
+					}
+				}
+			}
 			return ops.ExecuteRunCommand(l, ctx, out, cmd.ErrOrStderr(), ops.RunRequest{
-				Root:        root,
-				Workspace:   w,
-				ScriptName:  runScriptName,
-				Selectors:   selectors,
-				ExtraArgs:   execCmdArgs,
-				Filter:      rf,
-				Recursive:   runRecursive,
-				DryRun:      runDryRun,
-				Stream:      stream,
-				AsJSON:      asJSON,
-				LocalLimit:  localLimit,
-				ExecLimit:   execLimit,
-				Timeout:     execTimeout,
-				TimeoutSet:  cmd.Flags().Changed("timeout"),
-				FailFast:    failFast,
-				FailFastSet: cmd.Flags().Changed("fail-fast"),
+				Root:              root,
+				CurrentRepoPath:   currentRepoPath,
+				WorkspaceRootOnly: workspaceRootOnly,
+				ListOnly:          runList,
+				Workspace:         w,
+				ScriptName:        runScriptName,
+				Selectors:         selectors,
+				ExtraArgs:         execCmdArgs,
+				Filter:            rf,
+				Recursive:         runRecursive,
+				DryRun:            runDryRun,
+				Stream:            stream,
+				AsJSON:            asJSON,
+				LocalLimit:        localLimit,
+				ExecLimit:         execLimit,
+				Timeout:           execTimeout,
+				TimeoutSet:        cmd.Flags().Changed("timeout"),
+				FailFast:          failFast,
+				FailFastSet:       cmd.Flags().Changed("fail-fast"),
 			})
 		}
 		repos, err := w.SelectAndFilter(ctx, selectors, rf, localLimit)
@@ -708,6 +782,7 @@ func NewCommand() *cobra.Command {
 		{"run", "List or run named scripts declared in agent-repos.yaml (root by default, -r across repositories)"},
 		{"workspace", "Print a VS Code workspace file for the workspace root"},
 		{"root", "Print the resolved enclosing workspace root directory (use --top for outermost)"},
+		{"skill", "Inspect, print, or install the bundled agent-repos skill (en / zh-CN)"},
 		{"prompt", "Print a read-only handoff for a coding agent"},
 	} {
 		sub := &cobra.Command{Use: item.name + " [path|@group ...]", Aliases: aliases[item.name], Short: item.desc, Args: cobra.ArbitraryArgs, RunE: run}
@@ -732,8 +807,9 @@ func NewCommand() *cobra.Command {
 		}
 		if item.name == "run" {
 			sub.Use = "run [script] [path|@group ...] [-- args...]"
-			sub.Example = "  agent-repos run\n  agent-repos run check\n  agent-repos run -w install\n  agent-repos run -r test --since 30d --stream\n  agent-repos run -r test --dry-run --json"
-			sub.Flags().BoolVarP(&workspaceRootOnly, "workspace-root", "w", false, "run script in the resolved workspace root only (default; mirrors pnpm -w)")
+			sub.Example = "  agent-repos run\n  agent-repos run -l @tools\n  agent-repos run -l --tag go --json\n  agent-repos run check\n  agent-repos run -w catalog\n  agent-repos run -r test --since 30d --stream\n  agent-repos run -r test --dry-run --json"
+			sub.Flags().BoolVarP(&runList, "list", "l", false, "list available scripts across selected repositories (supports path/@group/--tag filters)")
+			sub.Flags().BoolVarP(&workspaceRootOnly, "workspace-root", "w", false, "run or list scripts in the resolved workspace root only (mirrors pnpm -w)")
 			sub.Flags().BoolVarP(&runRecursive, "recursive", "r", false, "run script concurrently across selected repositories (like pnpm -r)")
 			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview target repositories and commands without executing")
 			sub.Flags().DurationVar(&execTimeout, "timeout", ops.DefaultExecTimeout, "per-repository command timeout (0 disables timeout)")
@@ -745,6 +821,15 @@ func NewCommand() *cobra.Command {
 			sub.Example = "  agent-repos config init\n  agent-repos config --global set ui.language zh-CN\n  agent-repos config set commitCommand '[\"claude\",\"-p\"]'"
 			sub.Args = cobra.MaximumNArgs(3)
 			sub.Flags().BoolVar(&configGlobal, "global", false, "inspect or edit user-level global defaults (~/.config/agent-repos/config.yaml)")
+		}
+		if item.name == "skill" {
+			sub.Use = "skill [status | install | print]"
+			sub.Example = "  agent-repos skill\n  agent-repos skill install --global --lang zh-CN\n  agent-repos skill install --lang en\n  agent-repos skill print --lang zh-CN"
+			sub.Args = cobra.MaximumNArgs(1)
+			sub.Flags().BoolVar(&skillGlobal, "global", false, "install to user-global skills directory (~/.agents/skills/agent-repos)")
+			sub.Flags().StringVar(&skillDir, "dir", "", "install into a custom skills base directory instead of workspace or global")
+			sub.Flags().BoolVar(&skillForce, "force", false, "replace an existing symlinked skill directory with an installed copy")
+			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview skill installation without writing files")
 		}
 		if item.name == "adopt" {
 			sub.Use = "adopt [path ...]"
@@ -789,7 +874,7 @@ func NewCommand() *cobra.Command {
 			sub.Use = item.name
 			sub.Args = cobra.NoArgs
 		}
-		if item.name != "config" && item.name != "init" && item.name != "adopt" && item.name != "add" && item.name != "mv" && item.name != "menu" && item.name != "doctor" && item.name != "root" {
+		if item.name != "config" && item.name != "init" && item.name != "adopt" && item.name != "add" && item.name != "mv" && item.name != "menu" && item.name != "doctor" && item.name != "root" && item.name != "skill" {
 			if item.name == "run" {
 				sub.ValidArgsFunction = completeRunArgs
 			} else {

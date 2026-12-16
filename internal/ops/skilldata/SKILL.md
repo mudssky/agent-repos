@@ -1,0 +1,75 @@
+---
+name: agent-repos
+description: Operate safely and efficiently inside multi-repo Git workspaces managed by agent-repos (directories containing agent-repos.yaml, .agent-repos.yaml, or .gitmodules). Use when locating repositories, searching code across repos without falling into .gitignore or --no-ignore traps, discovering runnable scripts, inspecting status/plans, running cross-repo commands, or maintaining workspace manifests.
+---
+
+# agent-repos Multi-Repo Workspace Skill
+
+Use this workflow whenever working in a workspace that contains `agent-repos.yaml`, `.agent-repos.yaml`, or `.gitmodules`.
+
+## 1. Orient First (Never Blind-Scan the Root)
+
+Do **not** recursively list or search the entire workspace root to figure out what repositories exist. Query the manifest directly (zero `git status` overhead):
+
+```bash
+agent-repos catalog --json          # Full repo tree with path, desc, tags, remote, branch
+agent-repos run -l <repo|@group>    # Discover test/build/install/release scripts (.agent-repos.yaml, package.json, pyproject.toml)
+agent-repos list --tag <tag>        # Narrow by tag (exact or glob)
+agent-repos list @<group>           # Narrow by group
+agent-repos status <scope> --json   # Deferred git inspection (scans only matched repos)
+```
+
+- Prefer `agent-repos catalog --json` to locate repositories, and **`agent-repos run` / `agent-repos run -l <scope> --json`** to discover how to test, build, install, or release any repository before hunting through CI workflows or scripts directories (reads `.agent-repos.yaml`, `package.json`, and `pyproject.toml`).
+- **pnpm-style nearest workspace & script resolution**: Running `agent-repos` inside a nested hub (e.g. `hubs/agent-hub`) or any of its child repos resolves to that **nearest** managing workspace root (`hubs/agent-hub`). Inside a child repo, `agent-repos run [script]` prefers that repo's own scripts (falling back to the parent workspace root), `agent-repos run -w [script]` explicitly targets the workspace root, `agent-repos exec -w -- <cmd>` runs an ad-hoc command in the workspace root, `--top` jumps to the outermost workspace root, and `agent-repos root` prints the active root.
+- Once inside a specific child repository or nested hub (`hubs/*`), follow that repository's own `AGENTS.md` / `CLAUDE.md` / specs.
+
+## 2. Multi-Repo CLI Rules & Pitfalls
+
+Child clone directories are anchored in the parent `.gitignore` (e.g. `/apps/foo/`), which changes how standard CLI tools behave from the workspace root:
+
+| Task | Trap to Avoid | Correct Command |
+| --- | --- | --- |
+| **Cross-repo code search** | Root `rg <pat>` or `rg <pat> apps/` silently skips ignored child repos; `rg --no-ignore` blasts into `node_modules/` and all repos | `agent-repos search [scope...] -- <rg-args>` (alias `grep`; honors each repo's `.gitignore`, deduplicates nested repos, treats exit 1 as `no_match`) |
+| **Single-repo search / file find** | Running `rg` or `fd` from workspace root without a repo path | Pass the exact repo path (`rg <pat> apps/foo`, `fd <pat> apps/foo`) or run inside `apps/foo` |
+| **Never use root blind walkers** | `find .` or `grep -r` from workspace root scans every repo, `.git`, and `node_modules` | Always scope to a target repo or use `agent-repos list` / `agent-repos search` |
+| **Generic multi-repo commands** | Commands like `grep`/`diff` returning exit 1 look like failures in `exec` | `agent-repos exec --allow-exit 1 <scope> -- <cmd>` (or `agent-repos run -r <script>`) |
+| **Single-repo Git operations** | Bare `git status`/`diff`/`add` from workspace root only sees the parent repo | Use `git -C <repo-path> ...` or work inside `<repo-path>` |
+| **GitHub CLI (`gh`)** | `gh` infers the repo from CWD's Git remote (fails if parent is Gitea) | Run `gh` inside the target GitHub repo or pass `-R owner/repo` |
+| **Build / test / lint** | Running `go test`, `pnpm`, `pytest`, `biome` at workspace root | Run inside the target repo, or use `agent-repos exec <scope> -- <cmd>` / `agent-repos run -r <script>` |
+
+### `.ignore` Configuration Pattern
+- **Large top-level workspaces** (dozens of unrelated repos): leave `.ignore` absent so accidental root `rg`/`fd` calls never scan unrelated repos; use `agent-repos search` or exact repo paths.
+- **Cohesive domain hubs** (e.g. `hubs/agent-hub`, `hubs/eternity-kingdom`): add `!/<child>/` entries in the hub's `.ignore` so `rg`/`fd` traverse all hub children naturally while each child's own `.gitignore` remains enforced.
+
+## 3. Safe Deterministic Delivery Workflow
+
+Always follow **read-only inspect → plan → explicit scoped write**:
+
+1. **Inspect & Plan**:
+   ```bash
+   agent-repos plan [scope...] --json
+   ```
+   Read `recommended`, `stateFingerprint`, `repoFingerprints`, and `plans` (with `targets`, `blocked`, `sideEffects`).
+2. **Prevent Drift on Writes**:
+   Pass `--expect-state <stateFingerprint>` (or `<path>=<repoFingerprint>`) from `plan --json` to `sync`, `commit`, or `push`.
+3. **Preview Before Mutating**:
+   Use `--dry-run [--json]` on `sync`, `commit`, `push`, `mv`, `add`, `adopt`, or `run` when scope is non-trivial.
+4. **Commit & Push Discipline**:
+   - Stage files explicitly per repository (`git -C <repo> add ...`), then `agent-repos commit <scope> -m "..."`.
+   - Never run `push` (or `commit --push`) without explicit user authorization.
+   - Never use `agent-repos auto` from inside another coding agent session (avoid nested agent invocation).
+
+## 4. Workspace Maintenance Quick Reference
+
+```bash
+agent-repos init --template workspace --git-init          # Scaffold a new workspace
+agent-repos add <url|repo> <path> --desc "..." --tag a,b  # Register & clone a repo
+agent-repos mv <src> archive/<name> --drop                # Archive repo & drop clean checkout
+agent-repos adopt --dry-run                               # Discover & register unmanaged local repos
+agent-repos catalog --write README.md                     # Refresh Markdown catalog block
+agent-repos doctor --json                                 # Full read-only health check
+agent-repos skill install --global --lang en              # Install or update this skill (en / zh-CN)
+```
+
+- Leaf repositories can declare `desc`, `tags`, and `scripts` in `.agent-repos.yaml`, `package.json` (`"agentRepos"` + native `"scripts"`), or `pyproject.toml` (`[tool.agent-repos]` + `[project].description` + `[tool.poe.tasks]`). Child `desc` overrides parent; `tags` merge and deduplicate.
+- Local-only preferences and external cross-directory `links` live in untracked `agent-repos.local.yaml`.

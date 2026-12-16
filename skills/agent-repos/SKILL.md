@@ -1,6 +1,6 @@
 ---
 name: agent-repos
-description: Operate safely and efficiently inside multi-repo Git workspaces managed by agent-repos (directories containing agent-repos.yaml, .agent-repos.yaml, or .gitmodules). Use when locating repositories, searching code across repos without falling into .gitignore or --no-ignore traps, inspecting status/plans, running cross-repo commands, or maintaining workspace manifests.
+description: Operate safely and efficiently inside multi-repo Git workspaces managed by agent-repos (directories containing agent-repos.yaml, .agent-repos.yaml, or .gitmodules). Use when locating repositories, searching code across repos without falling into .gitignore or --no-ignore traps, discovering runnable scripts, inspecting status/plans, running cross-repo commands, or maintaining workspace manifests.
 ---
 
 # agent-repos Multi-Repo Workspace Skill
@@ -13,13 +13,14 @@ Do **not** recursively list or search the entire workspace root to figure out wh
 
 ```bash
 agent-repos catalog --json          # Full repo tree with path, desc, tags, remote, branch
+agent-repos run -l <repo|@group>    # Discover test/build/install/release scripts (.agent-repos.yaml, package.json, pyproject.toml)
 agent-repos list --tag <tag>        # Narrow by tag (exact or glob)
 agent-repos list @<group>           # Narrow by group
 agent-repos status <scope> --json   # Deferred git inspection (scans only matched repos)
 ```
 
-- Prefer `agent-repos catalog --json` first to pick the exact target repository path(s).
-- **pnpm-style nearest workspace resolution**: Running `agent-repos` inside a nested hub (e.g. `hubs/agent-hub`) or any of its child repos resolves to that **nearest** managing workspace root (`hubs/agent-hub`), not the outer meta-workspace. Use `--top` to jump to the outermost workspace root (`agent-repos --top status`), `agent-repos root` to print the active root, `agent-repos run <script>` to run a parent workspace script, and `agent-repos exec -w -- <cmd>` to run an ad-hoc command in the workspace root (mirroring `pnpm -w`).
+- Prefer `agent-repos catalog --json` to locate repositories, and **`agent-repos run` / `agent-repos run -l <scope> --json`** to discover how to test, build, install, or release any repository before hunting through CI workflows or scripts directories (reads `.agent-repos.yaml`, `package.json`, and `pyproject.toml`).
+- **pnpm-style nearest workspace & script resolution**: Running `agent-repos` inside a nested hub (e.g. `hubs/agent-hub`) or any of its child repos resolves to that **nearest** managing workspace root (`hubs/agent-hub`). Inside a child repo, `agent-repos run [script]` prefers that repo's own scripts (falling back to the parent workspace root), `agent-repos run -w [script]` explicitly targets the workspace root, `agent-repos exec -w -- <cmd>` runs an ad-hoc command in the workspace root, `--top` jumps to the outermost workspace root, and `agent-repos root` prints the active root.
 - Once inside a specific child repository or nested hub (`hubs/*`), follow that repository's own `AGENTS.md` / `CLAUDE.md` / specs.
 
 ## 2. Multi-Repo CLI Rules & Pitfalls
@@ -67,7 +68,8 @@ agent-repos mv <src> archive/<name> --drop                # Archive repo & drop 
 agent-repos adopt --dry-run                               # Discover & register unmanaged local repos
 agent-repos catalog --write README.md                     # Refresh Markdown catalog block
 agent-repos doctor --json                                 # Full read-only health check
+agent-repos skill install --global --lang en              # Install or update this skill (en / zh-CN)
 ```
 
-- Leaf repositories can declare their own `desc` and `tags` in `.agent-repos.yaml` (child `desc` overrides parent; `tags` merge and deduplicate).
+- Leaf repositories can declare `desc`, `tags`, and `scripts` in `.agent-repos.yaml`, `package.json` (`"agentRepos"` + native `"scripts"`), or `pyproject.toml` (`[tool.agent-repos]` + `[project].description` + `[tool.poe.tasks]`). Child `desc` overrides parent; `tags` merge and deduplicate.
 - Local-only preferences and external cross-directory `links` live in untracked `agent-repos.local.yaml`.

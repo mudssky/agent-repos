@@ -223,3 +223,295 @@ scripts:
 		t.Fatalf("--top exec -w from leaf should run in topRoot (%s), got:\n%s", topRoot, got)
 	}
 }
+
+func TestPackageJSONFallbackLocalFirstRunAndListFilter(t *testing.T) {
+	d := setup(t)
+	nodeRemote := seed(t, d, "node-app")
+	goRemote := seed(t, d, "go-tool")
+	root := seed(t, d, "workspace")
+
+	// Node repo with package.json (both native scripts + agentRepos object) and pnpm-lock.yaml.
+	write(t, nodeRemote, "pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
+	write(t, nodeRemote, "package.json", `{
+  "name": "node-app",
+  "description": "Plain npm description",
+  "scripts": {
+    "build": "vite build",
+    "custom": "echo old"
+  },
+  "agentRepos": {
+    "desc": "Custom Node App Desc",
+    "tags": ["web", "ts"],
+    "scripts": {
+      "custom": {
+        "desc": "Overridden via agentRepos",
+        "cmd": ["sh", "-c", "printf from-node-agentRepos"]
+      }
+    }
+  }
+}`)
+	mustGit(t, nodeRemote, "add", "package.json", "pnpm-lock.yaml")
+	mustGit(t, nodeRemote, "commit", "-m", "add package.json")
+
+	// Go repo with .agent-repos.yaml scripts.
+	write(t, goRemote, ".agent-repos.yaml", `version: 1
+desc: Go CLI tool
+tags: [go]
+scripts:
+  check:
+    desc: Local go check
+    cmd: ["sh", "-c", "printf local-go-check"]
+`)
+	mustGit(t, goRemote, "add", ".agent-repos.yaml")
+	mustGit(t, goRemote, "commit", "-m", "add .agent-repos.yaml")
+
+	write(t, root, "agent-repos.yaml", fmt.Sprintf(`version: 1
+defaults:
+  branch: main
+repos:
+  apps/web:
+    url: %q
+  tools/cli:
+    url: %q
+groups:
+  apps: ["apps/*"]
+scripts:
+  check:
+    desc: Workspace root check
+    cmd: ["sh", "-c", "printf root-check"]
+  root-only:
+    desc: Only defined on workspace root
+    cmd: ["sh", "-c", "printf root-only-ok"]
+`, nodeRemote, goRemote))
+	mustGit(t, root, "add", "agent-repos.yaml")
+	mustGit(t, root, "commit", "-m", "add workspace manifest")
+	run(t, root, "init")
+
+	// 1. Catalog picks up package.json agentRepos.desc and tags.
+	catOut := run(t, root, "catalog", "--json")
+	if !strings.Contains(catOut, "Custom Node App Desc") || !strings.Contains(catOut, `"web"`) {
+		t.Fatalf("expected package.json agentRepos metadata in catalog:\n%s", catOut)
+	}
+
+	// 2. `run -l @apps --json` lists pnpm-detected build script and overridden custom script.
+	listAppsJSON := run(t, root, "run", "-l", "@apps", "--json")
+	var appScripts []ops.ScriptEntry
+	if err := json.Unmarshal([]byte(listAppsJSON), &appScripts); err != nil {
+		t.Fatalf("decode script list: %v\n%s", err, listAppsJSON)
+	}
+	byName := map[string]ops.ScriptEntry{}
+	for _, s := range appScripts {
+		byName[s.Name] = s
+	}
+	if len(byName["build"].Command) != 3 || byName["build"].Command[0] != "pnpm" || byName["build"].Command[2] != "build" {
+		t.Fatalf("expected pnpm run build from package.json, got %+v", byName["build"])
+	}
+	if byName["custom"].Desc != "Overridden via agentRepos" {
+		t.Fatalf("expected agentRepos script override, got %+v", byName["custom"])
+	}
+
+	// 3. `run -l --tag go` filters scripts to Go repos only.
+	listGo := run(t, root, "run", "-l", "--tag", "go")
+	if !strings.Contains(listGo, "tools/cli") || strings.Contains(listGo, "apps/web") {
+		t.Fatalf("expected --tag go script list to include tools/cli only:\n%s", listGo)
+	}
+
+	// 4. Inside tools/cli: `run check` runs local script; `run -w check` runs root script; `run root-only` falls back to root.
+	runIn := func(cwd string, args ...string) string {
+		t.Helper()
+		oldWd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chdir(cwd); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Chdir(oldWd) }()
+		cmd := NewCommand()
+		var out strings.Builder
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("args %v in %s failed: %v\n%s", args, cwd, err, out.String())
+		}
+		return out.String()
+	}
+	cliDir := filepath.Join(root, "tools", "cli")
+	if got := runIn(cliDir, "run", "check"); !strings.Contains(got, "local-go-check") {
+		t.Fatalf("expected local-go-check in tools/cli, got:\n%s", got)
+	}
+	if got := runIn(cliDir, "run", "-w", "check"); !strings.Contains(got, "root-check") {
+		t.Fatalf("expected root-check with -w in tools/cli, got:\n%s", got)
+	}
+	if got := runIn(cliDir, "run", "root-only"); !strings.Contains(got, "root-only-ok") {
+		t.Fatalf("expected root-only fallback in tools/cli, got:\n%s", got)
+	}
+	if got := runIn(cliDir, "run"); !strings.Contains(got, "Local go check") || strings.Contains(got, "Workspace root check") {
+		t.Fatalf("expected `run` inside tools/cli to list local scripts, got:\n%s", got)
+	}
+	if got := runIn(cliDir, "run", "-w"); !strings.Contains(got, "Workspace root check") {
+		t.Fatalf("expected `run -w` inside tools/cli to list root scripts, got:\n%s", got)
+	}
+}
+
+func TestPyprojectTOMLSupportAndSkillCLI(t *testing.T) {
+	d := setup(t)
+	pyRemote := seed(t, d, "py-svc")
+	pyPlainRemote := seed(t, d, "py-plain")
+	root := seed(t, d, "workspace")
+
+	// Python repo with uv.lock, [tool.poe.tasks], and [tool.agent-repos] overrides.
+	write(t, pyRemote, "uv.lock", "version = 1\n")
+	write(t, pyRemote, "pyproject.toml", `[project]
+name = "py-svc"
+description = "Fallback python description"
+
+[tool.poe.tasks]
+lint = "ruff check ."
+check = { help = "Run poe check", cmd = "pytest" }
+
+[tool.agent-repos]
+desc = "Explicit Python Service"
+tags = ["python", "backend"]
+
+[tool.agent-repos.scripts]
+check = { desc = "Custom pytest check", cmd = ["sh", "-c", "printf py-custom-ok"] }
+fmt = "ruff format ."
+`)
+	mustGit(t, pyRemote, "add", "uv.lock", "pyproject.toml")
+	mustGit(t, pyRemote, "commit", "-m", "add pyproject.toml")
+
+	// Plain Python repo with only [project].description fallback.
+	write(t, pyPlainRemote, "pyproject.toml", `[project]
+name = "py-plain"
+description = "Plain python fallback desc"
+`)
+	mustGit(t, pyPlainRemote, "add", "pyproject.toml")
+	mustGit(t, pyPlainRemote, "commit", "-m", "add plain pyproject")
+
+	write(t, root, "agent-repos.yaml", fmt.Sprintf(`version: 1
+defaults:
+  branch: main
+repos:
+  services/py-svc:
+    url: %q
+  services/py-plain:
+    url: %q
+`, pyRemote, pyPlainRemote))
+	mustGit(t, root, "add", "agent-repos.yaml")
+	mustGit(t, root, "commit", "-m", "add manifest")
+	run(t, root, "init")
+
+	// 1. Catalog picks up [tool.agent-repos].desc/tags and [project].description fallback.
+	catOut := run(t, root, "catalog", "--json")
+	for _, want := range []string{"Explicit Python Service", `"python"`, "Plain python fallback desc"} {
+		if !strings.Contains(catOut, want) {
+			t.Fatalf("expected %q in catalog output:\n%s", want, catOut)
+		}
+	}
+
+	// 2. `run -l services/py-svc --json` exposes uv-detected poe task and agent-repos override.
+	pyScriptsJSON := run(t, root, "run", "-l", "services/py-svc", "--json")
+	var pyScripts []ops.ScriptEntry
+	if err := json.Unmarshal([]byte(pyScriptsJSON), &pyScripts); err != nil {
+		t.Fatalf("decode py scripts: %v\n%s", err, pyScriptsJSON)
+	}
+	byName := map[string]ops.ScriptEntry{}
+	for _, s := range pyScripts {
+		byName[s.Name] = s
+	}
+	if len(byName["lint"].Command) != 4 || byName["lint"].Command[0] != "uv" || byName["lint"].Command[3] != "lint" {
+		t.Fatalf("expected uv run poe lint, got %+v", byName["lint"])
+	}
+	if byName["check"].Desc != "Custom pytest check" {
+		t.Fatalf("expected [tool.agent-repos.scripts] override for check, got %+v", byName["check"])
+	}
+	if byName["fmt"].Shell != "ruff format ." {
+		t.Fatalf("expected string script fmt, got %+v", byName["fmt"])
+	}
+
+	// 3. Running overridden check script via `run -r check services/py-svc` executes it cleanly.
+	runOut := run(t, root, "run", "-r", "check", "services/py-svc")
+	if !strings.Contains(runOut, "py-custom-ok") {
+		t.Fatalf("expected py-custom-ok output, got:\n%s", runOut)
+	}
+
+	// 4. `agent-repos skill print` supports both en and zh-CN.
+	enSkill := run(t, root, "skill", "print", "--lang", "en")
+	if !strings.Contains(enSkill, "# agent-repos Multi-Repo Workspace Skill") {
+		t.Fatalf("unexpected en skill:\n%s", enSkill)
+	}
+	zhSkill := run(t, root, "skill", "print", "--lang", "zh-CN")
+	if !strings.Contains(zhSkill, "# agent-repos 多仓工作区操作指南") {
+		t.Fatalf("unexpected zh-CN skill:\n%s", zhSkill)
+	}
+
+	// 5. Workspace-local `skill install --lang zh-CN`, idempotency, and switching to en.
+	installZh := run(t, root, "skill", "install", "--lang", "zh-CN", "--json")
+	var rep ops.SkillInstallReport
+	if err := json.Unmarshal([]byte(installZh), &rep); err != nil {
+		t.Fatalf("decode install json: %v\n%s", err, installZh)
+	}
+	if rep.Scope != "workspace" || rep.Lang != "zh-CN" || rep.Status != "installed" {
+		t.Fatalf("unexpected install report: %+v", rep)
+	}
+	reinstall := run(t, root, "skill", "install", "--lang", "zh-CN", "--json")
+	if err := json.Unmarshal([]byte(reinstall), &rep); err != nil || rep.Status != "unchanged" {
+		t.Fatalf("expected unchanged on second install, got %v %+v", err, rep)
+	}
+	switchEn := run(t, root, "skill", "install", "--lang", "en", "--json")
+	if err := json.Unmarshal([]byte(switchEn), &rep); err != nil || rep.Status != "updated" || rep.Lang != "en" {
+		t.Fatalf("expected updated to en, got %v %+v", err, rep)
+	}
+
+	// 6. Global install with fake HOME auto-links ~/.claude/skills/agent-repos and guards symlinks.
+	fakeHome := filepath.Join(d, "fake-home")
+	claudeSkills := filepath.Join(fakeHome, ".claude", "skills")
+	if err := os.MkdirAll(claudeSkills, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", fakeHome)
+
+	globalJSON := run(t, root, "skill", "install", "--global", "--lang", "zh-CN", "--json")
+	if err := json.Unmarshal([]byte(globalJSON), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Scope != "global" || !rep.ClaudeLinked || rep.Lang != "zh-CN" {
+		t.Fatalf("unexpected global skill install report: %+v", rep)
+	}
+	if target, err := os.Readlink(filepath.Join(claudeSkills, "agent-repos")); err != nil || !strings.Contains(target, filepath.Join(".agents", "skills", "agent-repos")) {
+		t.Fatalf("expected claude symlink to .agents/skills/agent-repos, got %q err=%v", target, err)
+	}
+
+	// Verify `skill status --json` detects both workspace (en) and global (zh-CN).
+	statusJSON := run(t, root, "skill", "status", "--json")
+	var st ops.SkillStatusReport
+	if err := json.Unmarshal([]byte(statusJSON), &st); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Locations) != 2 || !st.Locations[0].Installed || st.Locations[0].Lang != "en" || !st.Locations[1].Installed || st.Locations[1].Lang != "zh-CN" {
+		t.Fatalf("unexpected skill status: %+v", st)
+	}
+
+	// Symlink guard on custom --dir: refuse without --force, succeed with --force.
+	customBase := filepath.Join(d, "custom-skills")
+	if err := os.MkdirAll(customBase, 0755); err != nil {
+		t.Fatal(err)
+	}
+	dummySrc := filepath.Join(d, "dummy-src")
+	if err := os.MkdirAll(dummySrc, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dummySrc, filepath.Join(customBase, "agent-repos")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runWithErr(root, "skill", "install", "--dir", customBase, "--lang", "zh-CN"); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("expected symlink guard error requiring --force, got %v", err)
+	}
+	forceJSON := run(t, root, "skill", "install", "--dir", customBase, "--lang", "zh-CN", "--force", "--json")
+	var forceRep ops.SkillInstallReport
+	if err := json.Unmarshal([]byte(forceJSON), &forceRep); err != nil || !forceRep.ReplacedLink || forceRep.Status != "installed" {
+		t.Fatalf("expected --force to replace symlink, got %v %+v", err, forceRep)
+	}
+}

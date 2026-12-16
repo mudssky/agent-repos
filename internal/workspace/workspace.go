@@ -76,14 +76,27 @@ func (o InitOptions) shouldInit(repoPath string, lazy bool) bool {
 	return !lazy || o.IncludeLazy
 }
 
-// applyManifestMetadata merges child-level manifest metadata onto r.
-// Child desc overrides parent desc when non-empty; tags are merged and deduplicated.
+// applyManifestMetadata merges child-level manifest, package.json, and pyproject.toml metadata onto r.
+// Priority: child agent-repos.yaml/.agent-repos.yaml > package.json#agentRepos / pyproject.toml#[tool.agent-repos]
+// > parent manifest > package.json#description / pyproject.toml#[project].description fallback.
 func applyManifestMetadata(r *Repository, m manifest.Manifest) {
+	pkg := manifest.LoadPackageJSON(r.Dir)
+	py := manifest.LoadPyprojectTOML(r.Dir)
 	if d := strings.TrimSpace(m.Desc); d != "" {
 		r.Desc = d
+	} else if pkg.ExplicitDesc != "" {
+		r.Desc = pkg.ExplicitDesc
+	} else if py.ExplicitDesc != "" {
+		r.Desc = py.ExplicitDesc
+	} else if strings.TrimSpace(r.Desc) == "" {
+		if pkg.FallbackDesc != "" {
+			r.Desc = pkg.FallbackDesc
+		} else if py.FallbackDesc != "" {
+			r.Desc = py.FallbackDesc
+		}
 	}
-	if len(m.Tags) > 0 {
-		r.Tags = manifest.MergeTags(r.Tags, m.Tags)
+	if len(pkg.Tags) > 0 || len(py.Tags) > 0 || len(m.Tags) > 0 {
+		r.Tags = manifest.MergeTags(r.Tags, pkg.Tags, py.Tags, m.Tags)
 	}
 }
 

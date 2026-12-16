@@ -78,13 +78,14 @@ func resolveScriptCommand(s manifest.ScriptSpec, extraArgs []string) []string {
 	return append(args, extraArgs...)
 }
 
-// ListScriptsInRepos reads repos.yaml manifests concurrently and collects declared scripts.
+// ListScriptsInRepos reads effective scripts (agent-repos.yaml/.agent-repos.yaml and package.json)
+// concurrently across repos and collects declared scripts.
 func ListScriptsInRepos(ctx context.Context, repos []workspace.Repository, localLimit int) ([]ScriptEntry, error) {
-	manifests, errs := gitx.RunBounded(ctx, len(repos), localLimit, func(_ context.Context, idx int) (manifest.Manifest, error) {
+	scriptMaps, errs := gitx.RunBounded(ctx, len(repos), localLimit, func(_ context.Context, idx int) (map[string]manifest.ScriptSpec, error) {
 		if repos[idx].Missing {
-			return manifest.Manifest{}, nil
+			return nil, nil
 		}
-		return manifest.Load(repos[idx].Dir)
+		return manifest.EffectiveScripts(repos[idx].Dir)
 	})
 	for _, err := range errs {
 		if err != nil {
@@ -93,17 +94,17 @@ func ListScriptsInRepos(ctx context.Context, repos []workspace.Repository, local
 	}
 	entries := []ScriptEntry{}
 	for i, r := range repos {
-		m := manifests[i]
-		if len(m.Scripts) == 0 {
+		scripts := scriptMaps[i]
+		if len(scripts) == 0 {
 			continue
 		}
-		names := make([]string, 0, len(m.Scripts))
-		for name := range m.Scripts {
+		names := make([]string, 0, len(scripts))
+		for name := range scripts {
 			names = append(names, name)
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			s := m.Scripts[name]
+			s := scripts[name]
 			e := ScriptEntry{
 				Name:     name,
 				Repo:     r.Path,
@@ -153,30 +154,45 @@ func renderScriptList(l i18n.Language, out io.Writer, entries []ScriptEntry, asJ
 
 // RunRequest bundles arguments for `agent-repos run`.
 type RunRequest struct {
-	Root        string
-	Workspace   *workspace.Workspace
-	ScriptName  string
-	Selectors   []string
-	ExtraArgs   []string
-	Filter      workspace.Filter
-	Recursive   bool
-	DryRun      bool
-	Stream      bool
-	AsJSON      bool
-	LocalLimit  int
-	ExecLimit   int
-	Timeout     time.Duration
-	TimeoutSet  bool
-	FailFast    bool
-	FailFastSet bool
+	Root              string
+	CurrentRepoPath   string // Optional workspace-relative path of the child repo enclosing CWD (for pnpm-style local run)
+	WorkspaceRootOnly bool   // When true (-w), always target workspace root instead of CurrentRepoPath
+	ListOnly          bool   // When true (-l/--list), list matching scripts without executing
+	Workspace         *workspace.Workspace
+	ScriptName        string
+	Selectors         []string
+	ExtraArgs         []string
+	Filter            workspace.Filter
+	Recursive         bool
+	DryRun            bool
+	Stream            bool
+	AsJSON            bool
+	LocalLimit        int
+	ExecLimit         int
+	Timeout           time.Duration
+	TimeoutSet        bool
+	FailFast          bool
+	FailFastSet       bool
 }
 
-// ExecuteRunCommand lists or executes named scripts declared in repos.yaml.
+func findRepoByPath(w *workspace.Workspace, p string) (workspace.Repository, bool) {
+	if w == nil || p == "" {
+		return workspace.Repository{}, false
+	}
+	for _, r := range w.Repos {
+		if r.Path == p {
+			return r, true
+		}
+	}
+	return workspace.Repository{}, false
+}
+
+// ExecuteRunCommand lists or executes named scripts declared in agent-repos.yaml/.agent-repos.yaml or package.json.
 func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writer, req RunRequest) error {
 	if req.Stream && req.AsJSON {
 		return errors.New("--stream and --json cannot be combined")
 	}
-	if req.ScriptName == "" {
+	if req.ListOnly || req.ScriptName == "" {
 		var repos []workspace.Repository
 		var err error
 		if req.Recursive || len(req.Selectors) > 0 || req.Filter.Exact || req.Filter.HasDynamic() {
@@ -184,6 +200,17 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 			if err != nil {
 				return err
 			}
+		} else if !req.WorkspaceRootOnly && req.CurrentRepoPath != "" && req.CurrentRepoPath != "." {
+			if curRepo, ok := findRepoByPath(req.Workspace, req.CurrentRepoPath); ok {
+				curEntries, err := ListScriptsInRepos(ctx, []workspace.Repository{curRepo}, req.LocalLimit)
+				if err != nil {
+					return err
+				}
+				if len(curEntries) > 0 {
+					return renderScriptList(l, out, curEntries, req.AsJSON)
+				}
+			}
+			repos = req.Workspace.Repos[:1]
 		} else {
 			repos = req.Workspace.Repos[:1]
 		}
@@ -194,21 +221,43 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 		return renderScriptList(l, out, entries, req.AsJSON)
 	}
 
-	rootManifest, err := manifest.Load(req.Root)
+	rootScripts, err := manifest.EffectiveScripts(req.Root)
 	if err != nil {
 		return err
 	}
-	rootSpec, hasRootSpec := rootManifest.Scripts[req.ScriptName]
+	rootSpec, hasRootSpec := rootScripts[req.ScriptName]
 
-	isMulti := req.Recursive || len(req.Selectors) > 0 || req.Filter.Exact || req.Filter.HasDynamic() || (hasRootSpec && len(rootSpec.Scope) > 0)
+	// pnpm-style local script lookup: when invoked inside a child repo without -w/-r/selectors,
+	// prefer the current repository's own script before falling back to the workspace root script.
+	var localRepo workspace.Repository
+	var localSpec manifest.ScriptSpec
+	hasLocalSpec := false
+	if !req.WorkspaceRootOnly && !req.Recursive && len(req.Selectors) == 0 && !req.Filter.Exact && !req.Filter.HasDynamic() &&
+		req.CurrentRepoPath != "" && req.CurrentRepoPath != "." {
+		if r, ok := findRepoByPath(req.Workspace, req.CurrentRepoPath); ok && !r.Missing {
+			if ls, lerr := manifest.EffectiveScripts(r.Dir); lerr == nil {
+				if spec, found := ls[req.ScriptName]; found {
+					localRepo, localSpec, hasLocalSpec = r, spec, true
+				}
+			}
+		}
+	}
+
+	isMulti := !hasLocalSpec && (req.Recursive || len(req.Selectors) > 0 || req.Filter.Exact || req.Filter.HasDynamic() || (hasRootSpec && len(rootSpec.Scope) > 0))
 
 	timeout := req.Timeout
 	failFast := req.FailFast
-	if hasRootSpec {
-		if !req.TimeoutSet && rootSpec.Timeout > 0 {
-			timeout = rootSpec.Timeout
+	activeSpec := rootSpec
+	hasActiveSpec := hasRootSpec
+	if hasLocalSpec {
+		activeSpec = localSpec
+		hasActiveSpec = true
+	}
+	if hasActiveSpec {
+		if !req.TimeoutSet && activeSpec.Timeout > 0 {
+			timeout = activeSpec.Timeout
 		}
-		if !req.FailFastSet && rootSpec.FailFast {
+		if !req.FailFastSet && activeSpec.FailFast {
 			failFast = true
 		}
 	}
@@ -218,18 +267,22 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 	definedCount := 0
 
 	if !isMulti {
-		if !hasRootSpec {
-			return fmt.Errorf("script %q not found in root %s; run 'agent-repos run' to list scripts or use '-r' for child repositories", req.ScriptName, manifest.ManifestName)
+		targetRepo := req.Workspace.Repos[0]
+		spec := rootSpec
+		if hasLocalSpec {
+			targetRepo = localRepo
+			spec = localSpec
+		} else if !hasRootSpec {
+			return fmt.Errorf("script %q not found in %s, package.json, or pyproject.toml; run 'agent-repos run -l' to list scripts or use '-r' for child repositories", req.ScriptName, manifest.ManifestName)
 		}
-		rootRepo := req.Workspace.Repos[0]
-		resolved := resolveScriptCommand(rootSpec, req.ExtraArgs)
-		tasks = []RepoExecTask{{Repo: rootRepo, Command: resolved}}
+		resolved := resolveScriptCommand(spec, req.ExtraArgs)
+		tasks = []RepoExecTask{{Repo: targetRepo, Command: resolved}}
 		dryTargets = []RunDryRunTarget{{
-			Path:    rootRepo.Path,
+			Path:    targetRepo.Path,
 			Status:  "planned",
-			Mode:    scriptMode(rootSpec),
+			Mode:    scriptMode(spec),
 			Command: resolved,
-			Shell:   rootSpec.Shell,
+			Shell:   spec.Shell,
 		}}
 		definedCount = 1
 	} else {
@@ -241,11 +294,11 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 		if err != nil {
 			return err
 		}
-		manifests, errs := gitx.RunBounded(ctx, len(repos), req.LocalLimit, func(_ context.Context, idx int) (manifest.Manifest, error) {
+		scriptMaps, errs := gitx.RunBounded(ctx, len(repos), req.LocalLimit, func(_ context.Context, idx int) (map[string]manifest.ScriptSpec, error) {
 			if repos[idx].Missing {
-				return manifest.Manifest{}, nil
+				return nil, nil
 			}
-			return manifest.Load(repos[idx].Dir)
+			return manifest.EffectiveScripts(repos[idx].Dir)
 		})
 		for _, merr := range errs {
 			if merr != nil {
@@ -262,7 +315,7 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 				dryTargets = append(dryTargets, RunDryRunTarget{Path: r.Path, Status: "skipped", SkipReason: reason})
 				continue
 			}
-			spec, ok := manifests[i].Scripts[req.ScriptName]
+			spec, ok := scriptMaps[i][req.ScriptName]
 			// Allow a root-defined scoped script to apply across its matched repositories when child has no override.
 			if !ok && hasRootSpec && len(rootSpec.Scope) > 0 {
 				spec, ok = rootSpec, true
