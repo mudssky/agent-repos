@@ -8,3 +8,5 @@ resolvePrompt:
 syncPrompt:
 sync:
   fetchOnStart: false
+ui:
+  language: auto # auto, zh-CN, en

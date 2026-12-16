@@ -112,7 +112,7 @@ func (a agentConfig) title(r repository, note string) (string, error) {
 	return title, r.recheck()
 }
 
-func configure(out io.Writer, root string, args []string, asJSON bool) error {
+func (l language) configure(out io.Writer, root string, args []string, asJSON bool) error {
 	if err := checkout(root); err != nil {
 		return err
 	}
@@ -142,7 +142,7 @@ func configure(out io.Writer, root string, args []string, asJSON bool) error {
 	if exists(values["file"]) {
 		fmt.Fprintln(out, values["file"])
 	} else {
-		fmt.Fprintln(out, "Run agent-repos config init to create", values["file"])
+		fmt.Fprintln(out, l.text("Run agent-repos config init to create", "运行 agent-repos config init 创建"), values["file"])
 	}
 	for _, key := range keys {
 		fmt.Fprintf(out, "%-16s %s\n", key, values[key])

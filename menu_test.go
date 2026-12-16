@@ -19,7 +19,7 @@ func TestMenuPreview(t *testing.T) {
 	}
 	write(t, root, "one two", "stage")
 	mustGit(t, root, "add", "one two")
-	got := run(t, root)
+	got := run(t, root, "--lang", "zh-CN")
 	for _, want := range []string{"只读预览", "输出冲突检查提示词", `冲突 "data"`, `已暂存 "one two"`} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %s in %s", want, got)
@@ -45,7 +45,7 @@ func TestRecommendations(t *testing.T) {
 		{repository{Kind: "submodule"}, "details"},
 		{repository{Kind: "root", Branch: "main", Upstream: "origin/main", Ahead: 1, Behind: 1}, "prompt"},
 	} {
-		if got := options([]repository{tc.repo})[0].action; got != tc.want {
+		if got := language("en").options([]repository{tc.repo})[0].action; got != tc.want {
 			t.Errorf("got %s, want %s", got, tc.want)
 		}
 	}
@@ -76,15 +76,15 @@ func TestRefreshRecommendationsAndInitSync(t *testing.T) {
 	if mustGit(t, child, "rev-parse", "HEAD") != latest {
 		t.Fatal("fetch moved worktree")
 	}
-	if got := options(mustDiscover(t, root))[0].action; got != "sync-push" {
+	if got := language("en").options(mustDiscover(t, root))[0].action; got != "sync-push" {
 		t.Fatal(got)
 	}
 	stage(t, root, "data", "pending")
-	if got := options(mustDiscover(t, root))[0].action; got != "sync-commit-push" {
+	if got := language("en").options(mustDiscover(t, root))[0].action; got != "sync-commit-push" {
 		t.Fatal(got)
 	}
 	write(t, child, "data", "dirty")
-	for _, option := range options(mustDiscover(t, root)) {
+	for _, option := range language("en").options(mustDiscover(t, root)) {
 		if strings.HasPrefix(option.action, "sync-") || option.action == "behind" {
 			t.Fatal(option)
 		}
@@ -98,7 +98,7 @@ func TestLocalFirst(t *testing.T) {
 	mustGit(t, d, "clone", src, root)
 	before := mustGit(t, root, "rev-parse", "origin/main")
 	advance(t, src, "remote changed")
-	if got := run(t, root); !strings.Contains(got, "刷新远端") || strings.Contains(got, "↓1") {
+	if got := run(t, root, "--lang", "zh-CN"); !strings.Contains(got, "刷新远端") || strings.Contains(got, "↓1") {
 		t.Fatal(got)
 	}
 	run(t, root, "config", "set", "sync.fetchOnStart", "true")
@@ -106,7 +106,7 @@ func TestLocalFirst(t *testing.T) {
 	if err != nil || prefs["sync.fetchOnStart"] != "true" {
 		t.Fatal(prefs, err)
 	}
-	run(t, root)
+	run(t, root, "--lang", "zh-CN")
 	run(t, root, "--json")
 	if mustGit(t, root, "rev-parse", "origin/main") != before {
 		t.Fatal("preview fetched")

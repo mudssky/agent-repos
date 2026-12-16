@@ -27,7 +27,7 @@ func TestAutoConflictBeforeCommit(t *testing.T) {
 	head := mustGit(t, root, "rev-parse", "HEAD")
 	fakeAgent(t, root, "resolve", `["ours\ntheirs"]`)
 	t.Setenv("WANT_INPUT", "theirs")
-	if got := run(t, root, "auto"); !strings.Contains(got, "手动继续") {
+	if got := run(t, root, "auto", "--lang", "zh-CN"); !strings.Contains(got, "手动继续") {
 		t.Fatal(got)
 	}
 	if got := mustGit(t, root, "show", ":data"); got != "keep\nours\ntheirs\nend" {

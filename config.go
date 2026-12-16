@@ -20,8 +20,9 @@ const localName = "repos.local.yaml"
 //go:embed repos.local.example.yaml
 var localTemplate []byte
 
-var keys = []string{"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt", "sync.fetchOnStart"}
+var keys = []string{"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt", "sync.fetchOnStart", "ui.language"}
 var preferences = map[string][]string{
+	"ui.language":       {"auto", "zh-CN", "en"},
 	"sync.fetchOnStart": {"false", "true"},
 }
 

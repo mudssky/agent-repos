@@ -22,7 +22,7 @@ func main() {
 		if asJSON, _ := cli.PersistentFlags().GetBool("json"); asJSON {
 			_ = json.NewEncoder(os.Stderr).Encode(map[string]string{"error": err.Error()})
 		} else {
-			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(os.Stderr, commandLanguage(cli).diagnostic(err))
 		}
 		os.Exit(1)
 	}
@@ -39,6 +39,16 @@ func command() *cobra.Command {
 	cli.AddCommand(updateCommand())
 	cli.Flags().BoolVar(&noFetch, "no-fetch", false, "skip automatic remote and version checks in the menu")
 	flags := cli.PersistentFlags()
+	flags.String("lang", "", "interface language: auto, zh-CN, en")
+	cli.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		v, _ := cmd.Flags().GetString("lang")
+		if err := validatePref("ui.language", v); err != nil {
+			return fmt.Errorf("--lang: %w", err)
+		}
+		return nil
+	}
+	installHelp(cli)
+	cli.Example = "  agent-repos --no-fetch\n  agent-repos status --json\n  agent-repos config set ui.language zh-CN"
 	flags.StringVarP(&dir, "directory", "C", ".", "workspace root")
 	flags.BoolVar(&asJSON, "json", false, "print machine-readable status")
 	flags.BoolVarP(&verbose, "verbose", "v", false, "show upstream and skipped repositories")
@@ -47,9 +57,10 @@ func command() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		l := commandLanguage(cmd)
 		action := cmd.Name()
 		if action == "config" {
-			return configure(cmd.OutOrStdout(), root, args, asJSON)
+			return l.configure(cmd.OutOrStdout(), root, args, asJSON)
 		}
 		selector := ""
 		if len(args) > 0 {
@@ -102,7 +113,7 @@ func command() *cobra.Command {
 		}
 		if fetch || d.syncFirst {
 			if action == cli.Name() {
-				fmt.Fprint(cmd.ErrOrStderr(), "正在检查远端…\r")
+				fmt.Fprint(cmd.ErrOrStderr(), l.text("Refreshing remotes…\r", "正在检查远端…\r"))
 			}
 			refreshErr := refresh(repos)
 			if action == cli.Name() {
@@ -163,7 +174,7 @@ func command() *cobra.Command {
 		}
 		if verbose {
 			for _, skip := range w.skipped {
-				fmt.Fprintf(cmd.ErrOrStderr(), "skip %s (update=none)\n", skip)
+				fmt.Fprintf(cmd.ErrOrStderr(), l.text("skip %s (update=none)\n", "跳过 %s (update=none)\n"), skip)
 			}
 		}
 		encoder := json.NewEncoder(out)
@@ -181,12 +192,12 @@ func command() *cobra.Command {
 			return encoder.Encode(repos)
 		}
 		if resolve {
-			fmt.Fprintln(out, "已暂存冲突处理结果，请复核后手动继续 Git 操作。")
+			fmt.Fprintln(out, l.text("Resolutions staged. Review and continue Git manually.", "已暂存冲突处理结果，请复核后手动继续 Git 操作。"))
 		}
 		if action == "prompt" {
-			return handoff(out, root, repos, d.note)
+			return l.handoff(out, root, repos, d.note)
 		}
-		return display(out, repos, action == "tree", verbose)
+		return l.display(out, repos, action == "tree", verbose)
 	}
 	cli.RunE = run
 	for _, item := range []struct{ name, desc string }{
@@ -204,6 +215,7 @@ func command() *cobra.Command {
 		sub := &cobra.Command{Use: item.name + " [path|@group]", Short: item.desc, Args: cobra.MaximumNArgs(1), RunE: run}
 		if item.name == "config" {
 			sub.Use = "config [init | set KEY VALUE | unset KEY]"
+			sub.Example = "  agent-repos config init\n  agent-repos config set ui.language zh-CN\n  agent-repos config set model local/glm-5.3-flash"
 			sub.Args = cobra.MaximumNArgs(3)
 		}
 		if item.name == "init" {
@@ -234,9 +246,9 @@ func command() *cobra.Command {
 	return cli
 }
 
-func display(out io.Writer, repos []repository, tree, verbose bool) error {
+func (l language) display(out io.Writer, repos []repository, tree, verbose bool) error {
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "PATH\tSOURCE\tBRANCH\tSTATUS")
+	fmt.Fprintln(table, l.text("PATH\tSOURCE\tBRANCH\tSTATUS", "路径\t来源\t分支\t状态"))
 	printed := map[string]bool{}
 	for _, r := range repos {
 		name := r.Path
@@ -261,18 +273,18 @@ func display(out io.Writer, repos []repository, tree, verbose bool) error {
 			states = append(states, r.Operation)
 		}
 		if r.Missing {
-			states = append(states, "missing")
+			states = append(states, l.text("missing", "缺少检出"))
 		}
 		if r.Conflicts > 0 {
-			states = append(states, fmt.Sprintf("%d conflicts", r.Conflicts))
+			states = append(states, fmt.Sprintf(l.text("%d conflicts", "%d 个冲突"), r.Conflicts))
 		}
 		if r.Changes == 1 {
-			states = append(states, "1 change")
+			states = append(states, l.text("1 change", "1 项改动"))
 		} else if r.Changes > 0 {
-			states = append(states, fmt.Sprintf("%d changes", r.Changes))
+			states = append(states, fmt.Sprintf(l.text("%d changes", "%d 项改动"), r.Changes))
 		}
 		if r.Staged {
-			states = append(states, "staged")
+			states = append(states, l.text("staged", "已暂存"))
 		}
 		if r.Ahead > 0 {
 			states = append(states, fmt.Sprintf("↑%d", r.Ahead))
@@ -281,20 +293,20 @@ func display(out io.Writer, repos []repository, tree, verbose bool) error {
 			states = append(states, fmt.Sprintf("↓%d", r.Behind))
 		}
 		if r.PointerChanged {
-			states = append(states, "snapshot differs")
+			states = append(states, l.text("snapshot differs", "快照差异"))
 		}
 		if r.Kind == "submodule" && r.Target == "" {
-			states = append(states, "pinned")
+			states = append(states, l.text("pinned", "固定版本"))
 		} else if !r.Missing && r.Upstream == "" {
-			states = append(states, "no upstream")
+			states = append(states, l.text("no upstream", "无上游"))
 		}
 		if r.Target == "." {
-			states = append(states, "parent branch required")
+			states = append(states, l.text("parent branch required", "需要父仓分支"))
 		} else if !r.Missing && r.Target != "" && r.Branch != r.Target {
-			states = append(states, "target "+r.Target)
+			states = append(states, l.text("target ", "目标 ")+r.Target)
 		}
 		if len(states) == 0 {
-			states = append(states, "clean")
+			states = append(states, l.text("clean", "干净"))
 		}
 		if verbose && r.Upstream != "" {
 			states = append(states, r.Upstream)

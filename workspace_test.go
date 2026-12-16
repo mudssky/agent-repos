@@ -13,6 +13,9 @@ import (
 func setup(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
+	t.Setenv("LANG", "C")
+	t.Setenv("LC_ALL", "C")
+	t.Setenv("AGENT_REPOS_LANG", "")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_AUTHOR_NAME", "Test")

@@ -192,17 +192,18 @@ func updateCommand() *cobra.Command {
 				return err
 			}
 		}
+		l := commandLanguage(cmd)
 		out := cmd.OutOrStdout()
 		if jsonMode, _ := cmd.Flags().GetBool("json"); jsonMode {
 			return json.NewEncoder(out).Encode(map[string]any{"current": version, "latest": rel.Tag, "updated": install, "available": rel.newer() && !install})
 		}
 		switch {
 		case install:
-			fmt.Fprintf(out, "Updated %s → %s. Previous executable saved as .previous.\n", version, rel.Tag)
+			fmt.Fprintf(out, l.text("Updated %s → %s. Previous executable saved as .previous.\n", "已更新 %s → %s，旧版已保存为 .previous。\n"), version, rel.Tag)
 		case rel.newer():
-			fmt.Fprintf(out, "Update available: %s → %s. Run agent-repos update.\n", version, rel.Tag)
+			fmt.Fprintf(out, l.text("Update available: %s → %s. Run agent-repos update.\n", "发现更新 %s → %s。运行 agent-repos update 安装。\n"), version, rel.Tag)
 		default:
-			fmt.Fprintf(out, "agent-repos %s is up to date.\n", version)
+			fmt.Fprintf(out, l.text("agent-repos %s is up to date.\n", "agent-repos %s 已是最新版本。\n"), version)
 		}
 		return nil
 	}}

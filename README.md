@@ -1,5 +1,7 @@
 # agent-repos
 
+[简体中文](README.zh-CN.md)
+
 A Go CLI for developers and coding agents working across Git repositories.
 
 Keep your workspace root as an ordinary Git repository. Declare independent
@@ -50,6 +52,14 @@ To reproduce the parent's recorded submodule versions, use
 `agent-repos sync --locked` instead of branch sync. This follows the Git
 index recursively through submodules, including staged pins. It skips
 manifest clones and their descendants, and accepts no selector.
+
+## Language
+
+Use `--lang zh-CN` or `--lang en` for one invocation, including help.
+The flag overrides `AGENT_REPOS_LANG`, then the workspace preference
+(`agent-repos config set ui.language zh-CN`). The default `auto`
+uses the system locale. JSON data and Git diagnostics keep their original
+format. UI language does not override the agent's commit instructions.
 
 ## Workspace layout
 

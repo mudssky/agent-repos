@@ -24,7 +24,7 @@ func TestCommitPushAndRecheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := options(w.repos)[0].action; got != "commit-push" {
+	if got := language("en").options(w.repos)[0].action; got != "commit-push" {
 		t.Fatal(got)
 	}
 	stage(t, root, "data", "second")
