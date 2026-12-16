@@ -18,17 +18,18 @@ import (
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
-// ScriptEntry describes a single named script discovered in a repository's repos.yaml.
+// ScriptEntry describes a single named script discovered in a repository's manifest or ecosystem config.
 type ScriptEntry struct {
-	Name     string   `json:"name"`
-	Repo     string   `json:"repo"`
-	Mode     string   `json:"mode"` // shell or argv
-	Command  []string `json:"command,omitempty"`
-	Shell    string   `json:"shell,omitempty"`
-	Desc     string   `json:"desc,omitempty"`
-	Scope    []string `json:"scope,omitempty"`
-	Timeout  string   `json:"timeout,omitempty"`
-	FailFast bool     `json:"failFast,omitempty"`
+	Name        string   `json:"name"`
+	Repo        string   `json:"repo"`
+	Mode        string   `json:"mode"` // shell or argv
+	Command     []string `json:"command,omitempty"`
+	Shell       string   `json:"shell,omitempty"`
+	Desc        string   `json:"desc,omitempty"`
+	Scope       []string `json:"scope,omitempty"`
+	Timeout     string   `json:"timeout,omitempty"`
+	FailFast    bool     `json:"failFast,omitempty"`
+	Concurrency int      `json:"concurrency,omitempty"`
 }
 
 // RunDryRunTarget describes one target repository in `run --dry-run`.
@@ -106,14 +107,15 @@ func ListScriptsInRepos(ctx context.Context, repos []workspace.Repository, local
 		for _, name := range names {
 			s := scripts[name]
 			e := ScriptEntry{
-				Name:     name,
-				Repo:     r.Path,
-				Mode:     scriptMode(s),
-				Command:  append([]string(nil), s.Args...),
-				Shell:    s.Shell,
-				Desc:     s.Desc,
-				Scope:    append([]string(nil), s.Scope...),
-				FailFast: s.FailFast,
+				Name:        name,
+				Repo:        r.Path,
+				Mode:        scriptMode(s),
+				Command:     append([]string(nil), s.Args...),
+				Shell:       s.Shell,
+				Desc:        s.Desc,
+				Scope:       append([]string(nil), s.Scope...),
+				FailFast:    s.FailFast,
+				Concurrency: s.Concurrency,
 			}
 			if s.Timeout > 0 {
 				e.Timeout = s.Timeout.String()
@@ -169,6 +171,7 @@ type RunRequest struct {
 	AsJSON            bool
 	LocalLimit        int
 	ExecLimit         int
+	ConcurrencySet    bool
 	Timeout           time.Duration
 	TimeoutSet        bool
 	FailFast          bool
@@ -265,6 +268,15 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 	var tasks []RepoExecTask
 	var dryTargets []RunDryRunTarget
 	definedCount := 0
+	effectiveConcurrency := req.ExecLimit
+	applyScriptConcurrency := func(limit int) {
+		if req.ConcurrencySet || limit <= 0 {
+			return
+		}
+		if effectiveConcurrency <= 0 || limit < effectiveConcurrency {
+			effectiveConcurrency = limit
+		}
+	}
 
 	if !isMulti {
 		targetRepo := req.Workspace.Repos[0]
@@ -275,6 +287,7 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 		} else if !hasRootSpec {
 			return fmt.Errorf("script %q not found in %s, package.json, or pyproject.toml; run 'agent-repos run -l' to list scripts or use '-r' for child repositories", req.ScriptName, manifest.ManifestName)
 		}
+		applyScriptConcurrency(spec.Concurrency)
 		resolved := resolveScriptCommand(spec, req.ExtraArgs)
 		tasks = []RepoExecTask{{Repo: targetRepo, Command: resolved}}
 		dryTargets = []RunDryRunTarget{{
@@ -326,6 +339,7 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 				continue
 			}
 			definedCount++
+			applyScriptConcurrency(spec.Concurrency)
 			resolved := resolveScriptCommand(spec, req.ExtraArgs)
 			tasks = append(tasks, RepoExecTask{Repo: r, Command: resolved})
 			dryTargets = append(dryTargets, RunDryRunTarget{
@@ -348,7 +362,7 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 		plan := RunDryRunPlan{
 			Script:      req.ScriptName,
 			Recursive:   isMulti,
-			Concurrency: req.ExecLimit,
+			Concurrency: effectiveConcurrency,
 			Timeout:     timeout.String(),
 			FailFast:    failFast,
 			Targets:     dryTargets,
@@ -374,7 +388,7 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 	}
 
 	rep, execErr := RunExecTasks(ctx, tasks, ExecOptions{
-		Concurrency: req.ExecLimit,
+		Concurrency: effectiveConcurrency,
 		Timeout:     timeout,
 		FailFast:    failFast,
 		Stream:      req.Stream,

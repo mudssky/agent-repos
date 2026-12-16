@@ -96,11 +96,12 @@ func parseJSONScriptSpec(raw json.RawMessage) (ScriptSpec, error) {
 		return spec, nil
 	case '{':
 		var obj struct {
-			Desc     string          `json:"desc"`
-			Cmd      json.RawMessage `json:"cmd"`
-			Scope    []string        `json:"scope"`
-			Timeout  string          `json:"timeout"`
-			FailFast bool            `json:"failFast"`
+			Desc        string          `json:"desc"`
+			Cmd         json.RawMessage `json:"cmd"`
+			Scope       []string        `json:"scope"`
+			Timeout     string          `json:"timeout"`
+			FailFast    bool            `json:"failFast"`
+			Concurrency int             `json:"concurrency"`
 		}
 		if err := json.Unmarshal(raw, &obj); err != nil {
 			return spec, err
@@ -108,6 +109,10 @@ func parseJSONScriptSpec(raw json.RawMessage) (ScriptSpec, error) {
 		spec.Desc = strings.TrimSpace(obj.Desc)
 		spec.Scope = obj.Scope
 		spec.FailFast = obj.FailFast
+		if obj.Concurrency < 0 || obj.Concurrency > 32 {
+			return spec, fmt.Errorf("invalid script concurrency %d (expected 1-32)", obj.Concurrency)
+		}
+		spec.Concurrency = obj.Concurrency
 		if obj.Timeout != "" {
 			d, err := time.ParseDuration(obj.Timeout)
 			if err != nil || d < 0 {

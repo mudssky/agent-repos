@@ -22,6 +22,7 @@ commands:
   workspace: "输出 VS Code 多根工作区配置"
   root: "输出当前解析到的父工作区根目录（加 --top 跳至最外层总工作区）"
   skill: "查看、打印或安装内置的 agent-repos Skill（支持 zh-CN / en）"
+  hooks: "查看、激活或执行 worktree 友好的 Git Hook（.githooks/ 或清单 hooks:）"
   prompt: "生成供 Agent 只读检查的提示词"
   update: "检查或安装 GitHub 最新稳定版"
   completion: "为指定 Shell 生成自动补全脚本"
@@ -220,6 +221,13 @@ messages:
   skill.install_unchanged: "Skill (%s) 已是最新：%s\n"
   skill.install_done: "Skill (%s) -> %s（%s）\n"
   skill.claude_linked: "  + 已为 Claude Code 创建软链：%s\n"
+
+  hooks.state.none: "未配置"
+  hooks.state.active: "已激活"
+  hooks.state.inactive: "未激活"
+  hooks.install_header: "Git Hook 安装结果："
+  hooks.install_dry_run_header: "预演 · Git Hook 安装："
+  hooks.run_failed: "Hook %q 执行失败。\n"
 
   add.dry_run_header: "预演 · 添加仓库 %s (%s)\n"
   add.done_header: "已添加仓库 %s (%s)\n"

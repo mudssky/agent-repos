@@ -1,0 +1,31 @@
+{
+  "id": "git-hooks-management",
+  "name": "git-hooks-management",
+  "title": "轻量多仓 Git Hook 管理（repos hooks install / run / status）",
+  "description": "面向多仓、git worktree 与纯 Go/Python/Rust 等无 Node 工具链仓库，提供轻量化的 repos hooks 子命令：自动识别仓内 .githooks/ 并配置 core.hooksPath（worktree 零安装继承），支持在 agent-repos.yaml / .agent-repos.yaml 中声明式配置 hooks（含 staged glob 过滤），同时尊重已有 .husky / lefthook.yml 不冲突。",
+  "status": "completed",
+  "dev_type": "feature",
+  "scope": "git-hooks",
+  "package": null,
+  "priority": "P1",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": "2026-12-16",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "internal/manifest/manifest.go",
+    "internal/ops/exec.go",
+    "internal/ops/doctor.go",
+    "internal/cli/cli.go"
+  ],
+  "notes": "优先级高于 12-16-isolated-workspace-views；旨在替代纯 Go/Python/worktree 场景下笨重的 Husky + lint-staged。",
+  "meta": {}
+}

@@ -236,6 +236,19 @@ func RunDoctor(ctx context.Context, root string, localLimit int) DoctorReport {
 					Summary: fmt.Sprintf("all %d discovered repositories are healthy", len(w.Repos)),
 				})
 			}
+			// Report repositories with inactive .githooks/ or declarative manifest hooks.
+			for _, r := range w.Repos {
+				if r.Missing {
+					continue
+				}
+				if hst := InspectRepoHooksContext(ctx, r); hst.NeedsInstall {
+					rep.add(DoctorCheck{
+						Category: "hooks", Status: "warn", Path: r.Path,
+						Summary: fmt.Sprintf("%s hooks are configured but not activated", hst.Provider),
+						Hint:    "run 'agent-repos hooks install' to activate hooks (worktree-safe)",
+					})
+				}
+			}
 			// Report unmanaged local Git repositories under root that are not declared in agent-repos.yaml/.gitmodules/discover.
 			if unmanaged, uerr := ScanUnmanagedRepos(root); uerr == nil {
 				for _, u := range unmanaged {

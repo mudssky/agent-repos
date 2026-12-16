@@ -93,6 +93,23 @@ func NewCommand() *cobra.Command {
 		if action == "config" && configGlobal {
 			return config.Configure(l, cmd.OutOrStdout(), "", args, asJSON, true)
 		}
+		if action == "hooks" {
+			localLimit, err := gitx.ResolveConcurrency(concurrency, cmd.Flags().Changed("concurrency"), gitx.DefaultLocalConcurrency())
+			if err != nil {
+				return err
+			}
+			return executeHooksCommand(l, cmd, args, hooksCLIConfig{
+				dir:        dir,
+				dirSet:     cmd.Root().PersistentFlags().Changed("directory"),
+				top:        topWorkspace,
+				force:      skillForce,
+				dryRun:     runDryRun,
+				asJSON:     asJSON,
+				timeout:    execTimeout,
+				localLimit: localLimit,
+				rf:         rf,
+			})
+		}
 		if action == "skill" {
 			sub := "status"
 			if len(args) > 0 {
@@ -371,7 +388,7 @@ func NewCommand() *cobra.Command {
 			return ops.RenderCatalogOutput(l, out, doc, catalogWrite, asJSON)
 		}
 		if action == "run" {
-			execLimit, err := gitx.ResolveConcurrency(concurrency, concurrencyChanged, gitx.DefaultExecConcurrency())
+			execLimit, err := gitx.ResolveConcurrency(concurrency, concurrencyChanged, config.ExecConcurrency(root))
 			if err != nil {
 				return err
 			}
@@ -408,6 +425,7 @@ func NewCommand() *cobra.Command {
 				AsJSON:            asJSON,
 				LocalLimit:        localLimit,
 				ExecLimit:         execLimit,
+				ConcurrencySet:    concurrencyChanged,
 				Timeout:           execTimeout,
 				TimeoutSet:        cmd.Flags().Changed("timeout"),
 				FailFast:          failFast,
@@ -500,7 +518,7 @@ func NewCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			execLimit, err := gitx.ResolveConcurrency(concurrency, concurrencyChanged, gitx.DefaultExecConcurrency())
+			execLimit, err := gitx.ResolveConcurrency(concurrency, concurrencyChanged, config.ExecConcurrency(root))
 			if err != nil {
 				return err
 			}
@@ -785,6 +803,7 @@ func NewCommand() *cobra.Command {
 		{"workspace", "Print a VS Code workspace file for the workspace root"},
 		{"root", "Print the resolved enclosing workspace root directory (use --top for outermost)"},
 		{"skill", "Inspect, print, or install the bundled agent-repos skill (en / zh-CN)"},
+		{"hooks", "Inspect, install, or run worktree-safe Git hooks (.githooks/ or manifest hooks:)"},
 		{"prompt", "Print a read-only handoff for a coding agent"},
 	} {
 		sub := &cobra.Command{Use: item.name + " [path|@group ...]", Aliases: aliases[item.name], Short: item.desc, Args: cobra.ArbitraryArgs, RunE: run}
@@ -832,6 +851,13 @@ func NewCommand() *cobra.Command {
 			sub.Flags().StringVar(&skillDir, "dir", "", "install into a custom skills base directory instead of workspace or global")
 			sub.Flags().BoolVar(&skillForce, "force", false, "replace an existing symlinked skill directory with an installed copy")
 			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview skill installation without writing files")
+		}
+		if item.name == "hooks" {
+			sub.Use = "hooks [status | install | run <stage>] [path|@group ...]"
+			sub.Example = "  agent-repos hooks\n  agent-repos hooks install\n  agent-repos hooks install @tools --dry-run\n  agent-repos hooks run pre-commit"
+			sub.Flags().BoolVar(&skillForce, "force", false, "overwrite existing unmanaged hooks or external hook managers")
+			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview hook installation or step execution without writing/running")
+			sub.Flags().DurationVar(&execTimeout, "timeout", ops.DefaultExecTimeout, "per-step hook timeout (0 disables timeout)")
 		}
 		if item.name == "adopt" {
 			sub.Use = "adopt [path ...]"

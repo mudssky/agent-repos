@@ -1,0 +1,30 @@
+{
+  "id": "exec-resume-progress-and-logging",
+  "name": "exec-resume-progress-and-logging",
+  "title": "多仓长任务中断续跑（Checkpoint/Resume）、智能进度展示与双层日志体系",
+  "description": "解决多仓批量运行重型命令（如 repos run -r qa / exec）在串行或低并发下的三大工程体验问题：1) 失败、Ctrl+C、OOM Kill 或断电中断后的断点续跑（--resume / --retry-failed）；2) 实时展示当前执行的仓库与命令、慢任务延迟出现进度条（TTY 自适应）；3) CLI 自身诊断日志与逐仓命令落盘日志的双层最佳实践。",
+  "status": "planning",
+  "dev_type": "feature",
+  "scope": "exec-dx",
+  "package": null,
+  "priority": "P1",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "internal/ops/exec.go",
+    "internal/ops/run.go",
+    "internal/cli/cli.go"
+  ],
+  "notes": "待压缩后逐项讨论确认具体交互细节、日志目录归属（对齐 project-standards cli-runtime-directories.md）与检查点过期策略。",
+  "meta": {}
+}

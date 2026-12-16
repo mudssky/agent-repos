@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -25,6 +26,7 @@ const (
 	// HiddenManifestName is the optional hidden manifest filename for leaf repositories
 	// that declare metadata (desc, tags, scripts) without cluttering the project root.
 	HiddenManifestName = ".agent-repos.yaml"
+	yamlTagStr         = "!!str"
 )
 
 // ResolvePath returns the existing manifest path in dir, preferring agent-repos.yaml
@@ -64,14 +66,142 @@ type Declaration struct {
 	Tags     []string `yaml:"tags,omitempty"`
 }
 
-// ScriptSpec describes a named script declared under scripts in repos.yaml.
+// ScriptSpec describes a named script declared under scripts in agent-repos.yaml.
 type ScriptSpec struct {
-	Desc     string
-	Shell    string
-	Args     []string
-	Scope    []string
-	Timeout  time.Duration
-	FailFast bool
+	Desc        string
+	Shell       string
+	Args        []string
+	Scope       []string
+	Timeout     time.Duration
+	FailFast    bool
+	Concurrency int
+}
+
+// HookStep describes a single command step executed for a Git hook stage (e.g. pre-commit, pre-push).
+type HookStep struct {
+	Name    string
+	Shell   string
+	Args    []string
+	Globs   []string
+	Staged  bool
+	Timeout time.Duration
+}
+
+// UnmarshalYAML parses string, argv array, or structured mapping forms of a hook step.
+func (h *HookStep) UnmarshalYAML(value *yaml.Node) error {
+	switch value.Kind {
+	case yaml.ScalarNode:
+		if value.Tag != yamlTagStr || strings.TrimSpace(value.Value) == "" {
+			return errors.New("hook step must be a non-empty string, string array, or mapping")
+		}
+		h.Shell = value.Value
+		return nil
+	case yaml.SequenceNode:
+		args, err := decodeStringSeq(value, "hook command array")
+		if err != nil {
+			return err
+		}
+		h.Args = args
+		return nil
+	case yaml.MappingNode:
+		return h.unmarshalMapping(value)
+	default:
+		return errors.New("hook step must be a string, string array, or mapping")
+	}
+}
+
+func decodeStringSeq(node *yaml.Node, label string) ([]string, error) {
+	if node.Kind != yaml.SequenceNode {
+		return nil, fmt.Errorf("%s must be a string array", label)
+	}
+	args := make([]string, 0, len(node.Content))
+	for _, item := range node.Content {
+		if item.Kind != yaml.ScalarNode || item.Tag != yamlTagStr || strings.TrimSpace(item.Value) == "" {
+			return nil, fmt.Errorf("%s entries must be non-empty strings", label)
+		}
+		args = append(args, item.Value)
+	}
+	if len(args) == 0 {
+		return nil, fmt.Errorf("%s cannot be empty", label)
+	}
+	return args, nil
+}
+
+func (h *HookStep) unmarshalMapping(value *yaml.Node) error {
+	seen := map[string]bool{}
+	for i := 0; i < len(value.Content); i += 2 {
+		k, v := value.Content[i].Value, value.Content[i+1]
+		if seen[k] {
+			return fmt.Errorf("duplicate hook field %q", k)
+		}
+		seen[k] = true
+		if err := h.unmarshalField(k, v); err != nil {
+			return err
+		}
+	}
+	if h.Shell == "" && len(h.Args) == 0 {
+		return errors.New("hook mapping requires cmd")
+	}
+	return nil
+}
+
+func (h *HookStep) unmarshalField(k string, v *yaml.Node) error {
+	switch k {
+	case "name":
+		if v.Kind != yaml.ScalarNode || v.Tag != yamlTagStr {
+			return errors.New("hook name must be a string")
+		}
+		h.Name = strings.TrimSpace(v.Value)
+	case "cmd":
+		return h.unmarshalCmd(v)
+	case "glob":
+		if v.Kind != yaml.ScalarNode || v.Tag != yamlTagStr || strings.TrimSpace(v.Value) == "" {
+			return errors.New("hook glob must be a non-empty string")
+		}
+		h.Globs = append(h.Globs, strings.TrimSpace(v.Value))
+	case "globs":
+		globs, err := decodeStringSeq(v, "hook globs")
+		if err != nil {
+			return err
+		}
+		h.Globs = append(h.Globs, globs...)
+	case "staged":
+		if v.Kind != yaml.ScalarNode || v.Tag != "!!bool" {
+			return errors.New("hook staged must be a boolean")
+		}
+		h.Staged = v.Value == "true"
+	case "timeout":
+		if v.Kind != yaml.ScalarNode || v.Tag != yamlTagStr {
+			return errors.New("hook timeout must be a duration string")
+		}
+		d, err := time.ParseDuration(v.Value)
+		if err != nil || d < 0 {
+			return fmt.Errorf("invalid hook timeout %q", v.Value)
+		}
+		h.Timeout = d
+	default:
+		return fmt.Errorf("unknown hook field %q", k)
+	}
+	return nil
+}
+
+func (h *HookStep) unmarshalCmd(v *yaml.Node) error {
+	switch v.Kind {
+	case yaml.ScalarNode:
+		if v.Tag != yamlTagStr || strings.TrimSpace(v.Value) == "" {
+			return errors.New("hook cmd must be a non-empty string or string array")
+		}
+		h.Shell = v.Value
+	case yaml.SequenceNode:
+		args, err := decodeStringSeq(v, "hook cmd array")
+		if err != nil {
+			return err
+		}
+		h.Args = args
+	default:
+		return errors.New("hook cmd must be a string or string array")
+	}
+	return nil
 }
 
 // UnmarshalYAML parses string, argv array, or structured mapping forms of a script declaration.
@@ -154,6 +284,15 @@ func (s *ScriptSpec) UnmarshalYAML(value *yaml.Node) error {
 					return errors.New("script failFast must be a boolean")
 				}
 				s.FailFast = v.Value == "true"
+			case "concurrency":
+				if v.Kind != yaml.ScalarNode || v.Tag != "!!int" {
+					return errors.New("script concurrency must be an integer between 1 and 32")
+				}
+				n, err := strconv.Atoi(v.Value)
+				if err != nil || n < 1 || n > 32 {
+					return fmt.Errorf("invalid script concurrency %q (expected 1-32)", v.Value)
+				}
+				s.Concurrency = n
 			default:
 				return fmt.Errorf("unknown script field %q", k)
 			}
@@ -180,6 +319,7 @@ type Manifest struct {
 	Repos    map[string]Declaration `yaml:"repos"`
 	Groups   map[string][]string    `yaml:"groups"`
 	Scripts  map[string]ScriptSpec  `yaml:"scripts"`
+	Hooks    map[string][]HookStep  `yaml:"hooks,omitempty"`
 }
 
 // Child represents a resolved direct child repository (from manifest repos, .gitmodules, or discover).
@@ -455,7 +595,27 @@ func Load(dir string) (Manifest, error) {
 			return m, fmt.Errorf("%s: invalid script name %q", file, name)
 		}
 	}
+	for stage, steps := range m.Hooks {
+		if err := validateHookStage(stage, steps); err != nil {
+			return m, fmt.Errorf("%s: %w", file, err)
+		}
+	}
 	return m, nil
+}
+
+func validateHookStage(stage string, steps []HookStep) error {
+	if strings.TrimSpace(stage) == "" || strings.ContainsAny(stage, "/\\") || stage == "." || stage == ".." ||
+		strings.IndexFunc(stage, unicode.IsSpace) >= 0 || strings.IndexFunc(stage, unicode.IsControl) >= 0 {
+		return fmt.Errorf("invalid hook stage %q", stage)
+	}
+	for _, step := range steps {
+		for _, g := range step.Globs {
+			if _, err := path.Match(g, ""); err != nil {
+				return fmt.Errorf("hook %q invalid glob %q: %w", stage, g, err)
+			}
+		}
+	}
+	return nil
 }
 
 // CheckPath validates that rel is a safe local checkout path under dir.

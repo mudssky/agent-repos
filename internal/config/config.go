@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -28,7 +29,7 @@ const LocalName = "agent-repos.local.yaml"
 var localTemplate []byte
 
 // Keys lists all supported configuration keys for config get/set/unset.
-var Keys = []string{"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt", "sync.fetchOnStart", "ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns"}
+var Keys = []string{"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt", "sync.fetchOnStart", "exec.concurrency", "ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns"}
 
 // Preferences maps enum preference keys to their allowed values (first value is default).
 var Preferences = map[string][]string{
@@ -44,10 +45,34 @@ func ValidatePref(key, value string) error {
 	if key == "ui.columns" {
 		return manifest.ValidateColumns(value)
 	}
+	if key == "exec.concurrency" {
+		v := strings.TrimSpace(value)
+		if v == "" || v == "auto" {
+			return nil
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 32 {
+			return fmt.Errorf("%s: expected auto or integer between 1 and 32", key)
+		}
+		return nil
+	}
 	if allowed, ok := Preferences[key]; ok && value != "" && !slices.Contains(allowed, value) {
 		return fmt.Errorf("%s: expected %s", key, strings.Join(allowed, ", "))
 	}
 	return nil
+}
+
+// ExecConcurrency returns the configured default concurrency for `exec` and `run -r`,
+// falling back to gitx.DefaultExecConcurrency() when unset or set to "auto".
+func ExecConcurrency(root string) int {
+	if values, err := Settings(root); err == nil {
+		if raw := strings.TrimSpace(values["exec.concurrency"]); raw != "" && raw != "auto" {
+			if n, err := strconv.Atoi(raw); err == nil && n >= 1 && n <= 32 {
+				return n
+			}
+		}
+	}
+	return gitx.DefaultExecConcurrency()
 }
 
 // GlobalConfigPath resolves the user-level global configuration file path.
@@ -265,7 +290,7 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 	sections := map[string]bool{}
 	for i := 0; i < len(fields); i += 2 {
 		key, value := fields[i].Value, fields[i+1]
-		if key == "sync" || key == "ui" {
+		if key == "sync" || key == "exec" || key == "ui" {
 			if sections[key] || value.Kind != yaml.MappingNode {
 				return nil, nil, fmt.Errorf("%s: expected one %s mapping", file, key)
 			}
@@ -273,7 +298,7 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 			for j := 0; j < len(value.Content); j += 2 {
 				k, v := key+"."+value.Content[j].Value, value.Content[j+1]
 				_, known := Preferences[k]
-				if k == "ui.columns" {
+				if k == "ui.columns" || k == "exec.concurrency" {
 					known = true
 				}
 				if _, seen := values[k]; seen || !known || v.Kind != yaml.ScalarNode {
@@ -341,7 +366,7 @@ func Settings(root string) (map[string]string, error) {
 		return nil, err
 	}
 	for _, key := range Keys {
-		if key == "ui.columns" {
+		if key == "ui.columns" || key == "exec.concurrency" {
 			if !localExists && globalExists && globalValues[key] != "" {
 				values[key] = globalValues[key]
 			}

@@ -100,6 +100,13 @@ func parseTOMLScriptSpec(raw any) (ScriptSpec, error) {
 		} else if ff, ok := v["fail_fast"].(bool); ok {
 			spec.FailFast = ff
 		}
+		if rawC, exists := v["concurrency"]; exists {
+			ci, ok := rawC.(int64)
+			if !ok || ci < 1 || ci > 32 {
+				return spec, fmt.Errorf("invalid script concurrency %v (expected 1-32)", rawC)
+			}
+			spec.Concurrency = int(ci)
+		}
 		if ts, ok := v["timeout"].(string); ok && strings.TrimSpace(ts) != "" {
 			d, err := time.ParseDuration(ts)
 			if err != nil || d < 0 {
