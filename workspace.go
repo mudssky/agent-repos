@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -43,9 +44,157 @@ type workspace struct {
 }
 
 func discover(root string, init bool) (*workspace, error) {
+	return discoverWithConcurrency(context.Background(), root, init, defaultLocalConcurrency())
+}
+
+func discoverWithConcurrency(ctx context.Context, root string, init bool, limit int) (*workspace, error) {
 	w := &workspace{groups: map[string][]string{}}
-	err := w.visit(repository{Path: ".", Kind: "root", dir: root}, init, 0)
+	if init || limit <= 1 {
+		if err := ctx.Err(); err != nil {
+			return w, err
+		}
+		err := w.visit(repository{Path: ".", Kind: "root", dir: root}, init, 0)
+		return w, err
+	}
+	err := w.discoverConcurrent(ctx, root, limit)
 	return w, err
+}
+
+type scanEntry struct {
+	skippedPath string
+	node        *scanNode
+}
+
+type scanNode struct {
+	repo     repository
+	pin      string
+	isSubmod bool
+	depth    int
+	groups   map[string][]string
+	entries  []scanEntry
+}
+
+func (w *workspace) discoverConcurrent(ctx context.Context, root string, limit int) error {
+	rootNode := &scanNode{
+		repo:  repository{Path: ".", Kind: "root", dir: root},
+		depth: 0,
+	}
+	frontier := []*scanNode{rootNode}
+	total := 1
+
+	for len(frontier) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, errs := runBounded(ctx, len(frontier), limit, func(ctx context.Context, idx int) (struct{}, error) {
+			node := frontier[idx]
+			if node.depth > 16 {
+				return struct{}{}, errors.New("workspace exceeds recursion limit (16 levels, 1024 repositories)")
+			}
+			if err := node.repo.inspect(); err != nil {
+				return struct{}{}, err
+			}
+			if node.isSubmod {
+				node.repo.PointerChanged = node.pin != node.repo.Head
+			}
+			m, err := loadManifest(node.repo.dir)
+			if err != nil {
+				return struct{}{}, err
+			}
+			children, err := m.children(node.repo.dir)
+			if err != nil {
+				return struct{}{}, fmt.Errorf("%s: %w", node.repo.Path, err)
+			}
+			groups := map[string][]string{}
+			for name, patterns := range m.Groups {
+				group := path.Join(node.repo.Path, name)
+				if name == "" || path.Base(name) != name || name == ".." || name == "." {
+					return struct{}{}, fmt.Errorf("invalid group name %q", name)
+				}
+				for _, pattern := range patterns {
+					if _, err := path.Match(pattern, ""); err != nil || !filepath.IsLocal(pattern) || path.Clean(pattern) != pattern {
+						return struct{}{}, fmt.Errorf("invalid group pattern %q", pattern)
+					}
+					groups[group] = append(groups[group], path.Join(node.repo.Path, pattern))
+				}
+			}
+			node.groups = groups
+			for _, c := range children {
+				sub := repository{Path: path.Join(node.repo.Path, c.path), dir: filepath.Join(node.repo.dir, c.path), Kind: "clone", Target: c.branch, url: c.url}
+				if c.skip {
+					node.entries = append(node.entries, scanEntry{skippedPath: sub.Path})
+					continue
+				}
+				if slices.Contains(node.repo.ConflictFiles, c.path) {
+					continue
+				}
+				pin, err := indexPin(node.repo.dir, c)
+				if err != nil {
+					return struct{}{}, err
+				}
+				if c.module != "" {
+					sub.Kind = "submodule"
+					sub.parent, sub.rel = node.repo.Path, c.path
+					if c.branch == "." && node.repo.Branch != "(detached)" {
+						sub.Target = node.repo.Branch
+					}
+				}
+				if !exists(filepath.Join(sub.dir, ".git")) {
+					sub.Missing = true
+					node.entries = append(node.entries, scanEntry{node: &scanNode{repo: sub, depth: node.depth + 1}})
+					continue
+				}
+				node.entries = append(node.entries, scanEntry{node: &scanNode{
+					repo:     sub,
+					pin:      pin,
+					isSubmod: c.module != "",
+					depth:    node.depth + 1,
+				}})
+			}
+			return struct{}{}, nil
+		})
+		for _, err := range errs {
+			if err != nil {
+				return err
+			}
+		}
+		var next []*scanNode
+		for _, node := range frontier {
+			for _, entry := range node.entries {
+				if entry.node == nil {
+					continue
+				}
+				total++
+				if total > 1024 {
+					return errors.New("workspace exceeds 1024 repositories")
+				}
+				if !entry.node.repo.Missing {
+					next = append(next, entry.node)
+				}
+			}
+		}
+		frontier = next
+	}
+
+	// Flatten in strict DFS pre-order so repos, groups, and skipped match serial discovery identically.
+	var flatten func(node *scanNode)
+	flatten = func(node *scanNode) {
+		for k, v := range node.groups {
+			w.groups[k] = append(w.groups[k], v...)
+		}
+		w.repos = append(w.repos, node.repo)
+		for _, entry := range node.entries {
+			if entry.skippedPath != "" {
+				w.skipped = append(w.skipped, entry.skippedPath)
+				continue
+			}
+			if entry.node != nil {
+				flatten(entry.node)
+			}
+		}
+	}
+	flatten(rootNode)
+	return nil
 }
 
 func (w *workspace) visit(r repository, init bool, depth int) error {

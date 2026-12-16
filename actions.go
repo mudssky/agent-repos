@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,6 +13,7 @@ type delivery struct {
 	note                                string
 	message                             string
 	push, snapshot, syncFirst, pushOnly bool
+	netConcurrency                      int
 }
 
 type change struct {
@@ -165,7 +167,11 @@ func (d delivery) executeWithReport(repos []repository) (executionReport, error)
 		}
 	}
 	if d.syncFirst {
-		syncRep, err := syncBehindWithReport(repos)
+		netLimit := d.netConcurrency
+		if netLimit <= 0 {
+			netLimit = defaultNetworkConcurrency()
+		}
+		syncRep, err := syncBehindWithOptions(context.Background(), repos, netLimit)
 		for _, res := range syncRep.Results {
 			if res.Status != "skipped" {
 				report.Results = append(report.Results, res)

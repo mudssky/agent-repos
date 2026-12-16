@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sync"
 	"time"
 )
 
@@ -42,40 +41,44 @@ func (r repository) blocker() string {
 // Inspect both the detached checkout and the intended branch. An unpublished
 // commit on either one must not be lost when resuming branch-based development.
 func (r repository) plan() (string, error) {
+	return r.planContext(context.Background())
+}
+
+func (r repository) planContext(ctx context.Context) (string, error) {
 	branch := r.Branch
 	if r.detachedModule() {
 		branch = r.Target
 	}
 	upstream := "refs/remotes/origin/" + branch
 	ref := "refs/heads/" + branch + ":" + upstream
-	if _, err := git(r.dir, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", ref); err != nil {
+	if _, err := gitContext(ctx, r.dir, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", ref); err != nil {
 		return "", err
 	}
-	target, err := git(r.dir, "rev-parse", "--verify", upstream+"^{commit}")
+	target, err := gitContext(ctx, r.dir, "rev-parse", "--verify", upstream+"^{commit}")
 	if err != nil {
 		return "", err
 	}
 	if r.detachedModule() {
-		if _, err := git(r.dir, "merge-base", "--is-ancestor", r.Head, target); err != nil {
+		if _, err := gitContext(ctx, r.dir, "merge-base", "--is-ancestor", r.Head, target); err != nil {
 			return "", errors.New("detached HEAD has unpublished or unrelated commits")
 		}
 		local := "refs/heads/" + branch
-		current, err := git(r.dir, "for-each-ref", "--format=%(refname)", "--count=1", local)
+		current, err := gitContext(ctx, r.dir, "for-each-ref", "--format=%(refname)", "--count=1", local)
 		if err != nil {
 			return "", err
 		}
 		if current == local {
-			if _, err := git(r.dir, "merge-base", "--is-ancestor", local, target); err != nil {
+			if _, err := gitContext(ctx, r.dir, "merge-base", "--is-ancestor", local, target); err != nil {
 				return "", errors.New("configured branch has unpublished commits")
 			}
-			tracking, err := git(r.dir, "for-each-ref", "--format=%(upstream)", "--count=1", local)
+			tracking, err := gitContext(ctx, r.dir, "for-each-ref", "--format=%(upstream)", "--count=1", local)
 			if err != nil || tracking != upstream {
 				return "", errors.New("configured branch must track origin/" + branch)
 			}
 		}
 		return target, nil
 	}
-	base, err := git(r.dir, "merge-base", r.Head, target)
+	base, err := gitContext(ctx, r.dir, "merge-base", r.Head, target)
 	switch {
 	case err != nil:
 		return "", errors.New("unrelated history")
@@ -95,15 +98,21 @@ func syncRepos(repos []repository) error {
 }
 
 func syncReposWithReport(repos []repository) (executionReport, error) {
+	return syncReposWithOptions(context.Background(), repos, defaultNetworkConcurrency())
+}
+
+func syncReposWithOptions(ctx context.Context, repos []repository, netLimit int) (executionReport, error) {
 	report := executionReport{Action: "sync", Results: []repoResult{}}
-	var problems []error
 	targets := map[string]string{}
 	failedPreflight := map[string]string{}
 	skipped := map[string]bool{}
-	for _, r := range repos {
+	planErrs := make([]error, len(repos))
+
+	var planIndices []int
+	for i, r := range repos {
 		if why := r.blocker(); why != "" {
 			failedPreflight[r.Path] = why
-			problems = append(problems, fmt.Errorf("%s: %s", r.Path, why))
+			planErrs[i] = fmt.Errorf("%s: %s", r.Path, why)
 			continue
 		}
 		// Without a configured branch, a submodule follows the parent's pin.
@@ -111,16 +120,30 @@ func syncReposWithReport(repos []repository) (executionReport, error) {
 			skipped[r.Path] = true
 			continue
 		}
-		target, err := r.plan()
-		if err != nil {
-			failedPreflight[r.Path] = err.Error()
-			problems = append(problems, fmt.Errorf("%s: %w", r.Path, err))
+		planIndices = append(planIndices, i)
+	}
+
+	fetchedTargets, fetchErrs := runBounded(ctx, len(planIndices), netLimit, func(ctx context.Context, k int) (string, error) {
+		return repos[planIndices[k]].planContext(ctx)
+	})
+	for k, idx := range planIndices {
+		r := repos[idx]
+		if fetchErrs[k] != nil {
+			failedPreflight[r.Path] = fetchErrs[k].Error()
+			planErrs[idx] = fmt.Errorf("%s: %w", r.Path, fetchErrs[k])
 			continue
 		}
-		if target != "" {
-			targets[r.Path] = target
+		if fetchedTargets[k] != "" {
+			targets[r.Path] = fetchedTargets[k]
 		} else {
 			skipped[r.Path] = true
+		}
+	}
+
+	var problems []error
+	for _, err := range planErrs {
+		if err != nil {
+			problems = append(problems, err)
 		}
 	}
 	if err := errors.Join(problems...); err != nil {
@@ -275,32 +298,31 @@ func canRefresh(r repository) bool {
 
 // Fetch independent tracking refs without moving worktrees or blocking on a password prompt.
 func refresh(repos []repository) error {
-	return refreshContext(context.Background(), repos)
+	return refreshWithConcurrency(context.Background(), repos, defaultNetworkConcurrency())
 }
 
 func refreshContext(parent context.Context, repos []repository) error {
+	return refreshWithConcurrency(parent, repos, defaultNetworkConcurrency())
+}
+
+func refreshWithConcurrency(parent context.Context, repos []repository, netLimit int) error {
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
-	slots := make(chan struct{}, 4)
-	var wg sync.WaitGroup
-	failures := make([]error, len(repos))
+	var indices []int
 	for i, r := range repos {
-		if !canRefresh(r) {
-			continue
+		if canRefresh(r) {
+			indices = append(indices, i)
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			slots <- struct{}{}
-			defer func() { <-slots }()
-			ref := "refs/heads/" + r.Branch + ":refs/remotes/origin/" + r.Branch
-			if _, err := gitContext(ctx, r.dir, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", ref); err != nil {
-				failures[i] = fmt.Errorf("%s: %w", r.Path, err)
-			}
-		}()
 	}
-	wg.Wait()
-	return errors.Join(failures...)
+	_, errs := runBounded(ctx, len(indices), netLimit, func(ctx context.Context, k int) (struct{}, error) {
+		r := repos[indices[k]]
+		ref := "refs/heads/" + r.Branch + ":refs/remotes/origin/" + r.Branch
+		if _, err := gitContext(ctx, r.dir, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", ref); err != nil {
+			return struct{}{}, fmt.Errorf("%s: %w", r.Path, err)
+		}
+		return struct{}{}, nil
+	})
+	return errors.Join(errs...)
 }
 
 func syncBehind(repos []repository) error {
@@ -309,6 +331,10 @@ func syncBehind(repos []repository) error {
 }
 
 func syncBehindWithReport(repos []repository) (executionReport, error) {
+	return syncBehindWithOptions(context.Background(), repos, defaultNetworkConcurrency())
+}
+
+func syncBehindWithOptions(ctx context.Context, repos []repository, netLimit int) (executionReport, error) {
 	var behind []repository
 	var skipped []repoResult
 	for _, r := range repos {
@@ -320,7 +346,7 @@ func syncBehindWithReport(repos []repository) (executionReport, error) {
 			})
 		}
 	}
-	report, err := syncReposWithReport(behind)
+	report, err := syncReposWithOptions(ctx, behind, netLimit)
 	report.Action = "sync --behind"
 	report.Results = append(report.Results, skipped...)
 	return report, err

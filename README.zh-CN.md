@@ -41,7 +41,7 @@ agent-repos sync --help
 | 按父仓索引恢复子模块 | `agent-repos sync --locked` |
 | 导出 VS Code 多根工作区 | `agent-repos workspace > product.code-workspace` |
 
-子模块未配置分支时默认固定版本，`update=none` 会跳过。“快照差异”表示子模块当前提交与父仓索引中的指针不同，日常开发可以保留这种差异。
+子模块未配置分支时默认固定版本，`update=none` 会跳过。“快照差异”表示子模块当前提交与父仓索引中的指针不同，日常开发可以保留这种差异。本地只读扫描（默认上限 `min(NumCPU, 6)`）与远端拉取/同步预检（默认上限 `4`）均使用受控并发池并保持确定性顺序，实际写操作严格按先子后父串行执行；可用 `-j` / `--concurrency N`（1–32）显式覆盖（如 `--concurrency 1` 退回串行排错）。
 
 ## 交互快捷菜单（`menu`）
 

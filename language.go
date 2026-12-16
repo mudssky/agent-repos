@@ -72,6 +72,7 @@ var zhFlags = map[string]string{
 	"fetch": "先刷新 origin 跟踪分支，再显示状态", "init": "同步前先初始化缺失仓库", "locked": "按父仓索引恢复子模块版本，不拉取分支", "behind": "仅快进已落后的干净跟踪分支",
 	"exact": "精确匹配仓库路径，不递归选中子仓", "files": "包含未暂存和未跟踪文件路径",
 	"expect-state": "要求与 plan --json 的状态指纹一致，防止执行前状态漂移",
+	"concurrency":  "覆盖并发 worker 上限（1-32；默认按操作类型使用安全上限）",
 	"check":        "只检查更新，不安装", "help": "显示帮助",
 }
 

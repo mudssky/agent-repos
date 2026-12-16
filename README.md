@@ -188,6 +188,11 @@ automatic Git discovery in VS Code.
 - Updates across repositories are not atomic. After a failure, inspect
   `status -v` before retrying. Inspect and sync commands never stage,
   commit or push. No database or MCP server is needed.
+- Read-only workspace discovery and remote preflight fetches run in bounded
+  worker pools with tiered safe defaults (up to `min(NumCPU, 6)` for local
+  inspection and `4` for remote fetches), while keeping deterministic output
+  order and strict children-first write execution. Use `-j`/`--concurrency N`
+  (1–32) to override (e.g. `--concurrency 1` for serial troubleshooting).
 
 ## Deliver staged changes
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -35,6 +36,7 @@ func command() *cobra.Command {
 	var d delivery
 	var agent bool
 	var expectState []string
+	var concurrency int
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, exact, showFiles bool
 	cli := &cobra.Command{Use: "agent-repos", Version: version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.CompletionOptions.DisableDefaultCmd = true
@@ -44,10 +46,14 @@ func command() *cobra.Command {
 	flags := cli.PersistentFlags()
 	flags.Bool("plain", false, "disable the interactive menu and automatic checks")
 	flags.String("lang", "", "interface language: auto, zh-CN, en")
+	flags.IntVarP(&concurrency, "concurrency", "j", 0, "override worker concurrency limit (1-32; 0 uses safe tiered defaults)")
 	cli.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		v, _ := cmd.Flags().GetString("lang")
 		if err := validatePref("ui.language", v); err != nil {
 			return fmt.Errorf("--lang: %w", err)
+		}
+		if _, err := resolveConcurrency(concurrency, cmd.Flags().Changed("concurrency"), defaultLocalConcurrency()); err != nil {
+			return err
 		}
 		return nil
 	}
@@ -97,7 +103,20 @@ func command() *cobra.Command {
 				return err
 			}
 		}
-		w, err := discover(root, action == "init" || initMissing)
+		concurrencyChanged := cmd.Flags().Changed("concurrency")
+		localLimit, err := resolveConcurrency(concurrency, concurrencyChanged, defaultLocalConcurrency())
+		if err != nil {
+			return err
+		}
+		netLimit, err := resolveConcurrency(concurrency, concurrencyChanged, defaultNetworkConcurrency())
+		if err != nil {
+			return err
+		}
+		ctx := cmd.Context()
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		w, err := discoverWithConcurrency(ctx, root, action == "init" || initMissing, localLimit)
 		if err != nil {
 			return err
 		}
@@ -140,10 +159,10 @@ func command() *cobra.Command {
 			}
 		}
 		if fetch || d.syncFirst {
-			if err := refresh(repos); err != nil {
+			if err := refreshWithConcurrency(ctx, repos, netLimit); err != nil {
 				return err
 			}
-			w, err = discover(root, false)
+			w, err = discoverWithConcurrency(ctx, root, false, localLimit)
 			if err != nil {
 				return err
 			}
@@ -171,21 +190,22 @@ func command() *cobra.Command {
 			} else if action == "sync" {
 				var rep executionReport
 				if behindOnly {
-					rep, err = syncBehindWithReport(repos)
+					rep, err = syncBehindWithOptions(ctx, repos, netLimit)
 				} else {
-					rep, err = syncReposWithReport(repos)
+					rep, err = syncReposWithOptions(ctx, repos, netLimit)
 				}
 				execReport = &rep
 			} else {
 				d.pushOnly = action == "push"
 				d.push = d.push || d.pushOnly
+				d.netConcurrency = netLimit
 				var rep executionReport
 				rep, err = d.executeWithReport(repos)
 				execReport = &rep
 			}
 			if err != nil {
 				if execReport != nil {
-					if afterW, scanErr := discover(root, false); scanErr == nil {
+					if afterW, scanErr := discoverWithConcurrency(ctx, root, false, localLimit); scanErr == nil {
 						if afterRepos, selErr := afterW.selectRepos(selectors, exact); selErr == nil {
 							if showFiles {
 								afterRepos = withFiles(afterRepos)
@@ -206,7 +226,7 @@ func command() *cobra.Command {
 				}
 				return fmt.Errorf("%w; inspect status before retrying", err)
 			}
-			w, err = discover(root, false)
+			w, err = discoverWithConcurrency(ctx, root, false, localLimit)
 			if err != nil {
 				return err
 			}
