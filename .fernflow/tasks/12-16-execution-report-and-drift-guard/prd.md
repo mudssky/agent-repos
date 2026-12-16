@@ -21,11 +21,12 @@
 
 ## Acceptance Criteria
 
-- [ ] `sync`、`commit`、`push` 在全部成功与中途失败（例如子仓 commit 成功但第二个仓失败，或子仓推送成功但父仓推送被拒）场景下，均逐仓报告 `succeeded` / `failed` / `not_run` 及新 commit SHA。
-- [ ] `--json` 模式失败时仍保留已成功仓库记录，并返回非零退出码。
-- [ ] 计划生成后若目标仓库发生新增暂存、分支变化或新提交，带状态指纹校验的执行会准确拦截并说明变化仓库，不产生重复提交或意外提交。
+- [x] `sync`、`commit`、`push` 在全部成功与中途失败（例如子仓 commit 成功但第二个仓失败，或子仓推送成功但父仓推送被拒）场景下，均逐仓报告 `succeeded` / `failed` / `not_run` 及新 commit SHA。
+- [x] `--json` 模式失败时仍保留已成功仓库记录，并返回非零退出码。
+- [x] 计划生成后若目标仓库发生新增暂存、分支变化或新提交，带状态指纹校验的执行会准确拦截并说明变化仓库，不产生重复提交或意外提交。
 
 ## Verification
 
-- `go test -race ./...`、`go vet ./...`。
-- 真实临时 Git 仓库与本地 bare 远端集成测试覆盖：半途提交失败、子仓成功父仓推送被拒、计划后暂存区/分支漂移拦截、重读状态后的安全重试。
+- `go test -race ./...` 通过（39.2s），`go vet ./...` 通过。
+- 新增集成测试 `report_test.go`：`TestExecutionReportPartialPushFailure`（子仓与父仓均提交成功拿到 SHA、子仓推送成功、父仓推送被拒返回完整 JSON 回执与非零错误）、`TestExecutionReportPartialCommitFailureAndNotRun`（子仓提交成功、父仓 pre-commit 钩子拒绝）、`TestExpectStateDriftGuardAndSafeRetry`（计划后新增暂存被 `--expect-state` 按仓指纹与整组指纹拦截、重跑 `plan` 后安全重试成功、复用旧指纹防重复提交）。
+- 规范：无需新增 — 逐仓执行回执结构与 `--expect-state` 防漂移契约已记录在 `README.md` / `README.zh-CN.md` 并由 `report_test.go` 回归约束。
