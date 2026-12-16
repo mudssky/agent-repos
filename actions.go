@@ -97,16 +97,7 @@ func (d delivery) execute(repos []repository) error {
 		}
 	}
 	if d.syncFirst {
-		var clean []repository
-		for _, r := range repos {
-			if r.Behind > 0 {
-				if r.Kind == "submodule" && r.Target == "" {
-					continue
-				}
-				clean = append(clean, r)
-			}
-		}
-		if err := syncRepos(clean); err != nil {
+		if err := syncBehind(repos); err != nil {
 			return err
 		}
 	}

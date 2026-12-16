@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -40,12 +41,52 @@ func TestRecommendations(t *testing.T) {
 		want string
 	}{
 		{clean, "sync"},
-		{repository{Missing: true}, "init"},
+		{repository{Missing: true}, "init-sync"},
 		{repository{Kind: "submodule"}, "details"},
 		{repository{Kind: "root", Branch: "main", Upstream: "origin/main", Ahead: 1, Behind: 1}, "prompt"},
 	} {
 		if got := options([]repository{tc.repo})[0].action; got != tc.want {
 			t.Errorf("got %s, want %s", got, tc.want)
+		}
+	}
+}
+
+func TestRefreshRecommendationsAndInitSync(t *testing.T) {
+	d := setup(t)
+	src := seed(t, d, "source")
+	lib := seed(t, d, "lib")
+	mustGit(t, src, "submodule", "add", "-b", "main", lib, "module")
+	mustGit(t, src, "commit", "-qm", "module")
+	root := filepath.Join(d, "root")
+	mustGit(t, d, "clone", src, root)
+	latest := advance(t, lib, "upstream")
+	run(t, root, "sync", "--init")
+	child := filepath.Join(root, "module")
+	if got := mustGit(t, child, "rev-parse", "HEAD"); got != latest {
+		t.Fatal(got)
+	}
+	advance(t, root, "ahead")
+	advance(t, lib, "behind")
+	if got := run(t, root, "status"); strings.Contains(got, "↓") {
+		t.Fatal("unexpected fetch")
+	}
+	if got := run(t, root, "status", "--fetch"); !strings.Contains(got, "↓1") {
+		t.Fatal(got)
+	}
+	if mustGit(t, child, "rev-parse", "HEAD") != latest {
+		t.Fatal("fetch moved worktree")
+	}
+	if got := options(mustDiscover(t, root))[0].action; got != "sync-push" {
+		t.Fatal(got)
+	}
+	stage(t, root, "data", "pending")
+	if got := options(mustDiscover(t, root))[0].action; got != "sync-commit-push" {
+		t.Fatal(got)
+	}
+	write(t, child, "data", "dirty")
+	for _, option := range options(mustDiscover(t, root)) {
+		if strings.HasPrefix(option.action, "sync-") || option.action == "behind" {
+			t.Fatal(option)
 		}
 	}
 }

@@ -32,9 +32,10 @@ type repository struct {
 }
 
 type workspace struct {
-	repos   []repository
-	groups  map[string][]string
-	skipped []string
+	refreshed bool
+	repos     []repository
+	groups    map[string][]string
+	skipped   []string
 }
 
 func discover(root string, init bool) (*workspace, error) {

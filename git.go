@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 func exists(name string) bool {
@@ -17,7 +19,11 @@ func exists(name string) bool {
 
 // Avoid ambient Git variables redirecting operations to a different worktree.
 func git(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"--literal-pathspecs", "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false"}, args...)...)
+	return gitContext(context.Background(), dir, args...)
+}
+
+func gitContext(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--literal-pathspecs", "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false"}, args...)...)
 	cmd.Dir = dir
 	for _, v := range os.Environ() {
 		k, _, _ := strings.Cut(v, "=")
@@ -26,6 +32,10 @@ func git(dir string, args ...string) (string, error) {
 			continue
 		}
 		cmd.Env = append(cmd.Env, v)
+	}
+	if _, limited := ctx.Deadline(); limited {
+		cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
+		cmd.WaitDelay = time.Second
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

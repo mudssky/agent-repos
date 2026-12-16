@@ -32,11 +32,12 @@ func command() *cobra.Command {
 	var dir string
 	var d delivery
 	var agent bool
-	var verbose, asJSON, locked bool
+	var verbose, asJSON, locked, initMissing, fetch, noFetch bool
 	cli := &cobra.Command{Use: "agent-repos", Version: version, Short: "Inspect and sync a multi-repo workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.CompletionOptions.DisableDefaultCmd = true
 	cli.Flags().Bool("version", false, "print version")
 	cli.AddCommand(updateCommand())
+	cli.Flags().BoolVar(&noFetch, "no-fetch", false, "skip automatic remote and version checks in the menu")
 	flags := cli.PersistentFlags()
 	flags.StringVarP(&dir, "directory", "C", ".", "workspace root")
 	flags.BoolVar(&asJSON, "json", false, "print machine-readable status")
@@ -73,6 +74,9 @@ func command() *cobra.Command {
 				}
 			}
 		}
+		if initMissing && selector != "" {
+			return fmt.Errorf("sync --init requires the whole workspace")
+		}
 		if locked {
 			if selector != "" {
 				return fmt.Errorf("sync --locked operates on all submodules; omit the selector")
@@ -81,13 +85,37 @@ func command() *cobra.Command {
 				return err
 			}
 		}
-		w, err := discover(root, action == "init")
+		w, err := discover(root, action == "init" || initMissing)
 		if err != nil {
 			return err
 		}
 		repos, err := w.selectRepos(selector)
 		if err != nil {
 			return err
+		}
+		if fetch || d.syncFirst || (action == cli.Name() && !asJSON && !noFetch && interactive(cmd)) {
+			if action == cli.Name() {
+				fmt.Fprint(cmd.ErrOrStderr(), "正在检查远端…\r")
+			}
+			refreshErr := refresh(repos)
+			if action == cli.Name() {
+				fmt.Fprint(cmd.ErrOrStderr(), "\033[2K\r")
+			}
+			if refreshErr != nil {
+				if action == cli.Name() {
+					return fmt.Errorf("刷新失败，可用 agent-repos --no-fetch 查看本地状态\n%w", refreshErr)
+				}
+				return refreshErr
+			}
+			w, err = discover(root, false)
+			if err != nil {
+				return err
+			}
+			w.refreshed = true
+			repos, err = w.selectRepos(selector)
+			if err != nil {
+				return err
+			}
 		}
 		resolve := action == "auto" && slices.ContainsFunc(repos, func(r repository) bool { return r.Conflicts > 0 })
 		if agent || (action == "auto" && !resolve) {
@@ -182,8 +210,13 @@ func command() *cobra.Command {
 			sub.Flags().BoolVar(&d.snapshot, "snapshot", false, "record changed submodule pointers in selected parents")
 			sub.Flags().BoolVar(&d.syncFirst, "sync-first", false, "fast-forward other clean behind checkouts first")
 		}
+		if item.name == "status" {
+			sub.Flags().BoolVar(&fetch, "fetch", false, "refresh origin tracking branches before reporting status")
+		}
 		if item.name == "sync" {
+			sub.Flags().BoolVar(&initMissing, "init", false, "initialize missing checkouts before syncing")
 			sub.Flags().BoolVar(&locked, "locked", false, "restore submodules to indexed commits, without pulling branches")
+			sub.MarkFlagsMutuallyExclusive("init", "locked")
 		}
 		cli.AddCommand(sub)
 	}

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
+	"time"
 )
 
 func (r repository) detachedModule() bool {
@@ -205,4 +208,40 @@ func restorePins(dir string, depth int) error {
 		}
 	}
 	return nil
+}
+
+// Fetch independent tracking refs without moving worktrees or blocking on a password prompt.
+func refresh(repos []repository) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	slots := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	failures := make([]error, len(repos))
+	for i, r := range repos {
+		if r.Missing || r.Conflicts > 0 || r.Operation != "" || r.Upstream != "origin/"+r.Branch {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			ref := "refs/heads/" + r.Branch + ":refs/remotes/origin/" + r.Branch
+			if _, err := gitContext(ctx, r.dir, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", ref); err != nil {
+				failures[i] = fmt.Errorf("%s: %w", r.Path, err)
+			}
+		}()
+	}
+	wg.Wait()
+	return errors.Join(failures...)
+}
+
+func syncBehind(repos []repository) error {
+	var behind []repository
+	for _, r := range repos {
+		if r.Behind > 0 && (r.Kind != "submodule" || r.Target != "") {
+			behind = append(behind, r)
+		}
+	}
+	return syncRepos(behind)
 }

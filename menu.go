@@ -34,7 +34,12 @@ func options(repos []repository) []choice {
 	switch {
 	case conflict:
 		list = append(list, choice{"prompt", "输出冲突检查提示词"})
+	case lagBlocked:
+		list = append(list, choice{"prompt", "输出同步受阻分析提示词"})
 	case missing:
+		if !dirty && !lagBlocked {
+			list = append(list, choice{"init-sync", "初始化缺失仓库 → 仅快进同步（受信任的配置）"})
+		}
 		list = append(list, choice{"init", "初始化缺失仓库 · 读取受信任的配置"})
 	default:
 		if _, err := (delivery{push: true}).plan(repos); err == nil {
@@ -50,7 +55,13 @@ func options(repos []repository) []choice {
 			list = append(list, choice{"commit", "仅提交暂存"})
 		}
 		if _, err := (delivery{push: true, pushOnly: true}).plan(repos); err == nil {
+			if lag && !lagBlocked {
+				list = append(list, choice{"sync-push", "快进落后仓库 → 推送已有领先提交"})
+			}
 			list = append(list, choice{"push", "仅推送已有领先提交"})
+		}
+		if lag && !lagBlocked {
+			list = append(list, choice{"behind", "仅快进落后仓库"})
 		}
 		if !blocked && tracked {
 			list = append(list, choice{"sync", "检查远端并同步 · 仅快进"})
@@ -126,7 +137,11 @@ func overview(out io.Writer, w *workspace, verbose bool) error {
 			fmt.Fprintf(&lines, "  %s\t%s\t%s\n", name, r.Branch, strings.Join(state, " · "))
 		}
 	}
-	fmt.Fprintf(out, "\n工作区 · %d 个仓库 · 本地记录\n", len(w.repos))
+	source := "本地记录"
+	if w.refreshed {
+		source = "已刷新跟踪分支"
+	}
+	fmt.Fprintf(out, "\n工作区 · %d 个仓库 · %s\n", len(w.repos), source)
 	fmt.Fprintf(out, "  %d 个冲突文件   %d 项已暂存   %d 仓有改动   %d 仓领先   %d 仓落后\n", conflicts, staged, changed, ahead, behind)
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprint(table, lines.String())
@@ -166,6 +181,10 @@ func handoff(out io.Writer, repos []repository, note string) error {
 	return display(out, repos, false, false)
 }
 
+func interactive(cmd *cobra.Command) bool {
+	return cmd.InOrStdin() == os.Stdin && cmd.OutOrStdout() == os.Stdout && isatty.IsTerminal(os.Stdin.Fd()) && isatty.IsTerminal(os.Stdout.Fd()) && os.Getenv("TERM") != "dumb"
+}
+
 func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 	out := cmd.OutOrStdout()
 	if err := overview(out, w, verbose); err != nil {
@@ -192,15 +211,17 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 		labels[i] = c.label
 	}
 	labels[0] += "（推荐）"
-	if cmd.InOrStdin() != os.Stdin || out != os.Stdout || !isatty.IsTerminal(os.Stdin.Fd()) || !isatty.IsTerminal(os.Stdout.Fd()) || os.Getenv("TERM") == "dumb" {
+	if !interactive(cmd) {
 		fmt.Fprintln(out, "可选操作 · 只读预览")
 		for _, label := range labels[:len(labels)-1] {
 			fmt.Fprintln(out, "  •", label)
 		}
 		return nil
 	}
-	if tag := updateNotice(); tag != "" {
-		fmt.Fprintf(out, "发现新版本 %s → %s，运行 agent-repos update 安装。\n", version, tag)
+	if w.refreshed {
+		if tag := updateNotice(); tag != "" {
+			fmt.Fprintf(out, "发现新版本 %s → %s，运行 agent-repos update 安装。\n", version, tag)
+		}
 	}
 	selector := promptui.Select{Label: "选择操作  ↑↓ 移动 · 回车确认 · Ctrl+C 取消", Items: labels, Size: len(labels), HideHelp: true}
 	i, _, err := selector.Run()
@@ -237,12 +258,20 @@ func menu(cmd *cobra.Command, root string, w *workspace, verbose bool) error {
 		if err == nil {
 			fmt.Fprintln(out, "已暂存冲突处理结果，请复核后手动继续 Git 操作。")
 		}
+	case "behind":
+		err = syncBehind(w.repos)
+	case "init-sync":
+		var ready *workspace
+		ready, err = discover(root, true)
+		if err == nil {
+			err = syncRepos(ready.repos)
+		}
 	case "sync":
 		err = syncRepos(w.repos)
 	case "init":
 		// discover below initializes the missing checkouts.
 	default:
-		d := delivery{pushOnly: action == "push", push: strings.HasSuffix(action, "push"), snapshot: action == "snapshot", syncFirst: strings.HasPrefix(action, "sync-")}
+		d := delivery{pushOnly: action == "push" || action == "sync-push", push: strings.HasSuffix(action, "push"), snapshot: action == "snapshot", syncFirst: strings.HasPrefix(action, "sync-")}
 		if !d.pushOnly {
 			a, err := loadAgent(root, "commit")
 			if err != nil {

@@ -33,9 +33,17 @@ agent-repos init            # populate missing checkouts
 agent-repos sync            # fetch and fast-forward tracking branches
 ```
 
-In a terminal, use ↑↓ to choose, Enter to run, or Ctrl+C to cancel.
+In a terminal the menu refreshes same-name origin tracking branches in
+parallel before recommending operations. Use ↑↓ to choose, Enter to run,
+or Ctrl+C to cancel. Use `agent-repos --no-fetch` to skip remote checks.
+`status` stays local unless you request `status --fetch`. A fetch updates
+remote-tracking refs without moving a checkout.
 With redirected input or output the menu is a read-only preview. Use
 `status` for a table, `-v` for diagnostics, and `--json` for automation.
+
+Choose `sync --init` to initialize missing repositories before a full
+fast-forward sync of a trusted workspace. If initialization adds ignore
+rules, review and commit them before syncing the dirty parent.
 
 To reproduce the parent's recorded submodule versions, use
 `agent-repos sync --locked` instead of branch sync. This follows the Git
@@ -138,7 +146,7 @@ untouched. Manually staged gitlinks are part of that index. Only `--snapshot`
 also records changed submodule revisions in selected parents, working
 from the leaves up. It refuses to overwrite a different staged pointer.
 
-`--sync-first` fast-forwards other checkouts already known to be behind.
+`--sync-first` refreshes upstream status and fast-forwards other clean checkouts that are behind.
 Review newly synced revisions separately before using `--snapshot`.
 `--push` includes all selected ahead commits, even those made earlier.
 A failed push stops later pushes. Local commits and successful pushes
