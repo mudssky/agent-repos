@@ -19,11 +19,12 @@
 
 ## Acceptance Criteria
 
-- [ ] `agent-repos doctor` 严格只读，不修改任何文件、不联网、不调用模型。
-- [ ] 在存在多个问题的工作区（如缺 `.gitignore` 规则、缺上游、游离 HEAD、无效外部 CLI 命令）中一次性列出全部问题并给出修复建议，不因首个问题短路。
-- [ ] `--json` 输出完整结构化 `doctorReport`，存在 `error` 时退出码非零，健康或仅告警时退出码为 `0`。
+- [x] `agent-repos doctor` 严格只读，不修改任何文件、不联网、不调用模型。
+- [x] 在存在多个问题的工作区（如缺 `.gitignore` 规则、缺上游、游离 HEAD、无效外部 CLI 命令）中一次性列出全部问题并给出修复建议，不因首个问题短路。
+- [x] `--json` 输出完整结构化 `doctorReport`，存在 `error` 时退出码非零，健康或仅告警时退出码为 `0`。
 
 ## Verification
 
-- `go test -race ./...`、`go vet ./...`。
-- 集成测试覆盖：健康工作区通过、多问题混合工作区一次性全量检出、缺失外部 CLI 告警/报错与 `--json` 契约校验。
+- `go test -race ./...` 通过（39.3s），`go vet ./...` 通过，Linux/macOS/Windows 交叉编译通过。
+- 新增集成测试 `doctor_test.go`：`TestDoctorHealthyAndMultiIssueWorkspace`（验证健康工作区零错误通过、多问题混合工作区一次性全量检出缺失 `.gitignore` 锚定规则 / 游离 HEAD / 无效 `commitCommand` 可执行文件、`--json` 完整回执与非零退出码、中文文本输出及只读不变性）。
+- 规范：无需新增 — 所有新命令/标志已由 `TestLocaleCompletenessAndCobraCoverage` 和中英文 README 覆盖。
