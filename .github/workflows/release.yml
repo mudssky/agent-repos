@@ -102,8 +102,8 @@ jobs:
         run: |
           previous=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty')
           if [[ -n "$previous" && "$previous" != "$GITHUB_REF_NAME" ]]; then
-            mkdir previous
-            cd previous
+            mkdir -p "$RUNNER_TEMP/previous"
+            cd "$RUNNER_TEMP/previous"
             gh release download "$previous" --repo "$GITHUB_REPOSITORY" -p agent-repos_linux_amd64 -p SHA256SUMS
             sha256sum -c SHA256SUMS --ignore-missing
             chmod +x agent-repos_linux_amd64
@@ -118,18 +118,22 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
       - name: Verify embedded version
-        run: test "$(dist/agent-repos_linux_amd64 --version)" = "agent-repos version $GITHUB_REF_NAME"
+        run: |
+          built=$(find dist -path '*linux_amd64*' -name agent-repos -type f | head -n 1)
+          test -x "$built"
+          test "$("$built" --version)" = "agent-repos version $GITHUB_REF_NAME"
       - name: Verify self-update against the public release
         run: |
-          if [[ -x previous/agent-repos_linux_amd64 ]]; then
-            cli=previous/agent-repos_linux_amd64
+          built=$(find dist -path '*linux_amd64*' -name agent-repos -type f | head -n 1)
+          if [[ -x "$RUNNER_TEMP/previous/agent-repos_linux_amd64" ]]; then
+            cli="$RUNNER_TEMP/previous/agent-repos_linux_amd64"
             "$cli" --version
-            cp "$cli" previous/original
+            cp "$cli" "$RUNNER_TEMP/previous/original"
             for attempt in 1 2 3 4; do
-              "$cli" update && cmp -s "$cli" dist/agent-repos_linux_amd64 && break
+              "$cli" update && cmp -s "$cli" "$built" && break
               sleep 10
             done
-            cmp "$cli" dist/agent-repos_linux_amd64
-            cmp "$cli.previous" previous/original
+            cmp "$cli" "$built"
+            cmp "$cli.previous" "$RUNNER_TEMP/previous/original"
             "$cli" --version
           fi

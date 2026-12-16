@@ -1,0 +1,31 @@
+{
+  "id": "cli-tui-ux-polish",
+  "name": "cli-tui-ux-polish",
+  "title": "CLI 默认展示与 TUI 交互体验全面优化（表头对齐、重要度置顶、语义配色与 TUI 快捷操作）",
+  "description": "全面优化 repos 默认概览、status 表格与 menu TUI 的日常交互体验：1) 统一基于 lipgloss.Width 的表头与宽字符对齐引擎，消除 tabwriter 错位和超长行炸版；2) 引入稳定重要度分级排序（冲突/缺失/分叉 > 暂存/改动 > 领先/落后 > 告警 > 干净）及 --sort priority|path；3) TTY 自适应语义配色、全干净态清晰确认、底部轻量操作引导与 status 分区提示；4) TUI 主菜单支持表头、配色与 1-9 数字快捷键，仓库浏览器支持 d 键切换仅看有改动仓及 Enter 展开实时文件与可执行脚本。",
+  "status": "completed",
+  "dev_type": "feature",
+  "scope": "ui-ux",
+  "package": null,
+  "priority": "P1",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": "2026-12-16",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "internal/ui/display.go",
+    "internal/ui/columns.go",
+    "internal/ui/dashboard.go",
+    "internal/cli/cli.go"
+  ],
+  "notes": "同时顺带修复 .github/workflows/release.yml 中 previous/ 触发 GoReleaser dirty worktree 的问题并完成 v0.4.1 三渠道发版验证。",
+  "meta": {}
+}

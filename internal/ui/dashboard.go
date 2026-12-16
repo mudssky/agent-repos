@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/spinner"
@@ -18,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mudssky/agent-repos/internal/config"
+	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/ops"
@@ -41,6 +43,8 @@ type Dashboard struct {
 	Width, Height, Cursor, Scroll int
 	RepoCursor, RepoScroll        int
 	RepoQuery                     string
+	RepoDirtyOnly                 bool
+	RepoExpanded                  bool
 	repoFilter                    textinput.Model
 	filtering                     bool
 	Page, Action                  string
@@ -253,6 +257,13 @@ func (m *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "d":
 				m.Action = "details"
 				return m, tea.Quit
+			case "1", "2", "3", "4", "5", "6", "7", "8", "9":
+				idx := int(key[0] - '1')
+				if idx < len(m.Choices) {
+					m.Cursor = idx
+					cmd := m.choose()
+					return m, cmd
+				}
 			}
 		}
 	}
@@ -264,19 +275,12 @@ func (m *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *Dashboard) palette() uiPalette {
+	return resolvePalette(os.Stdout, m.appearance("theme"), false, false)
+}
+
 func (m *Dashboard) accent(s string) string {
-	theme := m.appearance("theme")
-	if theme == "mono" || os.Getenv("NO_COLOR") != "" {
-		return s
-	}
-	color := "6"
-	switch theme {
-	case "dark":
-		color = "80"
-	case "light":
-		color = "25"
-	}
-	return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(color)).Render(s)
+	return m.palette().render(m.palette().title, s)
 }
 
 // View renders the current TUI screen.
@@ -323,67 +327,10 @@ func (m *Dashboard) View() string {
 	showStatus := hasColumn(cols, "status")
 	showDesc := hasColumn(cols, "desc")
 	iconMode := ResolveIconMode(m.Prefs["ui.icons"], os.Stdout, false)
+	pal := m.palette()
 	title := filepath.Base(m.Root) + "  /  " + s.Title
-	var rows []string
-	if !compact || m.Verbose {
-		paths, remotes, branches := 0, 0, 0
-		remoteCells := make([]string, len(s.Rows))
-		for i, row := range s.Rows {
-			paths = max(paths, lipgloss.Width(row.Name))
-			branches = max(branches, lipgloss.Width(row.Branch))
-			if showRemote {
-				cell := FormatRemoteCell(row.Repo, iconMode)
-				remoteCells[i] = cell
-				remotes = max(remotes, lipgloss.Width(cell))
-			}
-		}
-		column := func(value string, size int) string {
-			value = ansi.Truncate(value, size, "…")
-			return value + strings.Repeat(" ", max(0, size-lipgloss.Width(value)))
-		}
-		for i, row := range s.Rows {
-			line := "  " + column(row.Name, min(paths, width*2/5))
-			if showRemote && width >= 40 {
-				line += "  " + column(remoteCells[i], min(remotes, 8))
-			}
-			if showBranch && width >= 48 {
-				line += "  " + column(row.Branch, min(branches, width/5))
-			}
-			if showStatus {
-				line += "  " + row.State
-			}
-			if showDesc {
-				if desc := SingleLineDesc(row.Repo.Desc); desc != "" {
-					if avail := width - lipgloss.Width(line) - 2; avail >= 12 {
-						line += "  " + TruncateDisplay(desc, avail)
-					}
-				}
-			}
-			rows = append(rows, line)
-		}
-	}
-	if len(s.Pins) > 0 {
-		row := l.Tf("dashboard.snapshots_differ", len(s.Pins))
-		if !compact || m.Verbose {
-			row += "   " + strings.Join(s.Pins, " · ")
-		}
-		rows = append(rows, row)
-	}
-	if len(s.Lazy) > 0 {
-		row := l.Tf("dashboard.lazy_uncloned", len(s.Lazy))
-		if m.Verbose {
-			row += "   " + strings.Join(s.Lazy, " · ")
-		}
-		rows = append(rows, row)
-	}
-	if len(m.W.Skipped) > 0 {
-		row := l.Tf("dashboard.skipped_update_none", len(m.W.Skipped))
-		if m.Verbose {
-			row += "   " + strings.Join(m.W.Skipped, " · ")
-		}
-		rows = append(rows, row)
-	}
-	top := []string{m.accent(fit(title)), ansi.Wrap(s.Counts, width, "")}
+	rows := renderDashboardRepoRows(l, s, m.W.Skipped, width, compact, m.Verbose, showRemote, showBranch, showStatus, showDesc, iconMode, pal)
+	top := []string{m.accent(fit(title)), pal.render(pal.dim, ansi.Wrap(s.Counts, width, ""))}
 	footer := l.T("dashboard.footer")
 	if m.Notice != "" {
 		footer = m.Notice + " → agent-repos update  ·  " + footer
@@ -393,7 +340,7 @@ func (m *Dashboard) View() string {
 	if m.Cursor == 0 {
 		heading += l.T("dashboard.recommended_badge")
 	}
-	selected := wrap("› " + current.Label)
+	selected := wrap("› " + formatChoiceLabel(m.Cursor, current.Label))
 	space := m.Height - lipgloss.Height(top[1]) - lipgloss.Height(selected) - 4
 	limit := max(0, min(len(rows), space-min(count-1, 4)))
 	if limit > 0 {
@@ -416,13 +363,138 @@ func (m *Dashboard) View() string {
 	size := max(1, min(count, space-limit+1))
 	first := min(max(0, m.Cursor-size/2), count-size)
 	for i := first; i < first+size; i++ {
+		label := formatChoiceLabel(i, m.Choices[i].Label)
 		if i == m.Cursor {
 			top = append(top, m.accent(selected))
 		} else {
-			top = append(top, fit("  "+m.Choices[i].Label))
+			top = append(top, fit("  "+label))
 		}
 	}
-	return strings.Join(append(top, fit(footer)), "\n")
+	return strings.Join(append(top, pal.render(pal.dim, fit(footer))), "\n")
+}
+
+func formatChoiceLabel(idx int, label string) string {
+	if idx >= 0 && idx < 9 {
+		return fmt.Sprintf("%d. %s", idx+1, label)
+	}
+	return label
+}
+
+func renderDashboardSummaryTable(
+	l i18n.Language,
+	summaryRows []SummaryRow,
+	width int,
+	showRemote, showBranch, showStatus, showDesc bool,
+	iconMode string,
+	pal uiPalette,
+) []string {
+	hPath, hRem, hBr, hSt, hDesc := ColumnHeader(l, colPath), ColumnHeader(l, "remote"), ColumnHeader(l, "branch"), ColumnHeader(l, "status"), ColumnHeader(l, "desc")
+	paths, remotes, branches := lipgloss.Width(hPath), lipgloss.Width(hRem), lipgloss.Width(hBr)
+	remoteCells := make([]string, len(summaryRows))
+	for i, row := range summaryRows {
+		paths = max(paths, lipgloss.Width(row.Name))
+		branches = max(branches, lipgloss.Width(row.Branch))
+		if showRemote {
+			cell := FormatRemoteCell(row.Repo, iconMode)
+			remoteCells[i] = cell
+			remotes = max(remotes, lipgloss.Width(cell))
+		}
+	}
+	pathW := min(paths, width*2/5)
+	remW := min(remotes, 8)
+	brW := min(branches, width/5)
+	column := func(value string, size int) string {
+		value = ansi.Truncate(value, size, "…")
+		return value + strings.Repeat(" ", max(0, size-lipgloss.Width(value)))
+	}
+
+	headerLine := "  " + column(hPath, pathW)
+	if showRemote && width >= 40 {
+		headerLine += "  " + column(hRem, remW)
+	}
+	if showBranch && width >= 48 {
+		headerLine += "  " + column(hBr, brW)
+	}
+	if showStatus {
+		headerLine += "  " + hSt
+	}
+	if showDesc && width >= 72 {
+		headerLine += "  " + hDesc
+	}
+	rows := make([]string, 0, len(summaryRows)+1)
+	rows = append(rows, pal.render(pal.header, headerLine))
+	for i, row := range summaryRows {
+		line := "  " + pal.stylePath(row.Repo, column(row.Name, pathW))
+		if showRemote && width >= 40 {
+			line += "  " + column(remoteCells[i], remW)
+		}
+		if showBranch && width >= 48 {
+			line += "  " + column(row.Branch, brW)
+		}
+		if showStatus {
+			line += "  " + pal.styleStatus(row.Repo, row.State)
+		}
+		line = appendDashboardDesc(line, row.Repo.Desc, width, showDesc, pal)
+		rows = append(rows, line)
+	}
+	return rows
+}
+
+func appendDashboardDesc(line, rawDesc string, width int, showDesc bool, pal uiPalette) string {
+	if !showDesc {
+		return line
+	}
+	desc := SingleLineDesc(rawDesc)
+	if desc == "" {
+		return line
+	}
+	avail := width - lipgloss.Width(line) - 2
+	if avail < 12 {
+		return line
+	}
+	return line + "  " + pal.render(pal.dim, TruncateDisplay(desc, avail))
+}
+
+func renderDashboardRepoRows(
+	l i18n.Language,
+	s Summary,
+	skipped []string,
+	width int,
+	compact, verbose, showRemote, showBranch, showStatus, showDesc bool,
+	iconMode string,
+	pal uiPalette,
+) []string {
+	var rows []string
+	if !compact || verbose {
+		switch {
+		case len(s.Rows) > 0:
+			rows = append(rows, renderDashboardSummaryTable(l, s.Rows, width, showRemote, showBranch, showStatus, showDesc, iconMode, pal)...)
+		case s.CleanCount > 0:
+			rows = append(rows, "  "+pal.render(pal.ok, l.Tf("display.all_clean", s.CleanCount)))
+		}
+	}
+	if len(s.Pins) > 0 {
+		row := l.Tf("dashboard.snapshots_differ", len(s.Pins))
+		if !compact || verbose {
+			row += "   " + strings.Join(s.Pins, " · ")
+		}
+		rows = append(rows, row)
+	}
+	if len(s.Lazy) > 0 {
+		row := l.Tf("dashboard.lazy_uncloned", len(s.Lazy))
+		if verbose {
+			row += "   " + strings.Join(s.Lazy, " · ")
+		}
+		rows = append(rows, pal.render(pal.dim, row))
+	}
+	if len(skipped) > 0 {
+		row := l.Tf("dashboard.skipped_update_none", len(skipped))
+		if verbose {
+			row += "   " + strings.Join(skipped, " · ")
+		}
+		rows = append(rows, pal.render(pal.dim, row))
+	}
+	return rows
 }
 
 func (m *Dashboard) openRepoBrowser() {
@@ -438,34 +510,41 @@ func (m *Dashboard) openRepoBrowser() {
 	}
 }
 
-// FilteredRepos returns workspace repositories matching the active browser search query
-// across path, description, tags, remote alias, branch, and kind.
+// FilteredRepos returns workspace repositories ordered by priority and matching the
+// active browser dirty-only toggle and search query across path, description, tags, remote, branch, and kind.
 func (m *Dashboard) FilteredRepos() []workspace.Repository {
 	if m.W == nil {
 		return nil
 	}
+	ordered := SortReposByPriority(m.W.Repos)
 	q := strings.ToLower(strings.TrimSpace(m.RepoQuery))
-	if q == "" {
-		return m.W.Repos
-	}
 	var out []workspace.Repository
-	for _, r := range m.W.Repos {
-		if strings.Contains(strings.ToLower(r.Path), q) ||
-			strings.Contains(strings.ToLower(r.Desc), q) ||
-			strings.Contains(strings.ToLower(r.Remote), q) ||
-			strings.Contains(strings.ToLower(r.Branch), q) ||
-			strings.Contains(strings.ToLower(r.Kind), q) {
-			out = append(out, r)
+	for _, r := range ordered {
+		if m.RepoDirtyOnly && !IsNoteworthyRepo(r) {
 			continue
 		}
-		for _, tag := range r.Tags {
-			if strings.Contains(strings.ToLower(tag), q) {
-				out = append(out, r)
-				break
-			}
+		if q != "" && !repoMatchesBrowserQuery(r, q) {
+			continue
 		}
+		out = append(out, r)
 	}
 	return out
+}
+
+func repoMatchesBrowserQuery(r workspace.Repository, q string) bool {
+	if strings.Contains(strings.ToLower(r.Path), q) ||
+		strings.Contains(strings.ToLower(r.Desc), q) ||
+		strings.Contains(strings.ToLower(r.Remote), q) ||
+		strings.Contains(strings.ToLower(r.Branch), q) ||
+		strings.Contains(strings.ToLower(r.Kind), q) {
+		return true
+	}
+	for _, tag := range r.Tags {
+		if strings.Contains(strings.ToLower(tag), q) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Dashboard) repoBrowserKey(msg tea.Msg, key string) tea.Cmd {
@@ -502,7 +581,21 @@ func (m *Dashboard) repoBrowserKey(msg tea.Msg, key string) tea.Cmd {
 			m.RepoCursor, m.RepoScroll = 0, 0
 			return nil
 		}
+		if m.RepoDirtyOnly {
+			m.RepoDirtyOnly = false
+			m.RepoCursor, m.RepoScroll = 0, 0
+			return nil
+		}
 		m.Page = ""
+		return nil
+	case "d":
+		m.RepoDirtyOnly = !m.RepoDirtyOnly
+		m.RepoCursor, m.RepoScroll = 0, 0
+		return nil
+	case "enter":
+		if len(repos) > 0 {
+			m.RepoExpanded = !m.RepoExpanded
+		}
 		return nil
 	case "/":
 		m.filtering = true
@@ -566,14 +659,126 @@ func repoBriefState(l i18n.Language, r workspace.Repository) string {
 	return strings.Join(parts, ", ")
 }
 
-// ReposView renders the full repository browser with instant search and an unwrapped
-// bottom detail panel showing the selected repository's complete description and metadata.
+func liveRepoFileLists(dir string, dst *workspace.Repository) {
+	raw, err := gitx.Git(dir, "status", "--porcelain=v1", "-z")
+	if err != nil || raw == "" {
+		return
+	}
+	entries := strings.Split(raw, "\x00")
+	for i := 0; i < len(entries); i++ {
+		e := entries[i]
+		if len(e) < 4 {
+			continue
+		}
+		x, y, file := e[0], e[1], e[3:]
+		if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
+			i++
+		}
+		switch {
+		case x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D'):
+			dst.ConflictFiles = append(dst.ConflictFiles, file)
+		case x == '?' && y == '?':
+			dst.UntrackedFiles = append(dst.UntrackedFiles, file)
+		default:
+			if x != ' ' && x != '?' {
+				dst.StagedFiles = append(dst.StagedFiles, file)
+			}
+			if y != ' ' && y != '?' {
+				dst.UnstagedFiles = append(dst.UnstagedFiles, file)
+			}
+		}
+	}
+}
+
+func buildExpandedRepoDetails(l i18n.Language, sel workspace.Repository, fit func(string) string) []string {
+	var extra []string
+	if sel.Dir == "" || sel.Missing {
+		return extra
+	}
+	enriched := workspace.WithFiles([]workspace.Repository{sel})[0]
+	hasAnyList := len(enriched.ConflictFiles) > 0 || len(enriched.StagedFiles) > 0 ||
+		len(enriched.UnstagedFiles) > 0 || len(enriched.UntrackedFiles) > 0
+	if !hasAnyList && (sel.Changes > 0 || sel.Staged || sel.Conflicts > 0) {
+		liveRepoFileLists(sel.Dir, &enriched)
+	}
+	if len(enriched.ConflictFiles) > 0 {
+		extra = append(extra, fit(l.T("common.prefix_conflict")+workspace.Names(enriched.ConflictFiles)))
+	}
+	if len(enriched.StagedFiles) > 0 {
+		extra = append(extra, fit(l.T("common.prefix_staged")+workspace.Names(enriched.StagedFiles)))
+	}
+	if len(enriched.UnstagedFiles) > 0 {
+		extra = append(extra, fit(l.T("common.prefix_unstaged")+workspace.Names(enriched.UnstagedFiles)))
+	}
+	if len(enriched.UntrackedFiles) > 0 {
+		extra = append(extra, fit(l.T("common.prefix_untracked")+workspace.Names(enriched.UntrackedFiles)))
+	}
+	if scripts, err := manifest.EffectiveScripts(sel.Dir); err == nil && len(scripts) > 0 {
+		names := make([]string, 0, len(scripts))
+		for k := range scripts {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		extra = append(extra, fit("scripts: "+strings.Join(names, ", ")))
+	}
+	return extra
+}
+
+func (m *Dashboard) buildRepoDetailPanel(l i18n.Language, repos []workspace.Repository, width int, fit, wrap func(string) string, pal uiPalette) []string {
+	detailLines := []string{pal.render(pal.dim, strings.Repeat("─", min(width, 76)))}
+	if len(repos) == 0 {
+		return append(detailLines, fit(l.T("display.no_matches")))
+	}
+	sel := repos[m.RepoCursor]
+	name := sel.Path
+	if name == "." {
+		name = l.T("common.root")
+	}
+	meta := fmt.Sprintf("%s  [%s]", name, sel.Kind)
+	if sel.Branch != "" {
+		meta += "  " + sel.Branch
+		if sel.Upstream != "" {
+			meta += " → " + sel.Upstream
+		}
+	} else if sel.Target != "" {
+		meta += "  " + sel.Target
+	}
+	meta += "  ·  " + repoBriefState(l, sel)
+	detailLines = append(detailLines, m.accent(fit(meta)))
+	if urlStr := sel.EffectiveURL(); urlStr != "" || sel.Remote != "" {
+		rem := sel.Remote
+		if urlStr != "" {
+			if rem != "" {
+				rem += " (" + urlStr + ")"
+			} else {
+				rem = urlStr
+			}
+		}
+		detailLines = append(detailLines, fit("remote: "+rem))
+	}
+	if len(sel.Tags) > 0 {
+		detailLines = append(detailLines, fit("tags: "+strings.Join(sel.Tags, ", ")))
+	}
+	if desc := strings.TrimSpace(sel.Desc); desc != "" {
+		detailLines = append(detailLines, strings.Split(wrap(desc), "\n")...)
+	} else {
+		detailLines = append(detailLines, pal.render(pal.dim, fit(l.T("dashboard.repos.no_desc"))))
+	}
+	if m.RepoExpanded {
+		detailLines = append(detailLines, buildExpandedRepoDetails(l, sel, fit)...)
+	}
+	return detailLines
+}
+
+// ReposView renders the full repository browser with instant search, dirty-only toggle,
+// frozen table header, and an unwrapped bottom detail panel.
 func (m *Dashboard) ReposView() string {
 	l := m.L
 	width := max(20, m.Width-1)
 	height := max(10, m.Height)
 	fit := func(s string) string { return ansi.Truncate(s, width, "…") }
 	wrap := func(s string) string { return ansi.Hardwrap(s, width, false) }
+	pal := m.palette()
 
 	repos := m.FilteredRepos()
 	if m.RepoCursor >= len(repos) {
@@ -586,6 +791,9 @@ func (m *Dashboard) ReposView() string {
 	iconMode := ResolveIconMode(m.Prefs["ui.icons"], os.Stdout, false)
 
 	header := fmt.Sprintf("%s  /  %s (%d/%d)", filepath.Base(m.Root), l.T("dashboard.repos.title"), len(repos), len(m.W.Repos))
+	if m.RepoDirtyOnly {
+		header += "  " + l.T("dashboard.repos.dirty_badge")
+	}
 	lines := []string{m.accent(fit(header))}
 	if m.filtering {
 		lines = append(lines, fit(l.T("dashboard.repos.filter_prefix")+m.repoFilter.View()))
@@ -593,51 +801,14 @@ func (m *Dashboard) ReposView() string {
 		lines = append(lines, fit(l.T("dashboard.repos.filter_prefix")+m.RepoQuery))
 	}
 
-	// Build bottom detail panel for the highlighted repository with full wrapped description.
-	var detailLines []string
-	detailLines = append(detailLines, strings.Repeat("─", min(width, 76)))
-	if len(repos) == 0 {
-		detailLines = append(detailLines, fit(l.T("display.no_matches")))
-	} else {
-		sel := repos[m.RepoCursor]
-		name := sel.Path
-		if name == "." {
-			name = l.T("common.root")
-		}
-		meta := fmt.Sprintf("%s  [%s]", name, sel.Kind)
-		if sel.Branch != "" {
-			meta += "  " + sel.Branch
-			if sel.Upstream != "" {
-				meta += " → " + sel.Upstream
-			}
-		} else if sel.Target != "" {
-			meta += "  " + sel.Target
-		}
-		meta += "  ·  " + repoBriefState(l, sel)
-		detailLines = append(detailLines, m.accent(fit(meta)))
-		if urlStr := sel.EffectiveURL(); urlStr != "" || sel.Remote != "" {
-			rem := sel.Remote
-			if urlStr != "" {
-				if rem != "" {
-					rem += " (" + urlStr + ")"
-				} else {
-					rem = urlStr
-				}
-			}
-			detailLines = append(detailLines, fit("remote: "+rem))
-		}
-		if len(sel.Tags) > 0 {
-			detailLines = append(detailLines, fit("tags: "+strings.Join(sel.Tags, ", ")))
-		}
-		if desc := strings.TrimSpace(sel.Desc); desc != "" {
-			detailLines = append(detailLines, strings.Split(wrap(desc), "\n")...)
-		} else {
-			detailLines = append(detailLines, fit(l.T("dashboard.repos.no_desc")))
-		}
+	detailLines := m.buildRepoDetailPanel(l, repos, width, fit, wrap, pal)
+	footer := pal.render(pal.dim, fit(l.T("dashboard.repos.footer")))
+	// Reserve 1 line for the frozen table header when repositories are present.
+	headerReserve := 0
+	if len(repos) > 0 {
+		headerReserve = 1
 	}
-
-	footer := fit(l.T("dashboard.repos.footer"))
-	listSpace := max(1, height-len(lines)-len(detailLines)-1)
+	listSpace := max(1, height-len(lines)-len(detailLines)-1-headerReserve)
 	if len(repos) > 0 {
 		if m.RepoCursor < m.RepoScroll {
 			m.RepoScroll = m.RepoCursor
@@ -652,7 +823,8 @@ func (m *Dashboard) ReposView() string {
 		end := min(len(repos), m.RepoScroll+listSpace)
 		visibleSlice := repos[m.RepoScroll:end]
 
-		paths, remotes, branches, states := 0, 0, 0, 0
+		hPath, hRem, hBr, hSt, hDesc := ColumnHeader(l, colPath), ColumnHeader(l, "remote"), ColumnHeader(l, "branch"), ColumnHeader(l, "status"), ColumnHeader(l, "desc")
+		paths, remotes, branches, states := lipgloss.Width(hPath), lipgloss.Width(hRem), lipgloss.Width(hBr), lipgloss.Width(hSt)
 		remoteCells := make([]string, len(visibleSlice))
 		stateCells := make([]string, len(visibleSlice))
 		for i, r := range visibleSlice {
@@ -683,10 +855,25 @@ func (m *Dashboard) ReposView() string {
 		remW := min(remotes, 8)
 		brW := min(branches, max(6, width/6))
 		stW := min(states, max(8, width/5))
+
+		headerRow := "  " + column(hPath, pathW)
+		if showRemote && width >= 44 {
+			headerRow += "  " + column(hRem, remW)
+		}
+		if showBranch && width >= 54 {
+			headerRow += "  " + column(hBr, brW)
+		}
+		headerRow += "  " + column(hSt, stW)
+		if showDesc && width >= 68 {
+			headerRow += "  " + hDesc
+		}
+		lines = append(lines, pal.render(pal.header, fit(headerRow)))
+
 		for i, r := range visibleSlice {
 			idx := m.RepoScroll + i
+			selected := idx == m.RepoCursor
 			prefix := "  "
-			if idx == m.RepoCursor {
+			if selected {
 				prefix = "› "
 			}
 			name := r.Path
@@ -704,16 +891,25 @@ func (m *Dashboard) ReposView() string {
 			if showBranch && width >= 54 {
 				row += "  " + column(br, brW)
 			}
-			row += "  " + column(stateCells[i], stW)
+			stCell := column(stateCells[i], stW)
+			if selected {
+				row += "  " + stCell
+			} else {
+				row += "  " + pal.styleStatus(r, stCell)
+			}
 			if showDesc {
 				if desc := SingleLineDesc(r.Desc); desc != "" {
 					if avail := width - lipgloss.Width(row) - 2; avail >= 12 {
-						row += "  " + TruncateDisplay(desc, avail)
+						descText := TruncateDisplay(desc, avail)
+						if !selected {
+							descText = pal.render(pal.dim, descText)
+						}
+						row += "  " + descText
 					}
 				}
 			}
 			row = fit(row)
-			if idx == m.RepoCursor {
+			if selected {
 				row = m.accent(row)
 			}
 			lines = append(lines, row)

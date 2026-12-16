@@ -73,6 +73,7 @@ func NewCommand() *cobra.Command {
 	var logsLimit, logsKeep int
 	var logsMaxAge string
 	var hooksWrite bool
+	var sortOrder string
 	var diagCleanup func()
 	var rf workspace.Filter
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles bool
@@ -80,6 +81,7 @@ func NewCommand() *cobra.Command {
 	cli := &cobra.Command{Use: "agent-repos", Version: ops.Version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.Flags().Bool("version", false, "print version")
 	cli.Flags().BoolVar(&showFiles, "files", false, "include unstaged and untracked file paths")
+	cli.Flags().StringVar(&sortOrder, "sort", ui.SortPriority, "sort repositories: priority (conflicts/dirty/ahead first) or path")
 	cli.AddCommand(updateCommand())
 	flags := cli.PersistentFlags()
 	flags.Bool("plain", false, "disable the interactive menu and automatic checks")
@@ -763,14 +765,21 @@ func NewCommand() *cobra.Command {
 			}
 		}
 		plainMode, _ := cmd.Flags().GetBool("plain")
+		normSort, sortErr := ui.ValidateSort(sortOrder)
+		if sortErr != nil {
+			return sortErr
+		}
 		dispOpts := ui.DisplayOptions{
+			Sort:          normSort,
 			Plain:         plainMode,
 			ShowAll:       showAll,
+			ShowHint:      action == cli.Name(),
 			ExplicitScope: len(selectors) > 0 || rf.HasDynamic(),
 		}
 		if cfg, cfgErr := config.Settings(root); cfgErr == nil {
 			dispOpts.Columns = cfg["ui.columns"]
 			dispOpts.Icons = cfg["ui.icons"]
+			dispOpts.Theme = cfg["ui.theme"]
 		}
 		if action == cli.Name() && !asJSON {
 			return ui.OverviewWithOptions(l, out, w, verbose, dispOpts)
@@ -1015,6 +1024,9 @@ func NewCommand() *cobra.Command {
 		}
 		if item.name == "status" || item.name == "plan" || item.name == "tree" {
 			sub.Flags().BoolVar(&showFiles, "files", false, "include unstaged and untracked file paths")
+		}
+		if item.name == "status" {
+			sub.Flags().StringVar(&sortOrder, "sort", ui.SortPriority, "sort repositories: priority (conflicts/dirty/ahead first) or path")
 		}
 		if item.name == "menu" {
 			sub.Flags().String("style", "", "menu style: dashboard, compact, plain")
