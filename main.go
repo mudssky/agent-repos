@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -37,6 +38,8 @@ func command() *cobra.Command {
 	var agent bool
 	var expectState []string
 	var concurrency int
+	var execTimeout time.Duration
+	var failFast bool
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, exact, showFiles bool
 	cli := &cobra.Command{Use: "agent-repos", Version: version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.CompletionOptions.DisableDefaultCmd = true
@@ -73,6 +76,15 @@ func command() *cobra.Command {
 			return l.configure(cmd.OutOrStdout(), root, args, asJSON)
 		}
 		selectors := args
+		var execCmdArgs []string
+		if action == "exec" {
+			dash := cmd.ArgsLenAtDash()
+			if dash < 0 || dash >= len(args) {
+				return fmt.Errorf("expected command after '--', e.g. agent-repos exec [selectors...] -- <command> [args...]")
+			}
+			selectors = args[:dash]
+			execCmdArgs = args[dash:]
+		}
 		if action == "init" {
 			if err := checkout(root); err != nil {
 				return err
@@ -125,6 +137,28 @@ func command() *cobra.Command {
 			return err
 		}
 		out := cmd.OutOrStdout()
+		if action == "exec" {
+			execLimit, err := resolveConcurrency(concurrency, concurrencyChanged, defaultExecConcurrency())
+			if err != nil {
+				return err
+			}
+			rep, execErr := runExecInRepos(ctx, repos, execOptions{
+				Command:     execCmdArgs,
+				Concurrency: execLimit,
+				Timeout:     execTimeout,
+				FailFast:    failFast,
+			})
+			if renderErr := l.renderExecReport(out, rep, asJSON); renderErr != nil {
+				return renderErr
+			}
+			if execErr != nil {
+				if asJSON {
+					return reportedError{err: execErr}
+				}
+				return execErr
+			}
+			return nil
+		}
 		if len(expectState) > 0 && (action == "auto" || action == "commit" || action == "push" || action == "sync") {
 			drifts, driftErr := verifyExpectedState(repos, expectState)
 			if driftErr != nil {
@@ -314,10 +348,17 @@ func command() *cobra.Command {
 		{"auto", "Run configured agent CLI to resolve text conflicts or commit staged changes"},
 		{"commit", "Commit staged files, optionally update snapshots and push"},
 		{"push", "Push existing ahead commits, children first"},
+		{"exec", "Run a command concurrently across selected repositories with a safe worker limit"},
 		{"workspace", "Print a VS Code workspace file for the workspace root"},
 		{"prompt", "Print a read-only handoff for a coding agent"},
 	} {
 		sub := &cobra.Command{Use: item.name + " [path|@group ...]", Short: item.desc, Args: cobra.ArbitraryArgs, RunE: run}
+		if item.name == "exec" {
+			sub.Use = "exec [path|@group ...] -- <command> [args...]"
+			sub.Example = "  agent-repos exec -- git status -s\n  agent-repos exec @product -- go test ./...\n  agent-repos exec --exact . apps/api --timeout 2m --fail-fast -- make test"
+			sub.Flags().DurationVar(&execTimeout, "timeout", defaultExecTimeout, "per-repository command timeout (0 disables timeout)")
+			sub.Flags().BoolVar(&failFast, "fail-fast", false, "cancel remaining repositories after the first failure")
+		}
 		if item.name == "config" {
 			sub.Use = "config [init | set KEY VALUE | unset KEY]"
 			sub.Example = "  agent-repos config init\n  agent-repos config set ui.language zh-CN\n  agent-repos config set commitCommand '[\"claude\",\"-p\"]'"

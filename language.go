@@ -57,6 +57,7 @@ var zhCommands = map[string]string{
 	"auto":        "调用已配置的外部 Agent CLI 优先处理文本冲突，否则提交暂存内容，不推送",
 	"commit":      "仅提交暂存内容，可显式更新快照或推送",
 	"push":        "推送已有的领先提交，先子仓后父仓",
+	"exec":        "在选中仓库中受控并发执行命令，按仓归拢输出",
 	"workspace":   "输出 VS Code 多根工作区配置",
 	"prompt":      "生成供 Agent 只读检查的提示词",
 	"update":      "检查或安装 GitHub 最新稳定版",
@@ -73,6 +74,8 @@ var zhFlags = map[string]string{
 	"exact": "精确匹配仓库路径，不递归选中子仓", "files": "包含未暂存和未跟踪文件路径",
 	"expect-state": "要求与 plan --json 的状态指纹一致，防止执行前状态漂移",
 	"concurrency":  "覆盖并发 worker 上限（1-32；默认按操作类型使用安全上限）",
+	"timeout":      "单仓命令超时时间（如 2m、30s；0 表示不限时）",
+	"fail-fast":    "首个仓库失败后取消其余未完成仓库",
 	"check":        "只检查更新，不安装", "help": "显示帮助",
 }
 

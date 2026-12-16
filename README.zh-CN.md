@@ -39,7 +39,10 @@ agent-repos sync --help
 | 仅快进已落后的干净仓库 | `agent-repos sync --behind` |
 | 先初始化，再同步 | `agent-repos sync --init` |
 | 按父仓索引恢复子模块 | `agent-repos sync --locked` |
+| 在选中仓库受控并发执行命令 | `agent-repos exec @product -- go test ./...` |
 | 导出 VS Code 多根工作区 | `agent-repos workspace > product.code-workspace` |
+
+`agent-repos exec [路径|@分组 ...] -- <命令> [参数...]` 直接以参数数组在选中仓库并发执行命令（不做隐式 shell 拼接，并隔离环境变量中的 `GIT_*` 变量），默认并发上限更保守（`max(2, min(NumCPU/2, 4))`，可用 `-j` / `--concurrency N` 覆盖），支持 `--timeout`（默认 `5m`）、`--fail-fast` 和 `--json` 逐仓退出码/耗时/截断日志回执；文本模式按仓归拢输出避免日志穿插，缺失检出自动跳过并标注。
 
 子模块未配置分支时默认固定版本，`update=none` 会跳过。“快照差异”表示子模块当前提交与父仓索引中的指针不同，日常开发可以保留这种差异。本地只读扫描（默认上限 `min(NumCPU, 6)`）与远端拉取/同步预检（默认上限 `4`）均使用受控并发池并保持确定性顺序，实际写操作严格按先子后父串行执行；可用 `-j` / `--concurrency N`（1–32）显式覆盖（如 `--concurrency 1` 退回串行排错）。
 

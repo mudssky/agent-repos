@@ -161,9 +161,19 @@ agent-repos status @product --files --json     # include unstaged and untracked 
 agent-repos sync --behind                      # fast-forward only clean checkouts that are behind
 agent-repos sync apps/api                      # only this subtree
 agent-repos push --sync-first @product         # fast-forward other clean behind checkouts, then push
+agent-repos exec @product -- go test ./...     # run a command across selected repos with safe concurrency
 agent-repos prompt @product                    # read-only handoff for an agent
 agent-repos workspace @product > product.code-workspace
 ```
+
+`agent-repos exec [selectors...] -- <command> [args...]` runs a command directly
+(without implicit shell string concatenation) across selected repositories using
+a conservative default worker limit (`max(2, min(NumCPU/2, 4))`, overridable
+with `-j`/`--concurrency N`). Output is grouped per repository so logs never
+interleave; missing checkouts are skipped and reported. Use `--timeout`
+(default `5m`, `0` disables), `--fail-fast`, and `--json` for per-repo exit
+codes, durations, and bounded stdout/stderr excerpts. Ambient `GIT_*` variables
+are stripped so commands execute cleanly inside each repository.
 
 Group patterns use slash-separated paths relative to their manifest.
 `*` matches within one path component. Select a child manifest's group
