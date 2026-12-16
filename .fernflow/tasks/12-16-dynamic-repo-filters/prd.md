@@ -33,12 +33,13 @@
 
 ## Acceptance Criteria
 
-- [ ] 支持 `!path`、`!@group`、`!.` 排除语法，可单独使用（从全工作区排除）或与正向路径/`@group` 组合使用。
-- [ ] 支持 `--since 30d` 和 `--since YYYY-MM-DD` 筛选指定时间窗口内有提交的活跃仓库，并发查询受 `-j`/`--concurrency` 约束且不影响未传 `--since` 时的性能。
-- [ ] 支持 `--dirty`、`--clean`、`--staged`、`--ahead`、`--branch`、`--kind`（以及与 `sync --behind` 无冲突的落后筛选）多条件组合，复用到 `status`、`plan`、`tree`、`sync`、`commit`、`push`、`exec`。
-- [ ] `status --since 30d !@docs --json` 与 `exec --since 30d !@docs -- <cmd>` 命中完全一致的仓库集合且顺序稳定；动态筛选 0 命中时给出清晰空结果且退出码为 0。
+- [x] 支持 `!path`、`!@group`、`!.` 排除语法，可单独使用（从全工作区排除）或与正向路径/`@group` 组合使用。
+- [x] 支持 `--since 30d` 和 `--since YYYY-MM-DD` 筛选指定时间窗口内有提交的活跃仓库，并发查询受 `-j`/`--concurrency` 约束且不影响未传 `--since` 时的性能。
+- [x] 支持 `--dirty`、`--clean`、`--staged`、`--ahead`、`--branch`、`--kind`（以及与 `sync --behind` 无冲突的落后筛选）多条件组合，复用到 `status`、`plan`、`tree`、`sync`、`commit`、`push`、`exec`。
+- [x] `status --since 30d !@docs --json` 与 `exec --since 30d !@docs -- <cmd>` 命中完全一致的仓库集合且顺序稳定；动态筛选 0 命中时给出清晰空结果且退出码为 0。
 
 ## Verification
 
-- `go test -race ./...`、`go vet ./...`。
-- 新增集成测试覆盖：全排除与正排组合、`--since` 按真实不同提交时间戳（构造 60 天前与 1 天前提交）精确筛选、多动态条件交集、0 命中处理、`plan --json` CLI 映射保留过滤条件。
+- `go test -race ./...` 通过（41.4s），`go vet ./...` 通过。
+- 新增集成测试 `filter_test.go`：`TestExcludeSelectorsAndDynamicFilters`（覆盖全排除 `!./!@docs`、正排组合、`--since 30d` 区分 60 天前与 1 天前提交、过滤后接 `exec`、`--dirty`/`--staged`/`--clean`/`--branch`/`--kind` 组合、0 命中返回空 JSON 数组 `[]` 与零退出码、`plan --json` CLI 映射保留过滤参数，以及非法排除分组/无效日期/冲突标志拦截）。
+- 规范：无需新增 — 排除语法与动态筛选标志已记录在 `README.md` / `README.zh-CN.md` 并由 `filter_test.go` 回归约束。
