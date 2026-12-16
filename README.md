@@ -256,4 +256,6 @@ your package manager.
 
 Pull requests and pushes to main run the test suite. Pushing a stable
 `vMAJOR.MINOR.PATCH` tag runs the same checks and publishes all six
-binaries plus `SHA256SUMS` to GitHub Releases.
+binaries plus `SHA256SUMS` to GitHub Releases. The release job runs the
+previous Linux amd64 binary's updater and compares both the installed
+binary and its backup byte for byte with the expected versions.

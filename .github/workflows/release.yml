@@ -42,7 +42,34 @@ jobs:
         run: bash scripts/release.sh "$GITHUB_REF_NAME"
       - name: Verify embedded version
         run: test "$(dist/agent-repos_linux_amd64 --version)" = "agent-repos version $GITHUB_REF_NAME"
+      - name: Download the previous stable CLI for the upgrade test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty')
+          if [[ -n "$previous" && "$previous" != "$GITHUB_REF_NAME" ]]; then
+            mkdir previous
+            cd previous
+            gh release download "$previous" --repo "$GITHUB_REPOSITORY" -p agent-repos_linux_amd64 -p SHA256SUMS
+            sha256sum -c SHA256SUMS --ignore-missing
+            chmod +x agent-repos_linux_amd64
+          fi
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "agent-repos $GITHUB_REF_NAME" --generate-notes
+
+      - name: Verify self-update against the public release
+        run: |
+          if [[ -x previous/agent-repos_linux_amd64 ]]; then
+            cli=previous/agent-repos_linux_amd64
+            "$cli" --version
+            cp "$cli" previous/original
+            for attempt in 1 2 3 4; do
+              "$cli" update && cmp -s "$cli" dist/agent-repos_linux_amd64 && break
+              sleep 10
+            done
+            cmp "$cli" dist/agent-repos_linux_amd64
+            cmp "$cli.previous" previous/original
+            "$cli" --version
+          fi

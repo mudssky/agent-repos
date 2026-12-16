@@ -174,8 +174,7 @@ func replaceExecutable(next, target string) error {
 func updateCommand() *cobra.Command {
 	var check bool
 	cmd := &cobra.Command{Use: "update", Short: "Check or install the latest stable GitHub release", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		client := &http.Client{Timeout: 90 * time.Second}
-		rel, err := latest(client)
+		rel, err := latest(&http.Client{Timeout: 20 * time.Second})
 		if err != nil {
 			return err
 		}
@@ -189,7 +188,7 @@ func updateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := rel.install(client, target); err != nil {
+			if err := rel.install(&http.Client{Timeout: 15 * time.Minute}, target); err != nil {
 				return err
 			}
 		}
