@@ -18,11 +18,12 @@
 
 ## Acceptance Criteria
 
-- [ ] `agent-repos completion bash|zsh|fish` 可正常生成补全脚本，且 `__complete` 对 `status` 补全路径/`@group`、对 `run` 补全脚本名。
-- [ ] 短别名 `st`/`p`/`x`/`r`/`ci`/`ls` 正常工作且不破坏原命令。
-- [ ] `agent-repos list` 支持全套筛选条件，一行一路径输出，`--abs` 输出绝对路径，`--json` 输出字符串数组。
+- [x] `agent-repos completion bash|zsh|fish` 可正常生成补全脚本，且 `__complete` 对 `status` 补全路径/`@group`、对 `run` 补全脚本名。
+- [x] 短别名 `st`/`p`/`x`/`r`/`ci`/`ls` 正常工作且不破坏原命令。
+- [x] `agent-repos list` 支持全套筛选条件，一行一路径输出，`--abs` 输出绝对路径，`--json` 输出字符串数组。
 
 ## Verification
 
-- `go test -race ./...`、`go vet ./...`。
-- 测试覆盖：`__complete` 动态补全输出断言、短别名执行、`list` 文本/`--abs`/`--json` 与动态筛选组合。
+- `go test -race ./...` 通过（38.4s），`go vet ./...` 通过。
+- 新增测试 `completion_test.go`：`TestCompletionAliasesAndList`（覆盖 `completion bash`、`__complete status` 补全 `@group`/仓库路径与 `!` 排除项、`__complete run` 补全脚本名与说明、短别名 `st`/`ls`/`r`/`x`、`list` 一行一路径 / `--abs` / `--json`）。
+- 规范：无需新增 — 语言包覆盖门禁测试已自动校验新增的 `list`/`completion` 命令与标志。
