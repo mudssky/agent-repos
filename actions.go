@@ -9,6 +9,8 @@ import (
 )
 
 type delivery struct {
+	agent                               *agentConfig
+	note                                string
 	message                             string
 	push, snapshot, syncFirst, pushOnly bool
 }
@@ -86,7 +88,7 @@ func (r repository) recheck() error {
 }
 
 func (d delivery) execute(repos []repository) error {
-	if !d.pushOnly && strings.TrimSpace(d.message) == "" {
+	if !d.pushOnly && d.agent == nil && strings.TrimSpace(d.message) == "" {
 		return errors.New("supply a commit message with -m")
 	}
 	changes, err := d.plan(repos)
@@ -135,7 +137,24 @@ func (d delivery) execute(repos []repository) error {
 				return err
 			}
 		}
-		if _, err := git(r.dir, "commit", "-m", d.message); err != nil {
+		message := d.message
+		if d.agent != nil {
+			if len(c.links) > 0 {
+				current := repository{dir: r.dir, Path: r.Path, url: r.url}
+				if err := current.inspect(); err != nil {
+					return err
+				}
+				if current.Head != r.Head || current.Branch != r.Branch || current.Conflicts > 0 || len(current.StagedFiles) != len(r.StagedFiles)+len(c.links) {
+					return fmt.Errorf("%s: review snapshot changes", r.Path)
+				}
+				r.index, r.StagedFiles = current.index, current.StagedFiles
+			}
+			message, err = d.agent.title(*r, d.note)
+			if err != nil {
+				return fmt.Errorf("%s: %w", r.Path, err)
+			}
+		}
+		if _, err := git(r.dir, "commit", "-m", message); err != nil {
 			return err
 		}
 		head, err := git(r.dir, "rev-parse", "HEAD")

@@ -28,6 +28,7 @@ func main() {
 func command() *cobra.Command {
 	var dir string
 	var d delivery
+	var agent bool
 	var verbose, asJSON, locked bool
 	cli := &cobra.Command{Use: "agent-repos", Short: "Inspect and sync a multi-repo workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.CompletionOptions.DisableDefaultCmd = true
@@ -41,6 +42,9 @@ func command() *cobra.Command {
 			return err
 		}
 		action := cmd.Name()
+		if action == "config" {
+			return showAgent(cmd.OutOrStdout(), root)
+		}
 		selector := ""
 		if len(args) > 0 {
 			selector = args[0]
@@ -80,7 +84,17 @@ func command() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if action == "commit" || action == "push" || (action == "sync" && !locked) {
+		if agent || action == "auto" {
+			a, err := loadAgent(root, "commit")
+			if err != nil {
+				return err
+			}
+			if len(a.args) == 0 {
+				return fmt.Errorf("agent disabled; use commit -m")
+			}
+			d.agent = &a
+		}
+		if action == "auto" || action == "commit" || action == "push" || (action == "sync" && !locked) {
 			if action == "sync" {
 				err = syncRepos(repos)
 			} else {
@@ -124,7 +138,7 @@ func command() *cobra.Command {
 			return encoder.Encode(repos)
 		}
 		if action == "prompt" {
-			return handoff(out, repos)
+			return handoff(out, repos, d.note)
 		}
 		return display(out, repos, action == "tree", verbose)
 	}
@@ -134,18 +148,25 @@ func command() *cobra.Command {
 		{"tree", "Show nested repository paths and branches"},
 		{"init", "Clone missing repositories and initialize submodules from trusted manifests"},
 		{"sync", "Fetch and fast-forward clean tracking branches"},
+		{"config", "Show local agent settings without command arguments"},
+		{"auto", "Ask an agent to commit staged changes without pushing"},
 		{"commit", "Commit staged files, optionally update snapshots and push"},
 		{"push", "Push existing ahead commits, children first"},
 		{"workspace", "Print a VS Code workspace file for the workspace root"},
 		{"prompt", "Print a read-only handoff for a coding agent"},
 	} {
 		sub := &cobra.Command{Use: item.name + " [path|@group]", Short: item.desc, Args: cobra.MaximumNArgs(1), RunE: run}
-		if item.name == "init" {
-			sub.Use = "init"
+		if item.name == "init" || item.name == "config" {
+			sub.Use = item.name
 			sub.Args = cobra.NoArgs
 		}
+		if item.name == "auto" || item.name == "prompt" || item.name == "commit" {
+			sub.Flags().StringVar(&d.note, "note", "", "additional agent instructions")
+		}
 		if item.name == "commit" {
+			sub.Flags().BoolVar(&agent, "agent", false, "generate a title for each staged diff")
 			sub.Flags().StringVarP(&d.message, "message", "m", "", "commit message")
+			sub.MarkFlagsMutuallyExclusive("message", "agent")
 			sub.Flags().BoolVar(&d.push, "push", false, "push new and existing ahead commits")
 			sub.Flags().BoolVar(&d.snapshot, "snapshot", false, "record changed submodule pointers in selected parents")
 			sub.Flags().BoolVar(&d.syncFirst, "sync-first", false, "fast-forward other clean behind checkouts first")

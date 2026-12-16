@@ -136,3 +136,33 @@ Review newly synced revisions separately before using `--snapshot`.
 `--push` includes all selected ahead commits, even those made earlier.
 A failed push stops later pushes. Local commits and successful pushes
 remain in place. Inspect status before retrying with `push`.
+
+## Agent-assisted commits
+
+```sh
+agent-repos config
+agent-repos prompt --note "Review the API change"
+agent-repos auto apps/api
+agent-repos commit --agent --push
+```
+
+The menu accepts a manual title or, when left empty, an agent-generated
+title with optional instructions. `prompt` prints a read-only handoff.
+`auto` never pushes. Only request `--push` to publish commits.
+
+The default command is Pi with model `local/glm-5.3-flash`, tools disabled.
+Configure it in the workspace root's local Git config. A custom command
+receives the prompt and staged diff on stdin and must output a single
+title. Arguments are passed directly without a shell.
+
+```sh
+git config --local repos.commitCommand '["my-title-tool","--stdin"]'
+git config --local repos.commitPrompt "Use English"
+git config --local repos.commitCommand manual
+git config --local repos.commitCommand pi
+```
+
+Review staged content before using an agent. It is sent to the configured
+provider. Common sensitive paths and oversized diffs are rejected, but
+filename checks cannot detect secrets in ordinary files. Use `commit -m`
+to keep the diff local. Only configure commands you trust.
