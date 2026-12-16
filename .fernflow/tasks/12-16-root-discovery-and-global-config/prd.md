@@ -16,11 +16,12 @@
 
 ## Acceptance Criteria
 
-- [ ] 在嵌套子仓目录内不传 `-C` 运行 `status`、`plan`、`run` 等命令，自动解析到顶层工作区根；显式 `-C` 严格按指定目录生效。
-- [ ] 全局配置文件作为 `repos.local.yaml` 的下层回退生效（覆盖 `ui.language`/`ui.style`/`ui.theme`/`sync.fetchOnStart`/`commitCommand`/`resolveCommand`/`model`/提示词），且 `config --global init|set|unset` 在工作区内外均可用。
-- [ ] 工作区 `repos.local.yaml` 仍高于全局配置，既有优先级与安全边界不变。
+- [x] 在嵌套子仓目录内不传 `-C` 运行 `status`、`plan`、`run` 等命令，自动解析到顶层工作区根；显式 `-C` 严格按指定目录生效。
+- [x] 全局配置文件作为 `repos.local.yaml` 的下层回退生效（覆盖 `ui.language`/`ui.style`/`ui.theme`/`sync.fetchOnStart`/`commitCommand`/`resolveCommand`/`model`/提示词），且 `config --global init|set|unset` 在工作区内外均可用。
+- [x] 工作区 `repos.local.yaml` 仍高于全局配置，既有优先级与安全边界不变。
 
 ## Verification
 
-- `go test -race ./...`、`go vet ./...`。
-- 集成测试覆盖：子仓/深层子目录自动寻根、显式 `-C` 不上跳、全局配置读写与多层回退优先级验证。
+- `go test -race ./...` 通过（39.3s），`go vet ./...` 通过。
+- 新增集成测试 `TestAutoRootDiscoveryAndGlobalConfig`（`config_test.go`）：验证深层子仓目录自动寻根、显式 `-C` 不上跳、独立仓库不误跳、非 Git 目录下执行 `config --global set`、全局配置回退生效以及工作区 `repos.local.yaml` 覆盖优先级。
+- 规范：无需新增 — 均由 `config_test.go` 与语言包完整性单测约束。
