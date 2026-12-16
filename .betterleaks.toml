@@ -1,0 +1,3 @@
+# Keep the scanner's full default rule set; no path or rule-wide exemptions.
+[extend]
+useDefault = true

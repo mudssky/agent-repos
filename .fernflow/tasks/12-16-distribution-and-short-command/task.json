@@ -1,0 +1,32 @@
+{
+  "id": "distribution-and-short-command",
+  "name": "distribution-and-short-command",
+  "title": "多渠道发布（GoReleaser / Homebrew Tap / Scoop / 安装脚本）、repos 短命令入口与 Windows 兼容收口",
+  "description": "建立 agent-repos 跨平台分发体系：接入 GoReleaser 自动发布 GitHub Releases、mudssky/homebrew-tap（macOS/Linux）与 mudssky/scoop-bucket（Windows），补充 install.sh/install.ps1 一键校验安装脚本；统一提供短命令入口 repos（Unix 软链 / Scoop shim）；补齐 skill.go Windows 软链降级复制与中文安装回执语序修正。",
+  "status": "planning",
+  "dev_type": "feature",
+  "scope": "distribution",
+  "package": null,
+  "priority": "P1",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    ".github/workflows/release.yml",
+    "scripts/release.sh",
+    "internal/ops/skill.go",
+    "internal/ops/update.go",
+    "internal/cli/cli.go"
+  ],
+  "notes": "用户已确认短命令命名为 repos（Unix 软链 + Windows Scoop shim），待确认是否开启自建 homebrew-tap / scoop-bucket 仓库与是否顺手补 install.sh/install.ps1。",
+  "meta": {}
+}

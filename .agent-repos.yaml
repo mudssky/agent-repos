@@ -2,10 +2,30 @@ version: 1
 desc: 面向人与编程 Agent 的多仓 Git 工作区控制面 CLI/TUI（Go）
 tags: [tool, go, cli, agent, oss, core]
 
+agent:
+  commitPrompt: 保留 Go、Git、CLI 和命令名称的原文，说明改动目的。
+  resolvePrompt: 保留双方的安全校验、错误处理和测试覆盖。
+  syncPrompt: 分别说明分支快进、子模块快照差异和未提交改动。
+
 scripts:
+  qa:
+    desc: 完整只读质量门禁（格式检查 + golangci-lint 增量基线 + go mod tidy + betterleaks + 全量竞态测试）
+    cmd: "golangci-lint fmt --diff && golangci-lint run --new-from-rev=af8f9b5ea03e5fe656a4ba631832330fd763970c ./... && go mod tidy -diff && betterleaks dir --no-banner --redact -c .betterleaks.toml . && go mod verify && go test -race -count=1 ./..."
+  format:
+    desc: 自动格式化全部 Go 源文件（gofumpt + goimports）
+    cmd: ["golangci-lint", "fmt"]
+  lint:
+    desc: 运行 golangci-lint v2（基于 af8f9b5 基线拦截新增问题）
+    cmd: ["golangci-lint", "run", "--new-from-rev=af8f9b5ea03e5fe656a4ba631832330fd763970c", "./..."]
+  lint:all:
+    desc: 运行全量 golangci-lint v2（查看存量清理进度）
+    cmd: ["golangci-lint", "run", "./..."]
+  secrets:
+    desc: 运行 betterleaks 工作区与历史密钥扫描
+    cmd: "betterleaks dir --no-banner --redact -c .betterleaks.toml . && betterleaks git --no-banner --redact -c .betterleaks.toml ."
   check:
     desc: 静态检查与竞态全量测试（与 GitHub Actions CI 一致）
-    cmd: "go mod verify && go vet ./... && go test -race -count=1 ./..."
+    cmd: "go mod verify && go mod tidy -diff && golangci-lint fmt --diff && golangci-lint run --new-from-rev=af8f9b5ea03e5fe656a4ba631832330fd763970c ./... && go test -race -count=1 ./..."
   test:
     desc: 快速运行全量单元测试
     cmd: ["go", "test", "-count=1", "./..."]
@@ -13,8 +33,11 @@ scripts:
     desc: 编译当前平台二进制到 ./agent-repos
     cmd: ["go", "build", "."]
   install:
-    desc: 编译并安装本地二进制到 ~/.local/bin/agent-repos
-    cmd: "go build -trimpath -o \"$HOME/.local/bin/agent-repos\" ."
+    desc: 编译并安装本地二进制到 ~/.local/bin/agent-repos，并维护 repos 软链
+    cmd: "go build -trimpath -o \"$HOME/.local/bin/agent-repos\" . && ln -sfn \"$HOME/.local/bin/agent-repos\" \"$HOME/.local/bin/repos\""
+  setup-hooks:
+    desc: 启用仓库内置 .githooks（一次配置，所有 git worktree 自动继承）
+    cmd: ["git", "config", "core.hooksPath", ".githooks"]
   release:
-    desc: 打稳定 tag 并推送至 GitHub 触发跨平台 Release（用法：agent-repos run release -- vX.Y.Z）
-    cmd: "tag=\"$1\"; test -n \"$tag\" || { echo 'usage: agent-repos run release -- vX.Y.Z' >&2; exit 2; }; git tag -a \"$tag\" -m \"Release $tag\" && git push origin main \"$tag\""
+    desc: 打稳定 tag 并推送至 GitHub 触发跨平台 Release（用法：repos run release -- vX.Y.Z）
+    cmd: "tag=\"$1\"; test -n \"$tag\" || { echo 'usage: repos run release -- vX.Y.Z' >&2; exit 2; }; git tag -a \"$tag\" -m \"Release $tag\" && git push origin main \"$tag\""

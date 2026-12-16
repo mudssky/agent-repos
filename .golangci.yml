@@ -1,0 +1,176 @@
+# golangci-lint 严格配置（源自 project-standards assets/templates/common/optional/go/.golangci.yml）。
+# 维护者说明与接线方式见 project-standards 的 references/go-tooling.md。
+version: "2"
+
+run:
+  relative-path-mode: gomod
+
+linters:
+  default: standard
+  enable:
+    # 错误处理
+    - errchkjson
+    - errname
+    - errorlint
+    - nilerr
+    - nilnesserr
+    # 资源与 context
+    - bodyclose
+    - containedctx
+    - contextcheck
+    - fatcontext
+    - noctx
+    - rowserrcheck
+    - sqlclosecheck
+    # 正确性
+    - asasalint
+    - bidichk
+    - copyloopvar
+    - durationcheck
+    - exhaustive
+    - forcetypeassert
+    - gocheckcompilerdirectives
+    - gochecksumtype
+    - makezero
+    - musttag
+    - predeclared
+    - reassign
+    - recvcheck
+    # 安全
+    - gosec
+    # 复杂度
+    - cyclop
+    - funlen
+    - gocognit
+    - nestif
+    # 风格与现代化
+    - asciicheck
+    - canonicalheader
+    - exptostd
+    - forbidigo
+    - goconst
+    - gocritic
+    - godoclint
+    - gomoddirectives
+    - goprintffuncname
+    - iface
+    - intrange
+    - loggercheck
+    - mirror
+    - misspell
+    - modernize
+    - nakedret
+    - nolintlint
+    - nosprintfhostport
+    - perfsprint
+    - promlinter
+    - revive
+    - sloglint
+    - spancheck
+    - testableexamples
+    - testifylint
+    - thelper
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - usetesting
+    - wastedassign
+
+  settings:
+    cyclop:
+      max-complexity: 30
+      package-average: 10.0
+    errcheck:
+      check-type-assertions: true
+      exclude-functions:
+        - (*database/sql.Tx).Rollback
+        - (github.com/jackc/pgx/v5.Tx).Rollback
+    exhaustive:
+      check: [switch, map]
+      default-signifies-exhaustive: true
+    forbidigo:
+      forbid:
+        - pattern: ^(fmt\.Print(|f|ln)|print|println)$
+          msg: 日志用 slog，命令输出写入显式的 io.Writer（如 cmd.OutOrStdout()）
+      exclude-godoc-examples: true
+    funlen:
+      lines: 100
+      statements: 50
+      ignore-comments: true
+    gocognit:
+      min-complexity: 30
+    goconst:
+      min-len: 3
+      min-occurrences: 5
+      ignore-string-values: ["^(true|false)$"]
+    gocritic:
+      enabled-tags: [diagnostic, performance, style]
+      disabled-checks:
+        - commentedOutCode
+        - hugeParam
+        - octalLiteral
+        - paramTypeCombine
+        - rangeValCopy
+        - sloppyReassign
+        - unnamedResult
+        - whyNoLint
+    gosec:
+      excludes:
+        - G104
+        - G115
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+        - shadow
+    nakedret:
+      max-func-lines: 0
+    nestif:
+      min-complexity: 6
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    perfsprint:
+      strconcat: false
+    revive:
+      rules:
+        - name: unused-parameter
+          disabled: true
+    sloglint:
+      no-mixed-args: true
+      key-naming-case: snake
+
+  exclusions:
+    generated: lax
+    warn-unused: true
+    presets: [comments, std-error-handling, common-false-positives]
+    rules:
+      - path: _test\.go
+        linters:
+          - bodyclose
+          - canonicalheader
+          - containedctx
+          - contextcheck
+          - cyclop
+          - errcheck
+          - errchkjson
+          - forcetypeassert
+          - funlen
+          - gocognit
+          - goconst
+          - gosec
+          - musttag
+          - noctx
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/mudssky/agent-repos
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

@@ -1,0 +1,22 @@
+#!/usr/bin/env sh
+# Pre-commit hook (seconds-level, staged content only; worktree-safe via core.hooksPath).
+# Corresponding CI gates: .github/workflows/release.yml (lint + secret-scan jobs).
+set -eu
+
+# 1. Secret scan on staged changes (fail if betterleaks is missing; never fail-open).
+if ! command -v betterleaks >/dev/null 2>&1; then
+  echo "pre-commit: betterleaks is required on PATH for staged secret scanning" >&2
+  exit 1
+fi
+betterleaks git --pre-commit --staged --redact --no-banner -c .betterleaks.toml .
+
+# 2. Read-only Go format check on staged *.go files (matches go-tooling.md for non-Node repos).
+files=$(git diff --cached --name-only --diff-filter=ACMR -- '*.go')
+if [ -n "$files" ]; then
+  if ! command -v golangci-lint >/dev/null 2>&1; then
+    echo "pre-commit: golangci-lint is required on PATH for Go formatting check" >&2
+    exit 1
+  fi
+  # shellcheck disable=SC2086
+  golangci-lint fmt --diff $files
+fi

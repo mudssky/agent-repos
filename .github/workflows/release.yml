@@ -8,6 +8,14 @@ on:
 permissions:
   contents: read
 
+env:
+  GOTOOLCHAIN: local
+  GOLANGCI_LINT_VERSION: 2.14.0
+  GOLANGCI_LINT_SHA256: ab90aeb7b066f92a33415b638a50fe5344bbb75a0d32ad30cc248d88f81032ab
+  GOLANGCI_LINT_BASELINE: af8f9b5ea03e5fe656a4ba631832330fd763970c
+  BETTERLEAKS_VERSION: 2.0.2
+  BETTERLEAKS_SHA256: 881659245b702fb12b56ebc7feaac00be47db328e532804f7cc4ebd59c1ca68a
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -20,13 +28,62 @@ jobs:
         with:
           go-version: stable
       - run: go mod verify
-      - run: go vet ./...
+      - run: go mod tidy -diff
       - run: go test -race ./...
       - run: go build .
 
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - name: Install pinned golangci-lint
+        run: |
+          tmp=$(mktemp -d)
+          url="https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64.tar.gz"
+          curl -fsSL -o "${tmp}/golangci-lint.tar.gz" "$url"
+          echo "${GOLANGCI_LINT_SHA256}  ${tmp}/golangci-lint.tar.gz" | sha256sum -c -
+          tar -xzf "${tmp}/golangci-lint.tar.gz" -C "$tmp"
+          install -m 0755 "${tmp}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint" /usr/local/bin/golangci-lint
+          golangci-lint version
+      - name: Verify golangci-lint config and formatting
+        run: |
+          golangci-lint config verify -c .golangci.yml
+          golangci-lint fmt --diff
+      - name: Run golangci-lint (new issues since baseline)
+        run: golangci-lint run --new-from-rev="${GOLANGCI_LINT_BASELINE}" ./...
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned betterleaks
+        run: |
+          tmp=$(mktemp -d)
+          url="https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "${tmp}/betterleaks.tar.gz" "$url"
+          echo "${BETTERLEAKS_SHA256}  ${tmp}/betterleaks.tar.gz" | sha256sum -c -
+          tar -xzf "${tmp}/betterleaks.tar.gz" -C "$tmp"
+          install -m 0755 "${tmp}/betterleaks" /usr/local/bin/betterleaks
+          betterleaks --version
+      - name: Scan repository for secrets
+        run: |
+          betterleaks dir --no-banner --redact -c .betterleaks.toml .
+          betterleaks git --no-banner --redact -c .betterleaks.toml .
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    needs: [test, lint, secret-scan]
     permissions:
       contents: write
     runs-on: ubuntu-latest
