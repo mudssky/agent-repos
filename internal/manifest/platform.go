@@ -9,14 +9,17 @@ import (
 )
 
 // ValidColumns lists all supported display columns for status/tree tables.
-var ValidColumns = []string{"path", "remote", "source", "branch", "status"}
+var ValidColumns = []string{"path", "remote", "source", "branch", "status", "desc"}
 
 // ColumnPresets lists selectable ui.columns presets shown in the interactive TUI settings.
 var ColumnPresets = []string{
 	"auto",
+	"path,remote,source,branch,status,desc",
+	"path,remote,branch,status,desc",
 	"path,remote,source,branch,status",
 	"path,remote,branch,status",
 	"path,source,branch,status",
+	"path,branch,status,desc",
 	"path,branch,status",
 }
 

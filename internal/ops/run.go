@@ -219,7 +219,7 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 
 	if !isMulti {
 		if !hasRootSpec {
-			return fmt.Errorf("script %q not found in root repos.yaml; run 'agent-repos run' to list scripts or use '-r' for child repositories", req.ScriptName)
+			return fmt.Errorf("script %q not found in root %s; run 'agent-repos run' to list scripts or use '-r' for child repositories", req.ScriptName, manifest.ManifestName)
 		}
 		rootRepo := req.Workspace.Repos[0]
 		resolved := resolveScriptCommand(rootSpec, req.ExtraArgs)

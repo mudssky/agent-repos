@@ -165,7 +165,7 @@ func TestAgentPlan(t *testing.T) {
 	if mustGit(t, root, "rev-parse", "origin/main") != before || mustGit(t, root, "rev-parse", "HEAD") != before || mustGit(t, root, "diff", "--cached", "--name-only") != "data" {
 		t.Fatal("preview changed Git state")
 	}
-	write(t, root, "repos.yaml", "version: 1\nrepos:\n  child: {url: https://example.org/child}\n")
+	write(t, root, "agent-repos.yaml", "version: 1\nrepos:\n  child: {url: https://example.org/child}\n")
 	if got := run(t, root, "plan", "child", "--json"); strings.Contains(got, `"init"`) || strings.Contains(got, `"init-sync"`) || strings.Contains(got, `"path":"."`) {
 		t.Fatal(got)
 	}

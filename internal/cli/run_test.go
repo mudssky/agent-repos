@@ -22,18 +22,18 @@ func TestRunRootAndPolymorphicScriptsWithFilters(t *testing.T) {
 
 	now := time.Now()
 	// Child manifests define polymorphic "test" scripts (shell string vs argv array).
-	write(t, goSvc, "repos.yaml", "version: 1\nscripts:\n  test: [\"echo\", \"go-test-ok\"]\n")
-	mustGit(t, goSvc, "add", "repos.yaml")
+	write(t, goSvc, "agent-repos.yaml", "version: 1\nscripts:\n  test: [\"echo\", \"go-test-ok\"]\n")
+	mustGit(t, goSvc, "add", "agent-repos.yaml")
 	commitWithDate(t, goSvc, "go-recent", now.AddDate(0, 0, -2))
 
-	write(t, nodeSvc, "repos.yaml", "version: 1\nscripts:\n  test: \"echo node-test-ok\"\n")
-	mustGit(t, nodeSvc, "add", "repos.yaml")
+	write(t, nodeSvc, "agent-repos.yaml", "version: 1\nscripts:\n  test: \"echo node-test-ok\"\n")
+	mustGit(t, nodeSvc, "add", "agent-repos.yaml")
 	commitWithDate(t, nodeSvc, "node-old", now.AddDate(0, 0, -50))
 
 	// docsSvc intentionally defines no "test" script.
 	commitWithDate(t, docsSvc, "docs-recent", now.AddDate(0, 0, -1))
 
-	write(t, root, "repos.yaml", fmt.Sprintf(`version: 1
+	write(t, root, "agent-repos.yaml", fmt.Sprintf(`version: 1
 repos:
   apps/go: {url: %q, branch: main}
   apps/node: {url: %q, branch: main}
@@ -51,7 +51,7 @@ scripts:
     timeout: "1m"
 `, goSvc, nodeSvc, docsSvc))
 	run(t, root, "init")
-	mustGit(t, root, "add", ".gitignore", "repos.yaml")
+	mustGit(t, root, "add", ".gitignore", "agent-repos.yaml")
 	commitWithDate(t, root, "root-old", now.AddDate(0, 0, -45))
 
 	// 1. Bare "run" lists root scripts; "run -r --json" lists scripts across all repos.
@@ -123,7 +123,7 @@ scripts:
 
 	// 6. Verify --dry-run never executes commands.
 	marker := filepath.Join(root, "should-not-exist")
-	write(t, root, "repos.yaml", fmt.Sprintf("version: 1\nscripts:\n  touch-file: [\"touch\", %q]\n", marker))
+	write(t, root, "agent-repos.yaml", fmt.Sprintf("version: 1\nscripts:\n  touch-file: [\"touch\", %q]\n", marker))
 	run(t, root, "run", "touch-file", "--dry-run")
 	if gitx.Exists(marker) {
 		t.Fatal("--dry-run executed command")
@@ -143,7 +143,7 @@ func TestStreamOutputAndInvalidScriptSchema(t *testing.T) {
 	root := seed(t, d, "root")
 	a := seed(t, d, "a")
 	b := seed(t, d, "b")
-	write(t, root, "repos.yaml", fmt.Sprintf(`version: 1
+	write(t, root, "agent-repos.yaml", fmt.Sprintf(`version: 1
 repos:
   apps/a: {url: %q, branch: main}
   apps/b: {url: %q, branch: main}
@@ -179,7 +179,7 @@ scripts:
 		"version: 1\nscripts:\n  bad: {cmd: echo, timeout: invalid}\n",
 		"version: 1\nscripts:\n  \"bad name\": \"echo hi\"\n",
 	} {
-		write(t, root, "repos.yaml", badYAML)
+		write(t, root, "agent-repos.yaml", badYAML)
 		if _, err := manifest.Load(root); err == nil {
 			t.Fatalf("expected loadManifest to reject:\n%s", badYAML)
 		}

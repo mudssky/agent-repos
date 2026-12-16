@@ -30,7 +30,7 @@ func TestExcludeSelectorsAndDynamicFilters(t *testing.T) {
 	commitWithDate(t, subSrc, "recent-sub", now.AddDate(0, 0, -1))
 
 	mustGit(t, root, "submodule", "add", "-b", "main", subSrc, "libs/sub")
-	write(t, root, "repos.yaml", fmt.Sprintf(`version: 1
+	write(t, root, "agent-repos.yaml", fmt.Sprintf(`version: 1
 repos:
   apps/active: {url: %q, branch: main}
   apps/stale: {url: %q, branch: main}
@@ -40,7 +40,7 @@ groups:
   docs: ["docs/*"]
 `, activeSrc, staleSrc, docsSrc))
 	run(t, root, "init")
-	mustGit(t, root, "add", ".gitmodules", ".gitignore", "repos.yaml")
+	mustGit(t, root, "add", ".gitmodules", ".gitignore", "agent-repos.yaml")
 	commitWithDate(t, root, "setup-old", now.AddDate(0, 0, -60))
 
 	// 1. Exclude-only selectors start from the whole workspace.

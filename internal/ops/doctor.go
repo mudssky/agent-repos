@@ -92,7 +92,7 @@ func RunDoctor(ctx context.Context, root string, localLimit int) DoctorReport {
 			rep.add(DoctorCheck{
 				Category: "config", Status: "error", Path: config.LocalName,
 				Summary: err.Error(),
-				Hint:    "ensure repos.local.yaml is untracked, a regular file, and valid YAML",
+				Hint:    "ensure " + config.LocalName + " is untracked, a regular file, and valid YAML",
 			})
 		} else if gitx.Exists(localPath) {
 			rep.add(DoctorCheck{Category: "config", Status: "ok", Path: config.LocalName, Summary: "workspace local config valid and untracked"})
@@ -134,7 +134,7 @@ func RunDoctor(ctx context.Context, root string, localLimit int) DoctorReport {
 			rep.add(DoctorCheck{
 				Category: "manifest", Status: "error", Path: ".",
 				Summary: err.Error(),
-				Hint:    "fix repos.yaml, .gitmodules, or mismatched origin URLs",
+				Hint:    "fix " + manifest.ManifestName + ", .gitmodules, or mismatched origin URLs",
 			})
 		} else {
 			repoIssues := 0
@@ -236,12 +236,12 @@ func RunDoctor(ctx context.Context, root string, localLimit int) DoctorReport {
 					Summary: fmt.Sprintf("all %d discovered repositories are healthy", len(w.Repos)),
 				})
 			}
-			// Report unmanaged local Git repositories under root that are not declared in repos.yaml/.gitmodules.
+			// Report unmanaged local Git repositories under root that are not declared in agent-repos.yaml/.gitmodules/discover.
 			if unmanaged, uerr := ScanUnmanagedRepos(root); uerr == nil {
 				for _, u := range unmanaged {
 					rep.add(DoctorCheck{
 						Category: "unmanaged", Status: "warn", Path: u.Path,
-						Summary: "unmanaged local Git repository not declared in repos.yaml or .gitmodules",
+						Summary: "unmanaged local Git repository not declared in " + manifest.ManifestName + " or .gitmodules",
 						Hint:    "run 'agent-repos adopt --dry-run' to adopt it, or remove temporary checkouts",
 					})
 				}

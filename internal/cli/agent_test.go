@@ -105,7 +105,7 @@ func TestAgentSettingsAndHandoff(t *testing.T) {
 		t.Fatal(got)
 	}
 	run(t, root, "config", "set", "syncPrompt", "team sync")
-	write(t, root, "repos.yaml", "version: 1\nrepos:\n  lib: {url: 'https://example.com/lib'}\n")
+	write(t, root, "agent-repos.yaml", "version: 1\nrepos:\n  lib: {url: 'https://example.com/lib'}\n")
 	if got := run(t, root, "prompt"); !strings.Contains(got, "team sync") || strings.Contains(got, "team commit") {
 		t.Fatal(got)
 	}

@@ -40,8 +40,8 @@ func RenderInitTemplate(name string) (string, error) {
 		return "version: 1\nrepos: {}\n", nil
 	case "workspace":
 		return `version: 1
-# Multi-repo workspace manifest (supports multiple remotes, groups, lazy archive paths, and scripts).
-# Local-only preferences and external cross-directory links belong in untracked repos.local.yaml.
+# Multi-repo workspace manifest (supports multiple remotes, groups, lazy archive paths, discover globs, and scripts).
+# Local-only preferences and external cross-directory links belong in untracked agent-repos.local.yaml.
 defaults:
   remote: gitea
   branch: main
@@ -52,6 +52,10 @@ remotes:
 
 lazy:
   - "archive/*"
+
+# Optional pnpm-workspace-style glob patterns to auto-discover existing local Git repos without listing each one:
+# discover:
+#   - "labs/*"
 
 repos: {}
 
@@ -115,7 +119,7 @@ scripts:
 }
 
 // ScaffoldWorkspace initializes a Git repository (when gitInit is true) and writes
-// the chosen repos.yaml template if absent. Refuses to overwrite an existing repos.yaml.
+// the chosen agent-repos.yaml template if absent. Refuses to overwrite an existing manifest.
 func ScaffoldWorkspace(root, template string, templateExplicit, gitInit bool) (bool, error) {
 	if gitInit && !gitx.Exists(filepath.Join(root, ".git")) {
 		if err := os.MkdirAll(root, 0755); err != nil {
@@ -128,16 +132,16 @@ func ScaffoldWorkspace(root, template string, templateExplicit, gitInit bool) (b
 	if err := gitx.Checkout(root); err != nil {
 		return false, err
 	}
-	file := filepath.Join(root, "repos.yaml")
-	if gitx.Exists(file) {
+	if existing := ResolvePath(root); existing != "" {
 		if templateExplicit {
-			return false, fmt.Errorf("%s already exists; refusing to overwrite with --template", file)
+			return false, fmt.Errorf("%s already exists; refusing to overwrite with --template", existing)
 		}
 		return false, nil
 	}
 	if !templateExplicit && gitx.Exists(filepath.Join(root, ".gitmodules")) {
 		return false, nil
 	}
+	file := filepath.Join(root, ManifestName)
 	content, err := RenderInitTemplate(template)
 	if err != nil {
 		return false, err

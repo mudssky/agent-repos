@@ -19,7 +19,7 @@ func TestExecMultiRepoGroupedOutputAndMissingSkip(t *testing.T) {
 	a := seed(t, d, "a")
 	b := seed(t, d, "b")
 	missing := seed(t, d, "missing")
-	write(t, root, "repos.yaml", fmt.Sprintf(`version: 1
+	write(t, root, "agent-repos.yaml", fmt.Sprintf(`version: 1
 repos:
   apps/a: {url: %q, branch: main}
   apps/b: {url: %q, branch: main}
@@ -28,7 +28,7 @@ groups:
 `, a, b))
 	run(t, root, "init")
 	// Add a third missing checkout after init to verify skipped reporting.
-	write(t, root, "repos.yaml", fmt.Sprintf(`version: 1
+	write(t, root, "agent-repos.yaml", fmt.Sprintf(`version: 1
 repos:
   apps/a: {url: %q, branch: main}
   apps/b: {url: %q, branch: main}
@@ -76,7 +76,7 @@ func TestExecPartialFailureTimeoutAndFailFast(t *testing.T) {
 	a := seed(t, d, "a")
 	b := seed(t, d, "b")
 	c := seed(t, d, "c")
-	write(t, root, "repos.yaml", fmt.Sprintf(`version: 1
+	write(t, root, "agent-repos.yaml", fmt.Sprintf(`version: 1
 repos:
   apps/a: {url: %q, branch: main}
   apps/b: {url: %q, branch: main}

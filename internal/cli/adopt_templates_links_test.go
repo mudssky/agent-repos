@@ -24,7 +24,7 @@ func TestInitTemplatesAndGitInit(t *testing.T) {
 	if !gitx.Exists(filepath.Join(ws, ".git")) {
 		t.Fatal("expected --git-init to initialize .git")
 	}
-	data, err := os.ReadFile(filepath.Join(ws, "repos.yaml"))
+	data, err := os.ReadFile(filepath.Join(ws, "agent-repos.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,9 +39,9 @@ func TestInitTemplatesAndGitInit(t *testing.T) {
 		t.Fatalf("generated workspace template failed to load: %v", err)
 	}
 
-	// Refuses to overwrite existing repos.yaml when --template is explicitly passed.
+	// Refuses to overwrite existing agent-repos.yaml when --template is explicitly passed.
 	if _, err := runWithErr(ws, "init", "--template", "minimal"); err == nil || !strings.Contains(err.Error(), "already exists") {
-		t.Fatalf("expected error overwriting existing repos.yaml with --template, got %v", err)
+		t.Fatalf("expected error overwriting existing agent-repos.yaml with --template, got %v", err)
 	}
 
 	// 2. Verify remaining templates (hybrid-submodules, monorepo-hub, minimal) all parse cleanly.
@@ -114,8 +114,8 @@ func TestAdoptAndDoctorUnmanaged(t *testing.T) {
 	if !dry.DryRun || !dry.ManifestCreated || len(dry.Adopted) != 3 || len(dry.Skipped) != 1 {
 		t.Fatalf("unexpected dry-run adopt report: %+v", dry)
 	}
-	if gitx.Exists(filepath.Join(root, "repos.yaml")) {
-		t.Fatal("adopt --dry-run must not write repos.yaml")
+	if gitx.Exists(filepath.Join(root, "agent-repos.yaml")) {
+		t.Fatal("adopt --dry-run must not write agent-repos.yaml")
 	}
 
 	// Execute adopt via `init --scan` alias and verify files and manifest.
@@ -129,7 +129,7 @@ func TestAdoptAndDoctorUnmanaged(t *testing.T) {
 	// Verify apps/api preserved repo: backend because basename differs from remote name.
 	m, err := manifest.Load(root)
 	if err != nil {
-		t.Fatalf("adopted repos.yaml invalid: %v", err)
+		t.Fatalf("adopted agent-repos.yaml invalid: %v", err)
 	}
 	if m.Repos["apps/api"].Repo != "backend" {
 		t.Fatalf("expected apps/api to preserve repo=backend, got %+v", m.Repos["apps/api"])
@@ -175,7 +175,7 @@ func TestAddRepoCommand(t *testing.T) {
 	oldSrc := seed(t, remoteDir, "legacy.git")
 	existingSrc := seed(t, remoteDir, "existing.git")
 
-	write(t, root, "repos.yaml", fmt.Sprintf(`version: 1
+	write(t, root, "agent-repos.yaml", fmt.Sprintf(`version: 1
 defaults: {remote: team, branch: main}
 remotes:
   team: %q
@@ -184,7 +184,7 @@ lazy:
 repos: {}
 `, remoteDir))
 
-	// 1. Dry-run add previews without cloning or modifying repos.yaml.
+	// 1. Dry-run add previews without cloning or modifying agent-repos.yaml.
 	var dry ops.AddRepoReport
 	if err := json.Unmarshal([]byte(run(t, root, "add", "api", "apps/api", "--dry-run", "--json")), &dry); err != nil {
 		t.Fatal(err)
@@ -196,7 +196,7 @@ repos: {}
 		t.Fatal("add --dry-run must not clone")
 	}
 
-	// 2. Real add by short name + default remote clones and writes repos.yaml & .gitignore.
+	// 2. Real add by short name + default remote clones and writes agent-repos.yaml & .gitignore.
 	var added ops.AddRepoReport
 	if err := json.Unmarshal([]byte(run(t, root, "add", "api", "apps/api", "--json")), &added); err != nil {
 		t.Fatal(err)
@@ -245,7 +245,7 @@ func TestLocalLinksInWorkspace(t *testing.T) {
 	}
 	mustGit(t, d, "clone", "-q", extRemote, extDir)
 
-	write(t, root, "repos.yaml", "version: 1\nrepos: {}\n")
+	write(t, root, "agent-repos.yaml", "version: 1\nrepos: {}\n")
 	write(t, root, config.LocalName, fmt.Sprintf(`links:
   external/tool: %q
   external/missing: %q

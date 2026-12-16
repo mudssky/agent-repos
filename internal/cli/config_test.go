@@ -12,8 +12,8 @@ import (
 
 func TestLocalAndSharedAgentSettings(t *testing.T) {
 	root := seed(t, setup(t), "root")
-	write(t, root, "repos.yaml", "version: 1\nagent:\n  commitPrompt: project\n  resolvePrompt: shared\n")
-	mustGit(t, root, "add", "repos.yaml")
+	write(t, root, "agent-repos.yaml", "version: 1\nagent:\n  commitPrompt: project\n  resolvePrompt: shared\n")
+	mustGit(t, root, "add", "agent-repos.yaml")
 	mustGit(t, root, "commit", "-qm", "manifest")
 	mustGit(t, root, "config", "repos.commitPrompt", "legacy")
 	run(t, root, "config", "init")
@@ -50,11 +50,11 @@ func TestLocalAndSharedAgentSettings(t *testing.T) {
 
 func TestConfigBoundaries(t *testing.T) {
 	root := seed(t, setup(t), "root")
-	write(t, root, "repos.yaml", "version: 1\nagent: {commitCommand: unsafe}\n")
+	write(t, root, "agent-repos.yaml", "version: 1\nagent: {commitCommand: unsafe}\n")
 	if _, err := config.LoadAgent(root, "commit"); err == nil {
 		t.Fatal("executables in shared manifest")
 	}
-	write(t, root, "repos.yaml", "version: 1\n")
+	write(t, root, "agent-repos.yaml", "version: 1\n")
 	for _, data := range []string{"unknown: value", "model: a\nmodel: b", "model: a\n---\nmodel: b", "commitCommand: [tool, 2]"} {
 		write(t, root, config.LocalName, data)
 		if _, err := config.LoadAgent(root, "commit"); err == nil {
@@ -67,7 +67,7 @@ func TestConfigBoundaries(t *testing.T) {
 		t.Fatal("loaded tracked commands")
 	}
 	mustGit(t, root, "rm", "-f", config.LocalName)
-	if err := os.Symlink("repos.yaml", filepath.Join(root, config.LocalName)); err == nil {
+	if err := os.Symlink("agent-repos.yaml", filepath.Join(root, config.LocalName)); err == nil {
 		if err := config.EditConfig(root, []string{"set", "model", "new"}); err == nil {
 			t.Fatal("wrote through symlink")
 		}
@@ -78,7 +78,7 @@ func TestAutoRootDiscoveryAndGlobalConfig(t *testing.T) {
 	d := setup(t)
 	root := seed(t, d, "workspace")
 	api := seed(t, d, "api")
-	write(t, root, "repos.yaml", "version: 1\nrepos:\n  apps/api: {url: '"+api+"', branch: main}\n")
+	write(t, root, "agent-repos.yaml", "version: 1\nrepos:\n  apps/api: {url: '"+api+"', branch: main}\n")
 	run(t, root, "init")
 
 	// Nested directory inside a managed child clone auto-discovers the top workspace root.
@@ -96,7 +96,7 @@ func TestAutoRootDiscoveryAndGlobalConfig(t *testing.T) {
 		t.Fatalf("workspace.ResolveRoot(explicit) = %q, %v", explicitResolved, err)
 	}
 
-	// Unrelated standalone repo outside repos.yaml should stay at its own Git root.
+	// Unrelated standalone repo outside agent-repos.yaml should stay at its own Git root.
 	standalone := seed(t, d, "standalone")
 	if got, err := workspace.ResolveRoot(standalone, false); err != nil || got != standalone {
 		t.Fatalf("standalone repo resolved to %q, %v", got, err)
@@ -117,7 +117,7 @@ func TestAutoRootDiscoveryAndGlobalConfig(t *testing.T) {
 	if err := c.Execute(); err != nil {
 		t.Fatalf("config --global set commitCommand failed: %v", err)
 	}
-	// Workspace without repos.local.yaml inherits global defaults.
+	// Workspace without agent-repos.local.yaml inherits global defaults.
 	if got := run(t, root, "status"); !strings.Contains(got, "状态") {
 		t.Fatalf("expected global ui.language zh-CN to take effect, got:\n%s", got)
 	}
@@ -125,7 +125,7 @@ func TestAutoRootDiscoveryAndGlobalConfig(t *testing.T) {
 	if err != nil || len(a.Args) != 2 || a.Args[0] != "claude" {
 		t.Fatalf("expected global commitCommand fallback, got %+v %v", a, err)
 	}
-	// Workspace repos.local.yaml overrides global config.
+	// Workspace agent-repos.local.yaml overrides global config.
 	run(t, root, "config", "set", "ui.language", "en")
 	run(t, root, "config", "set", "commitCommand", "manual")
 	if got := run(t, root, "status"); !strings.Contains(got, "STATUS") {

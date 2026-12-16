@@ -158,9 +158,9 @@ func RunMoveRepo(root, rawSrc, rawDst string, opts MoveOptions) (MoveReport, err
 		return MoveReport{}, err
 	}
 
-	manifestFile := filepath.Join(root, "repos.yaml")
-	if !gitx.Exists(manifestFile) {
-		return MoveReport{}, fmt.Errorf("no repos.yaml found in %s", root)
+	manifestFile := manifest.ResolvePath(root)
+	if manifestFile == "" {
+		return MoveReport{}, fmt.Errorf("no %s found in %s", manifest.ManifestName, root)
 	}
 	m, err := manifest.Load(root)
 	if err != nil {
@@ -171,14 +171,14 @@ func RunMoveRepo(root, rawSrc, rawDst string, opts MoveOptions) (MoveReport, err
 		return MoveReport{}, err
 	}
 	if _, isSub := subs[src]; isSub {
-		return MoveReport{}, fmt.Errorf("%q is a Git submodule; mv only supports repos.yaml clone entries", src)
+		return MoveReport{}, fmt.Errorf("%q is a Git submodule; mv only supports %s clone entries", src, manifest.ManifestName)
 	}
 	decl, ok := m.Repos[src]
 	if !ok {
 		return MoveReport{}, fmt.Errorf("%q is not declared in %s", src, manifestFile)
 	}
 	if _, existsDst := m.Repos[dst]; existsDst {
-		return MoveReport{}, fmt.Errorf("destination %q already exists in repos.yaml", dst)
+		return MoveReport{}, fmt.Errorf("destination %q already exists in %s", dst, manifest.ManifestName)
 	}
 	if _, isSub := subs[dst]; isSub {
 		return MoveReport{}, fmt.Errorf("destination %q already belongs to .gitmodules", dst)
@@ -294,7 +294,7 @@ func RunMoveRepo(root, rawSrc, rawDst string, opts MoveOptions) (MoveReport, err
 	dec := yaml.NewDecoder(bytes.NewReader(newYAML))
 	dec.KnownFields(true)
 	if err := dec.Decode(&checkManifest); err != nil {
-		return MoveReport{}, fmt.Errorf("rewritten repos.yaml failed validation: %w", err)
+		return MoveReport{}, fmt.Errorf("rewritten %s failed validation: %w", manifest.ManifestName, err)
 	}
 	lazyAfter := checkManifest.IsLazyPath(dst)
 	if newDecl, ok := checkManifest.Repos[dst]; ok && newDecl.Lazy != nil {

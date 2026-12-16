@@ -21,9 +21,9 @@ import (
 )
 
 // LocalName is the untracked workspace-local configuration filename.
-const LocalName = "repos.local.yaml"
+const LocalName = "agent-repos.local.yaml"
 
-//go:embed repos.local.example.yaml
+//go:embed agent-repos.local.example.yaml
 var localTemplate []byte
 
 // Keys lists all supported configuration keys for config get/set/unset.
@@ -81,13 +81,15 @@ func LocalConfig(root string) (*yaml.Node, map[string]string, error) {
 	return readConfigFile(file, root, true)
 }
 
-// LocalLink describes an external local repository mounted via untracked repos.local.yaml.
-// Links are strictly local and never written to shared repos.yaml or .gitignore.
+// LocalLink describes an external local repository mounted via untracked agent-repos.local.yaml.
+// Links are strictly local and never written to shared agent-repos.yaml or .gitignore.
 type LocalLink struct {
-	Key    string // Virtual workspace-relative display/selector path (e.g. "external/other-repo")
-	Dir    string // Resolved absolute filesystem path on this machine
-	Branch string // Optional expected branch
-	Remote string // Optional remote alias/label override
+	Key    string   // Virtual workspace-relative display/selector path (e.g. "external/other-repo")
+	Dir    string   // Resolved absolute filesystem path on this machine
+	Branch string   // Optional expected branch
+	Remote string   // Optional remote alias/label override
+	Desc   string   // Optional description
+	Tags   []string // Optional tags
 }
 
 func expandHomePath(p string) (string, error) {
@@ -137,7 +139,8 @@ func parseLinksNode(file string, node *yaml.Node) ([]LocalLink, error) {
 		}
 		seen[key] = true
 
-		var rawPath, branch, remote string
+		var rawPath, branch, remote, desc string
+		var tags []string
 		switch vNode.Kind {
 		case yaml.ScalarNode:
 			if vNode.Tag != "!!str" || strings.TrimSpace(vNode.Value) == "" {
@@ -152,6 +155,21 @@ func parseLinksNode(file string, node *yaml.Node) ([]LocalLink, error) {
 					return nil, fmt.Errorf("%s: link %q duplicate field %q", file, key, fk)
 				}
 				fieldSeen[fk] = true
+				if fk == "tags" {
+					if fv.Kind != yaml.SequenceNode {
+						return nil, fmt.Errorf("%s: link %q field %q must be a string list", file, key, fk)
+					}
+					for _, item := range fv.Content {
+						if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+							return nil, fmt.Errorf("%s: link %q tags must contain strings", file, key)
+						}
+						if err := manifest.ValidateTag(item.Value); err != nil {
+							return nil, fmt.Errorf("%s: link %q: %w", file, key, err)
+						}
+						tags = append(tags, item.Value)
+					}
+					continue
+				}
 				if fv.Kind != yaml.ScalarNode || fv.Tag != "!!str" {
 					return nil, fmt.Errorf("%s: link %q field %q must be a string", file, key, fk)
 				}
@@ -162,6 +180,8 @@ func parseLinksNode(file string, node *yaml.Node) ([]LocalLink, error) {
 					branch = strings.TrimSpace(fv.Value)
 				case "remote":
 					remote = strings.TrimSpace(fv.Value)
+				case "desc":
+					desc = strings.TrimSpace(fv.Value)
 				default:
 					return nil, fmt.Errorf("%s: link %q unknown field %q", file, key, fk)
 				}
@@ -182,6 +202,8 @@ func parseLinksNode(file string, node *yaml.Node) ([]LocalLink, error) {
 			Dir:    filepath.Clean(expanded),
 			Branch: branch,
 			Remote: remote,
+			Desc:   desc,
+			Tags:   manifest.MergeTags(tags),
 		})
 	}
 	sort.Slice(links, func(i, j int) bool { return links[i].Key < links[j].Key })
@@ -265,7 +287,7 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 		}
 		if key == "links" {
 			if !requireUntracked {
-				return nil, nil, fmt.Errorf("%s: links is only supported in workspace repos.local.yaml", file)
+				return nil, nil, fmt.Errorf("%s: links is only supported in workspace %s", file, LocalName)
 			}
 			if sections[key] {
 				return nil, nil, fmt.Errorf("%s: duplicate key %q", file, key)

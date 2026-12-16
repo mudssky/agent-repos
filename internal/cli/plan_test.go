@@ -179,7 +179,7 @@ func TestPlanCLIMappingWithScopeAndUnsupportedAction(t *testing.T) {
 	d := setup(t)
 	root := seed(t, d, "root")
 	app := seed(t, d, "app")
-	write(t, root, "repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  app: {url: %q, branch: main}\n", app))
+	write(t, root, "agent-repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  app: {url: %q, branch: main}\n", app))
 	run(t, root, "init")
 	stage(t, root, "data", "staged")
 

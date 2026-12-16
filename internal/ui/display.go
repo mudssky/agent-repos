@@ -9,18 +9,20 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
-// DisplayOptions controls column layout, icon mode, and lazy-repo visibility.
+// DisplayOptions controls column layout, icon mode, terminal width, and lazy-repo visibility.
 type DisplayOptions struct {
 	Columns       string
 	Icons         string
 	Plain         bool
 	ShowAll       bool
 	ExplicitScope bool
+	Width         int
 }
 
 // SummaryRow holds one formatted repository row for overview and dashboard views.
@@ -146,12 +148,18 @@ func DisplayWithOptions(l i18n.Language, out io.Writer, repos []workspace.Reposi
 	if len(visible) > 0 {
 		cols := ResolveColumns(opts.Columns, visible)
 		iconMode := ResolveIconMode(opts.Icons, out, opts.Plain)
-		table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		autoCols := strings.TrimSpace(opts.Columns) == "" || strings.TrimSpace(opts.Columns) == "auto"
+
+		type tableRow struct {
+			cells []string
+		}
 		headers := make([]string, len(cols))
 		for i, col := range cols {
 			headers[i] = ColumnHeader(l, col)
 		}
-		fmt.Fprintln(table, strings.Join(headers, "\t"))
+		allRows := make([]tableRow, 0, len(visible)+1)
+		allRows = append(allRows, tableRow{cells: headers})
+
 		printed := map[string]bool{}
 		for _, r := range visible {
 			name := r.Path
@@ -164,7 +172,9 @@ func DisplayWithOptions(l i18n.Language, out io.Writer, repos []workspace.Reposi
 					parts = append(parts, component)
 					parent := strings.Join(parts, "/")
 					if !printed[parent] {
-						fmt.Fprintf(table, "%s%s/%s\n", strings.Repeat("  ", len(parts)), component, strings.Repeat("\t", len(cols)-1))
+						dirCells := make([]string, len(cols))
+						dirCells[0] = strings.Repeat("  ", len(parts)) + component + "/"
+						allRows = append(allRows, tableRow{cells: dirCells})
 						printed[parent] = true
 					}
 				}
@@ -236,12 +246,87 @@ func DisplayWithOptions(l i18n.Language, out io.Writer, repos []workspace.Reposi
 					cells[i] = r.Branch
 				case "status":
 					cells[i] = statusText
+				case "desc":
+					cells[i] = SingleLineDesc(r.Desc)
 				}
 			}
-			fmt.Fprintln(table, strings.Join(cells, "\t"))
+			allRows = append(allRows, tableRow{cells: cells})
 		}
-		if err := table.Flush(); err != nil {
-			return err
+
+		// Compute display-width column sizes and truncate long descriptions to fit terminal width.
+		descIdx := slices.Index(cols, "desc")
+		colWidths := make([]int, len(cols))
+		for _, row := range allRows {
+			for i, cell := range row.cells {
+				if w := lipgloss.Width(cell); w > colWidths[i] {
+					colWidths[i] = w
+				}
+			}
+		}
+		if descIdx >= 0 {
+			termW := opts.Width
+			if termW <= 0 {
+				termW = TerminalWidth(out)
+			}
+			const minDescWidth = 12
+			const defaultPipeDescWidth = 60
+			descLimit := defaultPipeDescWidth
+			dropDesc := false
+			if termW > 0 {
+				otherWidth := 0
+				otherCols := 0
+				for i, w := range colWidths {
+					if i == descIdx {
+						continue
+					}
+					otherWidth += w
+					otherCols++
+				}
+				if otherCols > 0 {
+					otherWidth += otherCols * 2
+				}
+				avail := termW - otherWidth
+				if avail < minDescWidth && autoCols {
+					dropDesc = true
+				} else {
+					descLimit = max(minDescWidth, avail)
+				}
+			}
+			if dropDesc {
+				cols = slices.Delete(cols, descIdx, descIdx+1)
+				colWidths = slices.Delete(colWidths, descIdx, descIdx+1)
+				for i := range allRows {
+					allRows[i].cells = slices.Delete(allRows[i].cells, descIdx, descIdx+1)
+				}
+			} else {
+				newMax := 0
+				for i := range allRows {
+					allRows[i].cells[descIdx] = TruncateDisplay(allRows[i].cells[descIdx], descLimit)
+					if w := lipgloss.Width(allRows[i].cells[descIdx]); w > newMax {
+						newMax = w
+					}
+				}
+				colWidths[descIdx] = newMax
+			}
+		}
+
+		for _, row := range allRows {
+			var line strings.Builder
+			lastNonEmpty := len(cols) - 1
+			for lastNonEmpty > 0 && row.cells[lastNonEmpty] == "" {
+				lastNonEmpty--
+			}
+			for i := 0; i <= lastNonEmpty; i++ {
+				cell := row.cells[i]
+				line.WriteString(cell)
+				if i < lastNonEmpty {
+					pad := max(0, colWidths[i]-lipgloss.Width(cell)) + 2
+					line.WriteString(strings.Repeat(" ", pad))
+				}
+			}
+			if _, err := fmt.Fprintln(out, line.String()); err != nil {
+				return err
+			}
 		}
 	}
 	if hiddenLazy > 0 {

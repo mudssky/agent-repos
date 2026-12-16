@@ -121,6 +121,10 @@ func ScanUnmanagedRepos(root string) ([]UnmanagedRepo, error) {
 			childAbs := filepath.Join(absDir, name)
 			if gitx.Exists(filepath.Join(childAbs, ".git")) {
 				// Respect direct parent ownership: do not recurse inside this child repo.
+				// Skip repositories already auto-managed via manifest discover patterns.
+				if m.MatchesDiscover(childRel) {
+					continue
+				}
 				if err := gitx.Checkout(childAbs); err != nil {
 					continue
 				}
@@ -202,7 +206,7 @@ func RunAdopt(root string, opts AdoptOptions) (AdoptReport, error) {
 		return AdoptReport{}, err
 	}
 
-	manifestFile := filepath.Join(root, "repos.yaml")
+	manifestFile := manifest.DefaultPath(root)
 	manifestCreated := !gitx.Exists(manifestFile)
 	m, err := manifest.Load(root)
 	if err != nil {
@@ -414,7 +418,7 @@ func RunAdopt(root string, opts AdoptOptions) (AdoptReport, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(newYAML))
 	dec.KnownFields(true)
 	if err := dec.Decode(&checkM); err != nil {
-		return AdoptReport{}, fmt.Errorf("adopted repos.yaml failed validation: %w", err)
+		return AdoptReport{}, fmt.Errorf("adopted %s failed validation: %w", manifest.ManifestName, err)
 	}
 
 	for _, entry := range rep.Adopted {
@@ -502,25 +506,29 @@ type AddRepoOptions struct {
 	Path   string // Optional relative checkout path
 	Branch string
 	Remote string
+	Desc   string
+	Tags   []string
 	Lazy   bool
 	DryRun bool
 }
 
 // AddRepoReport summarizes the result of `agent-repos add`.
 type AddRepoReport struct {
-	DryRun           bool   `json:"dryRun"`
-	Path             string `json:"path"`
-	URL              string `json:"url"`
-	Remote           string `json:"remote,omitempty"`
-	Repo             string `json:"repo,omitempty"`
-	Branch           string `json:"branch,omitempty"`
-	Lazy             bool   `json:"lazy,omitempty"`
-	Cloned           bool   `json:"cloned"`
-	AdoptedExisting  bool   `json:"adoptedExisting,omitempty"`
-	GitignoreUpdated bool   `json:"gitignoreUpdated"`
+	DryRun           bool     `json:"dryRun"`
+	Path             string   `json:"path"`
+	URL              string   `json:"url"`
+	Remote           string   `json:"remote,omitempty"`
+	Repo             string   `json:"repo,omitempty"`
+	Branch           string   `json:"branch,omitempty"`
+	Desc             string   `json:"desc,omitempty"`
+	Tags             []string `json:"tags,omitempty"`
+	Lazy             bool     `json:"lazy,omitempty"`
+	Cloned           bool     `json:"cloned"`
+	AdoptedExisting  bool     `json:"adoptedExisting,omitempty"`
+	GitignoreUpdated bool     `json:"gitignoreUpdated"`
 }
 
-// RunAddRepo incrementally adds a single clone repository to repos.yaml, cloning it
+// RunAddRepo incrementally adds a single clone repository to agent-repos.yaml, cloning it
 // (unless lazy or already checked out with matching origin) and updating .gitignore.
 func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 	if err := gitx.Checkout(root); err != nil {
@@ -531,7 +539,7 @@ func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 		return AddRepoReport{}, errors.New("repository URL or name is required")
 	}
 
-	manifestFile := filepath.Join(root, "repos.yaml")
+	manifestFile := manifest.DefaultPath(root)
 	m, err := manifest.Load(root)
 	if err != nil {
 		return AddRepoReport{}, err
@@ -567,7 +575,7 @@ func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 		}
 		base := strings.TrimRight(m.Remotes[alias], "/")
 		if base == "" {
-			return AddRepoReport{}, fmt.Errorf("unknown remote %q; pass a full URL or configure remotes in repos.yaml", alias)
+			return AddRepoReport{}, fmt.Errorf("unknown remote %q; pass a full URL or configure remotes in %s", alias, manifest.ManifestName)
 		}
 		name := strings.TrimSuffix(rawTarget, ".git")
 		if !filepath.IsLocal(name) || path.Clean(name) != name || strings.Contains(name, "\\") {
@@ -590,7 +598,7 @@ func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 		return AddRepoReport{}, err
 	}
 	if _, ok := m.Repos[rel]; ok {
-		return AddRepoReport{}, fmt.Errorf("%q is already declared in repos.yaml", rel)
+		return AddRepoReport{}, fmt.Errorf("%q is already declared in %s", rel, manifest.ManifestName)
 	}
 	if _, ok := subs[rel]; ok {
 		return AddRepoReport{}, fmt.Errorf("%q already belongs to .gitmodules", rel)
@@ -684,6 +692,34 @@ func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 		ln.Tag = "!!bool"
 		ln.Value = "true"
 	}
+	desc := strings.TrimSpace(opts.Desc)
+	if desc != "" {
+		manifest.MappingValue(entryNode, "desc").SetString(desc)
+	}
+	var cleanTags []string
+	for _, rawTag := range opts.Tags {
+		for _, part := range strings.Split(rawTag, ",") {
+			tag := strings.TrimSpace(part)
+			if tag == "" {
+				continue
+			}
+			if err := manifest.ValidateTag(tag); err != nil {
+				return AddRepoReport{}, err
+			}
+			cleanTags = append(cleanTags, tag)
+		}
+	}
+	cleanTags = manifest.MergeTags(cleanTags)
+	if len(cleanTags) > 0 {
+		tn := manifest.MappingValue(entryNode, "tags")
+		tn.Kind = yaml.SequenceNode
+		tn.Tag = "!!seq"
+		tn.Style = yaml.FlowStyle
+		tn.Content = nil
+		for _, tag := range cleanTags {
+			tn.Content = append(tn.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: tag})
+		}
+	}
 
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
@@ -700,7 +736,7 @@ func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(newYAML))
 	dec.KnownFields(true)
 	if err := dec.Decode(&checkM); err != nil {
-		return AddRepoReport{}, fmt.Errorf("updated repos.yaml failed validation: %w", err)
+		return AddRepoReport{}, fmt.Errorf("updated %s failed validation: %w", manifest.ManifestName, err)
 	}
 
 	hasIgnore, err := workspace.HasAnchoredIgnoreLine(root, rel)
@@ -715,6 +751,8 @@ func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 		Remote:           remoteAlias,
 		Repo:             writtenRepo,
 		Branch:           branch,
+		Desc:             desc,
+		Tags:             cleanTags,
 		Lazy:             effectiveLazy,
 		Cloned:           willClone,
 		AdoptedExisting:  alreadyCloned,

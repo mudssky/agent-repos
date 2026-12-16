@@ -5,7 +5,7 @@
 A deterministic Go CLI control plane for developers and coding agents working across Git repositories: inspect workspace scope, preview read-only plans, and safely sync, commit, or push explicit changes.
 
 Keep your workspace root as an ordinary Git repository. Declare independent
-clones in `repos.yaml`, keep existing submodules in `.gitmodules`, and let each
+clones in `agent-repos.yaml`, keep existing submodules in `.gitmodules`, and let each
 child own its direct dependencies. There is no shared repository pool or
 required lock file.
 
@@ -26,7 +26,7 @@ go build .
 ```
 
 Run from anywhere inside a managed workspace—when `-C` is omitted, `agent-repos`
-walks upward to locate the outermost managing workspace root (`repos.yaml` or
+walks upward to locate the outermost managing workspace root (`agent-repos.yaml` or
 `.gitmodules`), or pass `-C <directory>` to target an explicit directory. For an
 existing submodule project, use these commands directly. No manifest is required.
 
@@ -37,9 +37,10 @@ agent-repos list            # print matching repository paths (alias: ls; suppor
 agent-repos doctor          # run read-only diagnostics on Git, manifests, ignore rules & config
 agent-repos tree -v         # show upstreams and skipped paths
 agent-repos init            # populate non-lazy checkouts (supports --template, --git-init, --scan, --include-lazy)
-agent-repos adopt --dry-run # scan unmanaged local Git repos into repos.yaml and .gitignore
-agent-repos add <url> [dir] # clone or adopt a single repository (supports --remote, --branch, --lazy)
-agent-repos mv <src> <dst>  # move or archive a manifest clone and sync repos.yaml & .gitignore (optional --drop)
+agent-repos adopt --dry-run # scan unmanaged local Git repos into agent-repos.yaml and .gitignore
+agent-repos add <url> [dir] # clone or adopt a single repository (supports --remote, --branch, --desc, --tag, --lazy)
+agent-repos mv <src> <dst>  # move or archive a manifest clone and sync agent-repos.yaml & .gitignore (optional --drop)
+agent-repos catalog         # generate a Markdown or JSON repository catalog from manifests (optional --write README.md)
 agent-repos sync --dry-run  # preview fast-forward sync without modifying repositories
 agent-repos sync            # fetch and fast-forward tracking branches
 ```
@@ -47,7 +48,7 @@ agent-repos sync            # fetch and fast-forward tracking branches
 Short aliases are available for frequent commands: `st` (`status`), `ls` (`list`),
 `p` (`plan`), `x` (`exec`), `r` (`run`), and `ci` (`commit`). Run
 `agent-repos completion bash|zsh|fish|powershell` to install dynamic shell
-autocompletion for repository paths, `@groups`, and `repos.yaml` script names.
+autocompletion for repository paths, `@groups`, and `agent-repos.yaml` script names.
 Use `--dry-run` on `sync`, `commit`, `push`, and `run` (with optional `--json`)
 for a read-only preview of the exact action before writing.
 
@@ -82,12 +83,12 @@ for a read-only preview. Use `--theme auto|light|dark|mono`. Auto uses the
 terminal palette. `NO_COLOR` disables color. Save preferences with
 `agent-repos config set ui.style compact`, `agent-repos config set ui.theme dark`,
 `agent-repos config set ui.icons nerdfont` (`auto|nerdfont|unicode|ascii`), and
-`agent-repos config set ui.columns path,remote,branch,status` (`auto` or any comma-separated subset of `path,remote,source,branch,status`).
-Use j/k or arrows to move, PgUp/PgDn to scroll rows, d to print full
+`agent-repos config set ui.columns path,remote,branch,status,desc` (`auto` or any comma-separated subset of `path,remote,source,branch,status,desc`).
+Use j/k or arrows to move, Tab or b to browse all repositories with instant `/` search and full wrapped descriptions, PgUp/PgDn to scroll rows, d to print full
 diagnostics and Esc to cancel. The selected action wraps on narrow screens.
 Press ? for help, s for settings or r to refresh remote-tracking branches.
 In settings, use ↑↓ to pick a row, ←→ to change its value and Enter to save
-that row in `repos.local.yaml`. Command-line overrides stay in effect.
+that row in `agent-repos.local.yaml`. Command-line overrides stay in effect.
 After cancelling a refresh, review local state as some refs may have updated.
 
 ## Non-interactive use
@@ -126,15 +127,15 @@ format. UI language does not override the agent's commit instructions.
 workspace/
 ├── .git/
 ├── .gitignore
-├── repos.yaml
+├── agent-repos.yaml
 ├── apps/
 │   ├── api/           # independent clone
 │   └── web/           # independent clone
 └── shared/            # existing submodule
-    └── repos.yaml     # paths relative to shared/
+    └── agent-repos.yaml     # paths relative to shared/
 ```
 
-Example `repos.yaml` for the root:
+Example `agent-repos.yaml` for the root:
 
 ```yaml
 version: 1
@@ -154,7 +155,7 @@ groups:
   archive: [archive/*]
 ```
 
-Entries matching `lazy` path patterns (or `lazy: true` per repo) are skipped by default during `init`/`sync` and folded in `status` without triggering `missing` warnings; pass `init <path>` or `init --include-lazy` to clone on demand, and `status --all` to inspect them. Cross-directory local repositories outside the workspace root can be attached via untracked `repos.local.yaml` under `links:` (`kind: "linked"`), without touching shared `repos.yaml` or `.gitignore`.
+Entries matching `lazy` path patterns (or `lazy: true` per repo) are skipped by default during `init`/`sync` and folded in `status` without triggering `missing` warnings; pass `init <path>` or `init --include-lazy` to clone on demand, and `status --all` to inspect them. Cross-directory local repositories outside the workspace root can be attached via untracked `agent-repos.local.yaml` under `links:` (`kind: "linked"`), without touching shared `agent-repos.yaml` or `.gitignore`.
 
 The key is the checkout path. For example, `apps/api` maps to
 `https://github.com/example/backend.git`. A checkout without an explicit
@@ -172,7 +173,7 @@ a submodule and a manifest entry. Run `init` only on trusted workspaces.
 It reads nested declarations too, checks existing manifest clones against
 their configured origin and appends missing ignore entries to the direct
 parent. Review and commit these files yourself. If neither configuration
-file exists, `init` creates an empty `repos.yaml`.
+file exists, `init` creates an empty `agent-repos.yaml`.
 
 ## Focus on a subset
 
@@ -206,7 +207,7 @@ repository.
 
 ### Workspace scripts (`run`)
 
-Declare named scripts in `repos.yaml` (ideal when a workspace root has no
+Declare named scripts in `agent-repos.yaml` (ideal when a workspace root has no
 `package.json`), using a shell string, an argument array, or an object with
 `desc`, `cmd`, `scope`, `timeout`, and `failFast`:
 
@@ -312,12 +313,12 @@ stdout. Arguments are passed directly without a shell.
 ### Configuration files
 
 Run `agent-repos config init` at the workspace root to create
-[`repos.local.yaml`](repos.local.example.yaml). The CLI adds it to Git's
+[`agent-repos.local.yaml`](agent-repos.local.example.yaml). The CLI adds it to Git's
 local exclude file. Edit it in your editor or use the commands below.
 This works with a submodule-only workspace too.
 
 ```yaml
-# repos.local.yaml — personal settings
+# agent-repos.local.yaml — personal settings
 commitCommand: ["claude", "-p"]
 # Or use Codex / Pi preset:
 # commitCommand: ["codex", "exec", "-"]
@@ -328,10 +329,10 @@ commitPrompt: "Preserve package names"
 syncPrompt: "Explain the order of updates"
 ```
 
-Use [`repos.yaml`](repos.yaml) for shared project instructions. Its
+Use [`agent-repos.yaml`](agent-repos.yaml) for shared project instructions. Its
 `agent` mapping accepts only `commitPrompt`, `resolvePrompt` and
 `syncPrompt`. Only the root workspace supplies agent settings. A tracked
-or symlinked `repos.local.yaml` is rejected. Keep credentials outside both
+or symlinked `agent-repos.local.yaml` is rejected. Keep credentials outside both
 files. A local command can be `manual`, `pi` (optional preset), or a YAML/JSON
 argument array.
 
@@ -346,10 +347,10 @@ agent-repos config set commitCommand manual
 agent-repos config unset commitCommand
 ```
 
-`config set` and `config unset` edit `repos.local.yaml`; add `--global` to manage
+`config set` and `config unset` edit `agent-repos.local.yaml`; add `--global` to manage
 user-level defaults at `~/.config/agent-repos/config.yaml` (or `$XDG_CONFIG_HOME/agent-repos/config.yaml`,
 overridable with `AGENT_REPOS_CONFIG`). Empty keys inherit, in order, workspace
-`repos.local.yaml`, legacy local Git `repos.*` settings, user-level global config,
+`agent-repos.local.yaml`, legacy local Git `repos.*` settings, user-level global config,
 shared project prompts, and built-in defaults (`manual` for commands). Use `config` or
 `config --json` to inspect the file location and effective settings. Custom command arguments are
 hidden. `prompt` prioritizes conflict instructions, then synchronization,

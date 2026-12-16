@@ -46,8 +46,10 @@ func NewCommand() *cobra.Command {
 	var includeLazy, showAll, mvDrop bool
 	var initTemplate string
 	var initGitInit, initScan bool
-	var addBranch, addRemote string
+	var addBranch, addRemote, addDesc string
+	var addTags []string
 	var addLazy bool
+	var catalogWrite string
 	var rf workspace.Filter
 	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles bool
 
@@ -113,6 +115,8 @@ func NewCommand() *cobra.Command {
 				Path:   targetPath,
 				Branch: addBranch,
 				Remote: addRemote,
+				Desc:   addDesc,
+				Tags:   addTags,
 				Lazy:   addLazy,
 				DryRun: runDryRun,
 			})
@@ -212,7 +216,7 @@ func NewCommand() *cobra.Command {
 		if doInit {
 			initOpts := workspace.InitOptions{IncludeLazy: includeLazy}
 			if action == "init" && len(selectors) > 0 {
-				pre, err := workspace.DiscoverWithConcurrency(ctx, root, false, localLimit)
+				pre, err := workspace.DiscoverManifestOnly(ctx, root, localLimit)
 				if err != nil {
 					return err
 				}
@@ -227,6 +231,34 @@ func NewCommand() *cobra.Command {
 				initOpts.Targets = targets
 			}
 			w, err = workspace.DiscoverWithOptions(ctx, root, true, initOpts, localLimit)
+		} else if action == "catalog" || ((action == "list" || action == "workspace") && !rf.RequiresInspect() && rf.Remote == "") {
+			// Manifest-only discovery skips per-repo Git status calls for instant catalog/list output.
+			w, err = workspace.DiscoverManifestOnly(ctx, root, localLimit)
+			if err == nil && (rf.RequiresInspect() || rf.Remote != "") {
+				cand, perr := w.PreFilterStatic(selectors, rf)
+				if perr != nil {
+					return perr
+				}
+				targets := make(map[string]bool, len(cand))
+				for _, r := range cand {
+					targets[r.Path] = true
+				}
+				err = w.InspectPaths(ctx, root, targets, localLimit)
+			}
+		} else if !locked && action != cli.Name() && action != "menu" && action != "run" && (len(selectors) > 0 || rf.Tag != "" || rf.Kind != "") {
+			// Deferred inspection: resolve static selectors/tags/kinds first, then inspect only matched repos.
+			w, err = workspace.DiscoverManifestOnly(ctx, root, localLimit)
+			if err == nil {
+				cand, perr := w.PreFilterStatic(selectors, rf)
+				if perr != nil {
+					return perr
+				}
+				targets := make(map[string]bool, len(cand))
+				for _, r := range cand {
+					targets[r.Path] = true
+				}
+				err = w.InspectPaths(ctx, root, targets, localLimit)
+			}
 		} else {
 			w, err = workspace.DiscoverWithConcurrency(ctx, root, false, localLimit)
 		}
@@ -234,6 +266,14 @@ func NewCommand() *cobra.Command {
 			return err
 		}
 		out := cmd.OutOrStdout()
+		if action == "catalog" {
+			repos, err := w.SelectAndFilter(ctx, selectors, rf, localLimit)
+			if err != nil {
+				return err
+			}
+			doc := ops.BuildCatalog(root, w, repos)
+			return ops.RenderCatalogOutput(l, out, doc, catalogWrite, asJSON)
+		}
 		if action == "run" {
 			execLimit, err := gitx.ResolveConcurrency(concurrency, concurrencyChanged, gitx.DefaultExecConcurrency())
 			if err != nil {
@@ -283,6 +323,7 @@ func NewCommand() *cobra.Command {
 				Branch:         rf.Branch,
 				Kind:           rf.Kind,
 				Remote:         rf.Remote,
+				Tag:            rf.Tag,
 				WholeWorkspace: whole,
 			}
 			actionID := action
@@ -420,7 +461,7 @@ func NewCommand() *cobra.Command {
 				return err
 			}
 			if len(a.Args) == 0 {
-				return fmt.Errorf("no commitCommand configured; use commit -m or configure commitCommand in repos.local.yaml")
+				return fmt.Errorf("no commitCommand configured; use commit -m or configure commitCommand in %s", config.LocalName)
 			}
 			d.Agent = &a
 		}
@@ -534,6 +575,7 @@ func NewCommand() *cobra.Command {
 				Branch:         rf.Branch,
 				Kind:           rf.Kind,
 				Remote:         rf.Remote,
+				Tag:            rf.Tag,
 				WholeWorkspace: whole,
 			}
 			return ui.RenderPlan(l, out, scope, choices, ps, verbose, asJSON)
@@ -585,9 +627,10 @@ func NewCommand() *cobra.Command {
 		{"menu", "Open the interactive quick-action menu for sync, commit, push, and conflicts"},
 		{"tree", "Show nested repository paths and branches"},
 		{"init", "Clone missing repositories and initialize submodules from trusted manifests"},
-		{"adopt", "Scan unmanaged local Git repositories and add them to repos.yaml and .gitignore"},
-		{"add", "Clone or adopt a single repository and record it in repos.yaml and .gitignore"},
-		{"mv", "Move or archive a manifest-declared repository and update repos.yaml and .gitignore"},
+		{"adopt", "Scan unmanaged local Git repositories and add them to agent-repos.yaml and .gitignore"},
+		{"add", "Clone or adopt a single repository and record it in agent-repos.yaml and .gitignore"},
+		{"mv", "Move or archive a manifest-declared repository and update agent-repos.yaml and .gitignore"},
+		{"catalog", "Generate a Markdown or JSON workspace repository catalog from manifests"},
 		{"sync", "Fetch and fast-forward clean tracking branches"},
 		{"config", "Inspect or edit workspace-local settings and optional agent CLI commands"},
 		{"doctor", "Run read-only diagnostics on Git, manifests, ignore rules, branches, and configuration"},
@@ -595,7 +638,7 @@ func NewCommand() *cobra.Command {
 		{"commit", "Commit staged files, optionally update snapshots and push"},
 		{"push", "Push existing ahead commits, children first"},
 		{"exec", "Run a command concurrently across selected repositories with a safe worker limit"},
-		{"run", "List or run named scripts declared in repos.yaml (root by default, -r across repositories)"},
+		{"run", "List or run named scripts declared in agent-repos.yaml (root by default, -r across repositories)"},
 		{"workspace", "Print a VS Code workspace file for the workspace root"},
 		{"prompt", "Print a read-only handoff for a coding agent"},
 	} {
@@ -633,12 +676,18 @@ func NewCommand() *cobra.Command {
 		}
 		if item.name == "add" {
 			sub.Use = "add <url|repo> [path]"
-			sub.Example = "  agent-repos add https://github.com/org/tool.git tools/tool\n  agent-repos add api apps/api --remote team --branch main\n  agent-repos add old archive/old --lazy --dry-run"
+			sub.Example = "  agent-repos add https://github.com/org/tool.git tools/tool --desc \"CLI helper\" --tag go,cli\n  agent-repos add api apps/api --remote team --branch main\n  agent-repos add old archive/old --lazy --dry-run"
 			sub.Args = cobra.RangeArgs(1, 2)
 			sub.Flags().StringVar(&addBranch, "branch", "", "expected branch name for the added repository")
-			sub.Flags().StringVar(&addRemote, "remote", "", "remote alias from repos.yaml when passing a short repository name")
+			sub.Flags().StringVar(&addRemote, "remote", "", "remote alias from agent-repos.yaml when passing a short repository name")
+			sub.Flags().StringVar(&addDesc, "desc", "", "short repository description recorded in agent-repos.yaml")
+			sub.Flags().StringSliceVar(&addTags, "tag", nil, "tags attached to the repository in agent-repos.yaml (repeatable or comma-separated)")
 			sub.Flags().BoolVar(&addLazy, "lazy", false, "mark the added repository as lazy (do not clone now)")
 			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview manifest and clone changes without modifying files")
+		}
+		if item.name == "catalog" {
+			sub.Example = "  agent-repos catalog\n  agent-repos catalog --write README.md\n  agent-repos catalog --tag go --json"
+			sub.Flags().StringVar(&catalogWrite, "write", "", "update or append the generated catalog block in a Markdown file (e.g. README.md)")
 		}
 		if item.name == "mv" {
 			sub.Use = "mv <src> <dst>"
@@ -653,9 +702,9 @@ func NewCommand() *cobra.Command {
 			sub.Args = cobra.ArbitraryArgs
 			sub.ValidArgsFunction = completeSelectors
 			sub.Flags().BoolVar(&includeLazy, "include-lazy", false, "also clone lazy/archive repositories when no selector is given")
-			sub.Flags().StringVar(&initTemplate, "template", "", "scaffold template for a new repos.yaml: minimal, workspace, hybrid-submodules, monorepo-hub")
+			sub.Flags().StringVar(&initTemplate, "template", "", "scaffold template for a new agent-repos.yaml: minimal, workspace, hybrid-submodules, monorepo-hub")
 			sub.Flags().BoolVar(&initGitInit, "git-init", false, "initialize a Git repository if the workspace root is not yet one")
-			sub.Flags().BoolVar(&initScan, "scan", false, "scan and adopt unmanaged local Git repositories into repos.yaml (same as adopt)")
+			sub.Flags().BoolVar(&initScan, "scan", false, "scan and adopt unmanaged local Git repositories into agent-repos.yaml (same as adopt)")
 			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview scan/adopt changes without writing (used with --scan)")
 		}
 		if item.name == "menu" || item.name == "doctor" {
@@ -675,8 +724,9 @@ func NewCommand() *cobra.Command {
 			sub.Flags().BoolVar(&rf.Staged, "staged", false, "include only repositories with staged changes")
 			sub.Flags().BoolVar(&rf.Ahead, "ahead", false, "include only repositories ahead of upstream")
 			sub.Flags().StringVar(&rf.Branch, "branch", "", "include only repositories whose branch matches pattern (exact or glob)")
-			sub.Flags().StringVar(&rf.Kind, "kind", "", "include only repositories of kind: root, clone, submodule, linked")
+			sub.Flags().StringVar(&rf.Kind, "kind", "", "include only repositories of kind: root, clone, submodule, linked, discovered")
 			sub.Flags().StringVar(&rf.Remote, "remote", "", "include only repositories matching remote alias or platform (e.g. github, gitea)")
+			sub.Flags().StringVar(&rf.Tag, "tag", "", "include only repositories carrying a matching tag (exact or glob)")
 			if item.name != "sync" {
 				sub.Flags().BoolVar(&rf.Behind, "behind", false, "include only repositories behind upstream")
 			}

@@ -28,6 +28,7 @@ type PlanScope struct {
 	Branch         string   `json:"branch,omitempty"`
 	Kind           string   `json:"kind,omitempty"`
 	Remote         string   `json:"remote,omitempty"`
+	Tag            string   `json:"tag,omitempty"`
 	WholeWorkspace bool     `json:"wholeWorkspace"`
 }
 
@@ -225,6 +226,7 @@ func scopeCLIArgs(scope PlanScope) []string {
 		Branch: scope.Branch,
 		Kind:   scope.Kind,
 		Remote: scope.Remote,
+		Tag:    scope.Tag,
 	}
 	args := rf.CLIFlags()
 	return append(args, scope.Selectors...)

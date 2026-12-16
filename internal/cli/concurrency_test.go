@@ -21,8 +21,8 @@ func TestConcurrentDiscoveryAndSyncMatchesSerial(t *testing.T) {
 	skipRemote := seed(t, d, "skip-remote")
 	mustGit(t, rootRemote, "submodule", "add", skipRemote, "vendor/skip")
 	mustGit(t, rootRemote, "config", "--file", ".gitmodules", "submodule.vendor/skip.update", "none")
-	write(t, rootRemote, "repos.yaml", manifestLines)
-	mustGit(t, rootRemote, "add", ".gitmodules", "repos.yaml")
+	write(t, rootRemote, "agent-repos.yaml", manifestLines)
+	mustGit(t, rootRemote, "add", ".gitmodules", "agent-repos.yaml")
 	mustGit(t, rootRemote, "commit", "-qm", "workspace")
 
 	root := filepath.Join(d, "workspace")

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -17,6 +18,35 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+const (
+	// ManifestName is the primary shared workspace manifest filename.
+	ManifestName = "agent-repos.yaml"
+	// HiddenManifestName is the optional hidden manifest filename for leaf repositories
+	// that declare metadata (desc, tags, scripts) without cluttering the project root.
+	HiddenManifestName = ".agent-repos.yaml"
+)
+
+// ResolvePath returns the existing manifest path in dir, preferring agent-repos.yaml
+// over .agent-repos.yaml. Returns an empty string when neither file exists.
+func ResolvePath(dir string) string {
+	for _, name := range []string{ManifestName, HiddenManifestName} {
+		p := filepath.Join(dir, name)
+		if gitx.Exists(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+// DefaultPath returns the existing manifest path in dir if present, otherwise the
+// canonical path for creating a new agent-repos.yaml file.
+func DefaultPath(dir string) string {
+	if existing := ResolvePath(dir); existing != "" {
+		return existing
+	}
+	return filepath.Join(dir, ManifestName)
+}
+
 // Defaults declares default remote alias and branch for child clones in a manifest.
 type Defaults struct {
 	Remote string `yaml:"remote"`
@@ -26,9 +56,11 @@ type Defaults struct {
 // Declaration declares a single direct child clone repository under repos.
 type Declaration struct {
 	Defaults `yaml:",inline"`
-	Repo     string `yaml:"repo"`
-	URL      string `yaml:"url"`
-	Lazy     *bool  `yaml:"lazy,omitempty"`
+	Repo     string   `yaml:"repo"`
+	URL      string   `yaml:"url"`
+	Lazy     *bool    `yaml:"lazy,omitempty"`
+	Desc     string   `yaml:"desc,omitempty"`
+	Tags     []string `yaml:"tags,omitempty"`
 }
 
 // ScriptSpec describes a named script declared under scripts in repos.yaml.
@@ -134,27 +166,170 @@ func (s *ScriptSpec) UnmarshalYAML(value *yaml.Node) error {
 	}
 }
 
-// Manifest represents a parsed repos.yaml file.
+// Manifest represents a parsed agent-repos.yaml or .agent-repos.yaml file.
 type Manifest struct {
 	Agent    map[string]string      `yaml:"agent"`
 	Version  int                    `yaml:"version"`
+	Desc     string                 `yaml:"desc,omitempty"`
+	Tags     []string               `yaml:"tags,omitempty"`
 	Defaults Defaults               `yaml:"defaults"`
 	Remotes  map[string]string      `yaml:"remotes"`
 	Lazy     []string               `yaml:"lazy"`
+	Discover []string               `yaml:"discover,omitempty"`
 	Repos    map[string]Declaration `yaml:"repos"`
 	Groups   map[string][]string    `yaml:"groups"`
 	Scripts  map[string]ScriptSpec  `yaml:"scripts"`
 }
 
-// Child represents a resolved direct child repository (from repos.yaml or .gitmodules).
+// Child represents a resolved direct child repository (from manifest repos, .gitmodules, or discover).
 type Child struct {
-	Path   string
-	URL    string
-	Branch string
-	Module string
-	Remote string
-	Skip   bool
-	Lazy   bool
+	Path       string
+	URL        string
+	Branch     string
+	Module     string
+	Remote     string
+	Desc       string
+	Tags       []string
+	Skip       bool
+	Lazy       bool
+	Discovered bool
+}
+
+// ValidateTag checks that a repository tag is non-empty and free of whitespace or control characters.
+func ValidateTag(tag string) error {
+	if strings.TrimSpace(tag) == "" || strings.IndexFunc(tag, unicode.IsSpace) >= 0 || strings.IndexFunc(tag, unicode.IsControl) >= 0 {
+		return fmt.Errorf("invalid tag %q", tag)
+	}
+	return nil
+}
+
+// MergeTags combines parent and child tag slices in order while removing case-insensitive duplicates.
+func MergeTags(lists ...[]string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, list := range lists {
+		for _, raw := range list {
+			tag := strings.TrimSpace(raw)
+			if tag == "" {
+				continue
+			}
+			key := strings.ToLower(tag)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, tag)
+		}
+	}
+	return out
+}
+
+// ValidateDiscoverPattern checks that a discover pattern (optional '!' exclusion prefix
+// plus a local glob/prefix pattern) is syntactically valid.
+func ValidateDiscoverPattern(pattern string) error {
+	raw := strings.TrimSpace(pattern)
+	if raw == "" {
+		return errors.New("discover pattern cannot be empty")
+	}
+	raw = strings.TrimPrefix(raw, "!")
+	if raw == "" {
+		return fmt.Errorf("invalid discover pattern %q", pattern)
+	}
+	if err := ValidateLazyPattern(raw); err != nil {
+		return fmt.Errorf("invalid discover pattern %q", pattern)
+	}
+	return nil
+}
+
+// MatchesDiscover reports whether rel matches m.Discover include rules without being excluded.
+func (m Manifest) MatchesDiscover(rel string) bool {
+	if len(m.Discover) == 0 {
+		return false
+	}
+	matched := false
+	for _, raw := range m.Discover {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			continue
+		}
+		if strings.HasPrefix(p, "!") {
+			if MatchLazyPattern(strings.TrimPrefix(p, "!"), rel) {
+				matched = false
+			}
+			continue
+		}
+		if MatchLazyPattern(p, rel) {
+			matched = true
+		}
+	}
+	return matched
+}
+
+var discoverSkipDirs = map[string]bool{
+	"node_modules": true,
+	"vendor":       true,
+	"dist":         true,
+	"build":        true,
+	"target":       true,
+	"__pycache__":  true,
+}
+
+// DiscoverChildren walks dir for local Git repositories matching m.Discover that are
+// not already declared in existing (repos or .gitmodules). It never follows symlinks
+// and stops descending at any repository boundary to preserve direct-parent ownership.
+func (m Manifest) DiscoverChildren(dir string, existing map[string]bool) ([]Child, error) {
+	if len(m.Discover) == 0 {
+		return nil, nil
+	}
+	const maxDiscoverDepth = 8
+	var found []Child
+	var walk func(absDir, relDir string, depth int) error
+	walk = func(absDir, relDir string, depth int) error {
+		if depth > maxDiscoverDepth {
+			return nil
+		}
+		entries, err := os.ReadDir(absDir)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, ".") || discoverSkipDirs[name] {
+				continue
+			}
+			if entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
+				continue
+			}
+			childRel := name
+			if relDir != "" {
+				childRel = relDir + "/" + name
+			}
+			if existing[childRel] {
+				continue
+			}
+			childAbs := filepath.Join(absDir, name)
+			if gitx.Exists(filepath.Join(childAbs, ".git")) {
+				// Respect repository boundary regardless of whether this repo matches discover.
+				if m.MatchesDiscover(childRel) {
+					found = append(found, Child{
+						Path:       childRel,
+						Lazy:       m.IsLazyPath(childRel),
+						Discovered: true,
+					})
+				}
+				continue
+			}
+			if err := walk(childAbs, childRel, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := walk(dir, "", 0); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	sort.Slice(found, func(i, j int) bool { return found[i].Path < found[j].Path })
+	return found, nil
 }
 
 // ValidateLazyPattern checks that a lazy path pattern is local and syntactically valid.
@@ -217,10 +392,13 @@ func (m Manifest) MatchRemoteAlias(rawURL string) string {
 	return bestAlias
 }
 
-// Load reads and validates repos.yaml in dir, returning a zero Manifest if absent.
+// Load reads and validates agent-repos.yaml (or .agent-repos.yaml) in dir, returning a zero Manifest if absent.
 func Load(dir string) (Manifest, error) {
 	var m Manifest
-	file := filepath.Join(dir, "repos.yaml")
+	file := ResolvePath(dir)
+	if file == "" {
+		return m, nil
+	}
 	info, err := os.Lstat(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return m, nil
@@ -245,12 +423,30 @@ func Load(dir string) (Manifest, error) {
 	}
 	for key := range m.Agent {
 		if key != "commitPrompt" && key != "resolvePrompt" && key != "syncPrompt" {
-			return m, fmt.Errorf("%s: %s is not a shared prompt, use repos.local.yaml for commands and model", file, key)
+			return m, fmt.Errorf("%s: %s is not a shared prompt, use agent-repos.local.yaml for commands and model", file, key)
 		}
 	}
+	for _, tag := range m.Tags {
+		if err := ValidateTag(tag); err != nil {
+			return m, fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	m.Tags = MergeTags(m.Tags)
 	for _, pattern := range m.Lazy {
 		if err := ValidateLazyPattern(pattern); err != nil {
 			return m, fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	for _, pattern := range m.Discover {
+		if err := ValidateDiscoverPattern(pattern); err != nil {
+			return m, fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	for rel, decl := range m.Repos {
+		for _, tag := range decl.Tags {
+			if err := ValidateTag(tag); err != nil {
+				return m, fmt.Errorf("%s: %s: %w", file, rel, err)
+			}
 		}
 	}
 	for name := range m.Scripts {
@@ -349,7 +545,7 @@ func Submodules(dir string) (map[string]Child, error) {
 	return result, nil
 }
 
-// Children combines .gitmodules and repos.yaml declarations into a deterministically ordered list.
+// Children combines .gitmodules, agent-repos.yaml declarations, and discover patterns into a deterministically ordered list.
 func (m Manifest) Children(dir string) ([]Child, error) {
 	subs, err := Submodules(dir)
 	if err != nil {
@@ -357,7 +553,7 @@ func (m Manifest) Children(dir string) ([]Child, error) {
 	}
 	for rel, decl := range m.Repos {
 		if _, ok := subs[rel]; ok {
-			return nil, fmt.Errorf("%q already belongs to .gitmodules; remove its repos.yaml entry", rel)
+			return nil, fmt.Errorf("%q already belongs to .gitmodules; remove its %s entry", rel, ManifestName)
 		}
 		url := decl.URL
 		remoteAlias := ""
@@ -393,9 +589,31 @@ func (m Manifest) Children(dir string) ([]Child, error) {
 		if decl.Lazy != nil {
 			isLazy = *decl.Lazy
 		}
-		subs[rel] = Child{Path: rel, Branch: branch, URL: url, Remote: remoteAlias, Lazy: isLazy}
+		subs[rel] = Child{
+			Path:   rel,
+			Branch: branch,
+			URL:    url,
+			Remote: remoteAlias,
+			Desc:   strings.TrimSpace(decl.Desc),
+			Tags:   MergeTags(decl.Tags),
+			Lazy:   isLazy,
+		}
+	}
+	if len(m.Discover) > 0 {
+		existing := make(map[string]bool, len(subs))
+		for rel := range subs {
+			existing[rel] = true
+		}
+		discovered, err := m.DiscoverChildren(dir, existing)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range discovered {
+			subs[c.Path] = c
+		}
 	}
 	list := make([]Child, 0, len(subs))
+	validatedBranches := map[string]bool{}
 	for _, c := range subs {
 		if c.Skip {
 			list = append(list, c)
@@ -413,10 +631,11 @@ func (m Manifest) Children(dir string) ([]Child, error) {
 		if c.Branch == "." && c.Module == "" {
 			return nil, fmt.Errorf("%s: branch=. requires a submodule", c.Path)
 		}
-		if c.Branch != "" && c.Branch != "." {
+		if c.Branch != "" && c.Branch != "." && !validatedBranches[c.Branch] {
 			if validated, err := gitx.Git(dir, "check-ref-format", "--branch", c.Branch); err != nil || validated != c.Branch {
 				return nil, fmt.Errorf("%s: invalid branch %q", c.Path, c.Branch)
 			}
+			validatedBranches[c.Branch] = true
 		}
 		list = append(list, c)
 	}

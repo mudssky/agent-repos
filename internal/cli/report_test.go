@@ -22,9 +22,9 @@ func TestExecutionReportPartialPushFailure(t *testing.T) {
 
 	root := filepath.Join(d, "workspace")
 	mustGit(t, d, "clone", rootRemote, root)
-	write(t, root, "repos.yaml", "version: 1\nrepos:\n  lib: {url: '"+libRemote+"', branch: main}\n")
+	write(t, root, "agent-repos.yaml", "version: 1\nrepos:\n  lib: {url: '"+libRemote+"', branch: main}\n")
 	run(t, root, "init")
-	mustGit(t, root, "add", ".gitignore", "repos.yaml")
+	mustGit(t, root, "add", ".gitignore", "agent-repos.yaml")
 	mustGit(t, root, "commit", "-qm", "setup")
 	mustGit(t, root, "push")
 
@@ -80,9 +80,9 @@ func TestExecutionReportPartialCommitFailureAndNotRun(t *testing.T) {
 	d := setup(t)
 	root := seed(t, d, "root")
 	childSrc := seed(t, d, "child-src")
-	write(t, root, "repos.yaml", "version: 1\nrepos:\n  child: {url: '"+childSrc+"', branch: main}\n")
+	write(t, root, "agent-repos.yaml", "version: 1\nrepos:\n  child: {url: '"+childSrc+"', branch: main}\n")
 	run(t, root, "init")
-	mustGit(t, root, "add", ".gitignore", "repos.yaml")
+	mustGit(t, root, "add", ".gitignore", "agent-repos.yaml")
 	mustGit(t, root, "commit", "-qm", "setup")
 
 	child := filepath.Join(root, "child")
@@ -119,9 +119,9 @@ func TestExpectStateDriftGuardAndSafeRetry(t *testing.T) {
 	d := setup(t)
 	root := seed(t, d, "root")
 	childSrc := seed(t, d, "child-src")
-	write(t, root, "repos.yaml", "version: 1\nrepos:\n  child: {url: '"+childSrc+"', branch: main}\n")
+	write(t, root, "agent-repos.yaml", "version: 1\nrepos:\n  child: {url: '"+childSrc+"', branch: main}\n")
 	run(t, root, "init")
-	mustGit(t, root, "add", ".gitignore", "repos.yaml")
+	mustGit(t, root, "add", ".gitignore", "agent-repos.yaml")
 	mustGit(t, root, "commit", "-qm", "setup")
 
 	child := filepath.Join(root, "child")

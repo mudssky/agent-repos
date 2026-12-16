@@ -144,7 +144,7 @@ func ResolveConflicts(root string, repos []Repository, note string) error {
 		return err
 	}
 	if len(a.Args) == 0 {
-		return errors.New("no resolveCommand configured; use prompt or configure resolveCommand in repos.local.yaml")
+		return fmt.Errorf("no resolveCommand configured; use prompt or configure resolveCommand in %s", config.LocalName)
 	}
 	var edits []conflictEdit
 	for _, r := range repos {

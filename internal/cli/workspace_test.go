@@ -17,7 +17,7 @@ func TestManifestInitStatusAndGroups(t *testing.T) {
 	root := seed(t, d, "root")
 	web := seed(t, d, "web.git")
 	api := seed(t, d, "backend.git")
-	write(t, root, "repos.yaml", fmt.Sprintf(`version: 1
+	write(t, root, "agent-repos.yaml", fmt.Sprintf(`version: 1
 defaults: {remote: team, branch: main}
 remotes: {team: %q}
 repos:
@@ -75,9 +75,9 @@ func TestPureSubmodulesAndNestedManifest(t *testing.T) {
 	parent := seed(t, d, "parent")
 	source := seed(t, d, "source")
 	leaf := seed(t, d, "leaf")
-	write(t, source, "repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  leaf: {url: %q}\n", leaf))
+	write(t, source, "agent-repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  leaf: {url: %q}\n", leaf))
 	write(t, source, ".gitignore", "/leaf/\n")
-	mustGit(t, source, "add", "repos.yaml", ".gitignore")
+	mustGit(t, source, "add", "agent-repos.yaml", ".gitignore")
 	mustGit(t, source, "commit", "-qm", "nested manifest")
 	mustGit(t, parent, "submodule", "add", "-b", "main", source, "libs/shared")
 	mustGit(t, parent, "config", "--file", ".gitmodules", "submodule.libs/shared.ignore", "all")
@@ -86,7 +86,7 @@ func TestPureSubmodulesAndNestedManifest(t *testing.T) {
 	mustGit(t, parent, "commit", "-qm", "submodule")
 	root := filepath.Join(d, "fresh")
 	mustGit(t, d, "clone", parent, root)
-	if out := run(t, root, "init"); strings.Contains(out, "shared") || gitx.Exists(filepath.Join(root, "repos.yaml")) {
+	if out := run(t, root, "init"); strings.Contains(out, "shared") || gitx.Exists(filepath.Join(root, "agent-repos.yaml")) {
 		t.Fatal(out)
 	}
 	mustGit(t, root, "config", "submodule.libs/shared.update", "checkout")
@@ -123,7 +123,7 @@ func TestPureSubmodulesAndNestedManifest(t *testing.T) {
 	if !w.Repos[0].Staged || w.Repos[0].Blocker() == "" {
 		t.Fatal("hidden staged gitlink")
 	}
-	write(t, root, "repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  libs/shared: {url: %q}\n", source))
+	write(t, root, "agent-repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  libs/shared: {url: %q}\n", source))
 	if _, err := workspace.Discover(root, false); err == nil {
 		t.Fatal("accepted duplicate sources")
 	}
@@ -136,7 +136,7 @@ func TestUnsafeManifest(t *testing.T) {
 		t.Skip(err)
 	}
 	for _, decl := range []string{"../escape", ".git/config", "outside/escape", "a/../b", "."} {
-		write(t, root, "repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  %q: {url: %q}\n", decl, root))
+		write(t, root, "agent-repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  %q: {url: %q}\n", decl, root))
 		if _, err := workspace.Discover(root, true); err == nil {
 			t.Errorf("accepted %q", decl)
 		}
@@ -144,7 +144,7 @@ func TestUnsafeManifest(t *testing.T) {
 	if gitx.Exists(filepath.Join(d, "escape")) {
 		t.Fatal("path escaped")
 	}
-	write(t, root, "repos.yaml", "version: 1\nrepoz: {}\n")
+	write(t, root, "agent-repos.yaml", "version: 1\nrepoz: {}\n")
 	if _, err := workspace.Discover(root, false); err == nil {
 		t.Fatal("accepted typo")
 	}
@@ -155,7 +155,7 @@ func TestExistingCloneOriginMismatch(t *testing.T) {
 	root := seed(t, d, "root")
 	child := seed(t, root, "child")
 	mustGit(t, child, "remote", "add", "origin", "https://example.com/one")
-	write(t, root, "repos.yaml", "version: 1\nrepos:\n  child: {url: https://example.com/two}\n")
+	write(t, root, "agent-repos.yaml", "version: 1\nrepos:\n  child: {url: https://example.com/two}\n")
 	if _, err := workspace.Discover(root, true); err == nil || !strings.Contains(err.Error(), "origin differs") {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestLockedSubmoduleWithoutManifestOrBranch(t *testing.T) {
 	latest := advance(t, lib, "tip")
 	run(t, root, "sync", "--locked")
 	child := filepath.Join(root, "vendor/lib")
-	if mustGit(t, child, "rev-parse", "HEAD") != pin || gitx.Exists(filepath.Join(root, "repos.yaml")) {
+	if mustGit(t, child, "rev-parse", "HEAD") != pin || gitx.Exists(filepath.Join(root, "agent-repos.yaml")) {
 		t.Fatal("did not honor pure Git layout")
 	}
 	run(t, root, "sync")
@@ -214,11 +214,11 @@ func TestNestedManifests(t *testing.T) {
 	d := setup(t)
 	app := seed(t, d, "app")
 	sdk := seed(t, d, "sdk")
-	write(t, app, "repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  libs/sdk: {url: %q, branch: main}\ngroups:\n  deps: ['libs/*']\n", sdk))
-	mustGit(t, app, "add", "repos.yaml")
+	write(t, app, "agent-repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  libs/sdk: {url: %q, branch: main}\ngroups:\n  deps: ['libs/*']\n", sdk))
+	mustGit(t, app, "add", "agent-repos.yaml")
 	mustGit(t, app, "commit", "-qm", "manifest")
 	root := seed(t, d, "root")
-	write(t, root, "repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  app: {url: %q}\n", app))
+	write(t, root, "agent-repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  app: {url: %q}\n", app))
 	run(t, root, "init")
 	if out := run(t, root, "status", "@app/deps"); !strings.Contains(out, "app/libs/sdk") {
 		t.Fatal(out)
@@ -226,7 +226,7 @@ func TestNestedManifests(t *testing.T) {
 	if got := run(t, root, "prompt"); !strings.Contains(got, "Do not modify") || strings.Contains(got, sdk) {
 		t.Fatal(got)
 	}
-	write(t, root, "repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  app: {url: %q}\n  app/libs/sdk: {url: %q}\n", app, sdk))
+	write(t, root, "agent-repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  app: {url: %q}\n  app/libs/sdk: {url: %q}\n", app, sdk))
 	if _, err := workspace.Discover(root, false); err == nil {
 		t.Fatal("duplicate nested owner")
 	}
@@ -259,12 +259,12 @@ func TestMultiSelectorsExactAndFiles(t *testing.T) {
 	app := seed(t, d, "app")
 	sdk := seed(t, d, "sdk")
 	extra := seed(t, d, "extra")
-	write(t, app, "repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  libs/sdk: {url: %q, branch: main}\n", sdk))
-	mustGit(t, app, "add", "repos.yaml")
+	write(t, app, "agent-repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  libs/sdk: {url: %q, branch: main}\n", sdk))
+	mustGit(t, app, "add", "agent-repos.yaml")
 	mustGit(t, app, "commit", "-qm", "manifest")
-	write(t, root, "repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  app: {url: %q, branch: main}\n  extra: {url: %q, branch: main}\ngroups:\n  edge: ['extra']\n", app, extra))
+	write(t, root, "agent-repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  app: {url: %q, branch: main}\n  extra: {url: %q, branch: main}\ngroups:\n  edge: ['extra']\n", app, extra))
 	run(t, root, "init")
-	mustGit(t, root, "add", "repos.yaml", ".gitignore")
+	mustGit(t, root, "add", "agent-repos.yaml", ".gitignore")
 	mustGit(t, root, "commit", "-qm", "workspace")
 
 	// Multi-path + group selection preserves discovery order and deduplicates.

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
 	"github.com/mattn/go-isatty"
 	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/gitx"
@@ -46,26 +48,40 @@ func CommandLanguage(cmd *cobra.Command) i18n.Language {
 
 // ResolveColumns returns the ordered list of display columns for a repository table.
 // When raw is empty or "auto", the remote column is automatically included whenever
-// any repository declares a remote alias or resolves to a recognized hosting platform.
+// any repository declares a remote alias or resolves to a recognized hosting platform,
+// and the desc column is appended whenever any repository carries a description.
 func ResolveColumns(raw string, repos []workspace.Repository) []string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || trimmed == "auto" {
 		showRemote := false
+		showDesc := false
 		for _, r := range repos {
-			if r.Remote != "" {
-				showRemote = true
-				break
+			if !showRemote {
+				if r.Remote != "" {
+					showRemote = true
+				} else {
+					p := manifest.DetectRemotePlatform(r.Remote, r.EffectiveURL())
+					if p == "github" || p == "gitea" || p == "gitlab" || p == "bitbucket" {
+						showRemote = true
+					}
+				}
 			}
-			p := manifest.DetectRemotePlatform(r.Remote, r.EffectiveURL())
-			if p == "github" || p == "gitea" || p == "gitlab" || p == "bitbucket" {
-				showRemote = true
+			if !showDesc && strings.TrimSpace(r.Desc) != "" {
+				showDesc = true
+			}
+			if showRemote && showDesc {
 				break
 			}
 		}
+		cols := []string{"path"}
 		if showRemote {
-			return []string{"path", "remote", "source", "branch", "status"}
+			cols = append(cols, "remote")
 		}
-		return []string{"path", "source", "branch", "status"}
+		cols = append(cols, "source", "branch", "status")
+		if showDesc {
+			cols = append(cols, "desc")
+		}
+		return cols
 	}
 	var cols []string
 	for _, part := range strings.Split(trimmed, ",") {
@@ -77,6 +93,34 @@ func ResolveColumns(raw string, repos []workspace.Repository) []string {
 		return []string{"path", "source", "branch", "status"}
 	}
 	return cols
+}
+
+// SingleLineDesc collapses newlines and runs of whitespace in a repository description
+// so table rows remain strictly single-line.
+func SingleLineDesc(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// TruncateDisplay truncates s to at most maxWidth terminal display cells, appending "…"
+// when truncated. Wide CJK characters and ANSI sequences are measured accurately.
+func TruncateDisplay(s string, maxWidth int) string {
+	if maxWidth <= 0 {
+		return ""
+	}
+	return ansi.Truncate(s, maxWidth, "…")
+}
+
+// TerminalWidth detects the terminal column width for out when it is a TTY, or returns 0.
+func TerminalWidth(out io.Writer) int {
+	f, ok := out.(*os.File)
+	if !ok || !isatty.IsTerminal(f.Fd()) {
+		return 0
+	}
+	w, _, err := term.GetSize(f.Fd())
+	if err != nil || w <= 0 {
+		return 0
+	}
+	return w
 }
 
 // ResolveIconMode chooses the effective icon rendering mode (nerdfont, unicode, or ascii)
@@ -165,6 +209,8 @@ func ColumnHeader(l i18n.Language, col string) string {
 		return l.T("display.col.branch")
 	case "status":
 		return l.T("display.col.status")
+	case "desc":
+		return l.T("display.col.desc")
 	default:
 		return strings.ToUpper(col)
 	}

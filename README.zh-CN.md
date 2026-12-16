@@ -18,7 +18,7 @@ agent-repos tree -v
 agent-repos sync --help
 ```
 
-`--lang` 优先于环境变量 `AGENT_REPOS_LANG`，其次是工作区 `repos.local.yaml` 和用户级全局配置 `~/.config/agent-repos/config.yaml`（可用 `agent-repos config --global set ui.language zh-CN` 在任意目录设置）。在受管子仓目录内不传 `-C` 运行时，会自动向上定位最外层工作区根；显式 `-C` 始终严格以指定目录为准。高频命令支持短别名：`st`（`status`）、`ls`（`list`）、`p`（`plan`）、`x`（`exec`）、`r`（`run`）、`ci`（`commit`）。可选 `zh-CN`、`en` 和 `auto`。自动模式依次检查 LC_ALL、LC_MESSAGES、LANG，中文区域使用中文，其他区域使用英文。底层 Git 报错保留原文，便于排错。切换界面语言不会重写已有提示词或提交规范。
+`--lang` 优先于环境变量 `AGENT_REPOS_LANG`，其次是工作区 `agent-repos.local.yaml` 和用户级全局配置 `~/.config/agent-repos/config.yaml`（可用 `agent-repos config --global set ui.language zh-CN` 在任意目录设置）。在受管子仓目录内不传 `-C` 运行时，会自动向上定位最外层工作区根；显式 `-C` 始终严格以指定目录为准。高频命令支持短别名：`st`（`status`）、`ls`（`list`）、`p`（`plan`）、`x`（`exec`）、`r`（`run`）、`ci`（`commit`）。可选 `zh-CN`、`en` 和 `auto`。自动模式依次检查 LC_ALL、LC_MESSAGES、LANG，中文区域使用中文，其他区域使用英文。底层 Git 报错保留原文，便于排错。切换界面语言不会重写已有提示词或提交规范。
 
 ## 检查与同步
 
@@ -40,24 +40,25 @@ agent-repos sync --help
 | 刷新远端跟踪引用，不移动工作区 | `agent-repos status --fetch` |
 | 初始化受信任的工作区（支持模板、按需路径与扫描） | `agent-repos init` / `init --template workspace --git-init` / `init archive/old` |
 | 扫描纳管已有本地仓库（支持 `--dry-run`） | `agent-repos adopt --dry-run` / `agent-repos init --scan` |
-| 增量克隆或纳管单个仓库 | `agent-repos add <url\|repo> [path] [--remote alias] [--lazy]` |
+| 增量克隆或纳管单个仓库 | `agent-repos add <url\|repo> [path] [--remote alias] [--desc "..."] [--tag a,b] [--lazy]` |
 | 移动或归档受管仓库（同步清单与 `.gitignore`） | `agent-repos mv apps/old archive/old [--drop]` |
+| 从清单自动生成 Markdown/JSON 目录文档 | `agent-repos catalog` / `agent-repos catalog --write README.md` |
 | 预演写命令影响（不改仓库不联网） | `agent-repos sync --dry-run` / `commit --dry-run` / `push --dry-run` |
 | 快进干净的同名跟踪分支 | `agent-repos sync` |
 | 仅快进已落后的干净仓库 | `agent-repos sync --behind` |
 | 先初始化，再同步 | `agent-repos sync --init` |
 | 按父仓索引恢复子模块 | `agent-repos sync --locked` |
 | 在选中仓库受控并发执行命令 | `agent-repos exec --since 30d '!@docs' -- go test ./...` |
-| 列出或运行 `repos.yaml` 命名脚本 | `agent-repos run` / `agent-repos run -r test --stream` |
+| 列出或运行 `agent-repos.yaml` 命名脚本 | `agent-repos run` / `agent-repos run -r test --stream` |
 | 导出 VS Code 多根工作区 | `agent-repos workspace > product.code-workspace` |
 
 `agent-repos exec [路径|@分组 ...] -- <命令> [参数...]` 直接以参数数组在选中仓库并发执行命令（不做隐式 shell 拼接，并隔离环境变量中的 `GIT_*` 变量），默认并发上限更保守（`max(2, min(NumCPU/2, 4))`，可用 `-j` / `--concurrency N` 覆盖），支持 `--timeout`（默认 `5m`）、`--fail-fast`、`--stream`（按 `[仓库]` 前缀实时流式输出）和 `--json` 逐仓退出码/耗时/截断日志回执；默认文本模式按仓归拢输出避免日志穿插，缺失检出自动跳过并标注。
 
-在 `repos.yaml` 中可通过 `scripts` 声明命名脚本（支持 shell 字符串、参数数组或 `{desc, cmd, scope, timeout, failFast}` 对象），解决根仓无 `package.json` 的场景：`agent-repos run <脚本>` 默认在根仓执行一次，`agent-repos run -r <脚本> [选择器/筛选标志]` 跨选中仓库受控并发执行（子仓各自 `repos.yaml` 定义的同名脚本多态生效，未定义仓自动跳过，类似 `pnpm -r --if-present run`），支持 `--dry-run [--json]` 预演与 `-- <额外参数>` 透传；脚本仅在显式运行 `run` 时执行，只读与常规 Git 命令绝不隐式触发。
+在 `agent-repos.yaml` 中可通过 `scripts` 声明命名脚本（支持 shell 字符串、参数数组或 `{desc, cmd, scope, timeout, failFast}` 对象），解决根仓无 `package.json` 的场景：`agent-repos run <脚本>` 默认在根仓执行一次，`agent-repos run -r <脚本> [选择器/筛选标志]` 跨选中仓库受控并发执行（子仓各自 `agent-repos.yaml` 定义的同名脚本多态生效，未定义仓自动跳过，类似 `pnpm -r --if-present run`），支持 `--dry-run [--json]` 预演与 `-- <额外参数>` 透传；脚本仅在显式运行 `run` 时执行，只读与常规 Git 命令绝不隐式触发。
 
-所有多仓命令共用同一套筛选器：支持 `!` 前缀排除（如 `!.`、`!@docs`、`!apps/legacy`）与动态标志 `--since 30d` / `--since 2026-11-16`（按最近提交时间筛选活跃仓）、`--dirty`、`--clean`、`--staged`、`--ahead`、`--behind`（非 `sync` 命令）、`--branch <模式>`、`--kind <root|clone|submodule|linked>`、`--remote <别名或平台>`。
+所有多仓命令共用同一套筛选器：支持 `!` 前缀排除（如 `!.`、`!@docs`、`!apps/legacy`）与动态标志 `--since 30d` / `--since 2026-11-16`（按最近提交时间筛选活跃仓）、`--dirty`、`--clean`、`--staged`、`--ahead`、`--behind`（非 `sync` 命令）、`--branch <模式>`、`--kind <root|clone|submodule|linked|discovered>`、`--remote <别名或平台>`、`--tag <标签或通配符>`。定向选择器与静态筛选会自动启用延迟检查，跳过无关仓库的 `git status`。
 
-`status` 与 `menu` TUI 支持按需定制展示列（`agent-repos config set ui.columns path,remote,branch,status` 或隐藏 `remote`/`source` 列）以及远端平台图标模式（`ui.icons`: `auto`、`nerdfont`、`unicode`、`ascii`，也支持 `AGENT_REPOS_ICONS` / `NERD_FONT=0|1` / `NO_COLOR` 降级）。
+`status` 与 `menu` TUI 支持按需定制展示列（`agent-repos config set ui.columns path,remote,branch,status,desc`）以及远端平台图标模式（`ui.icons`: `auto`、`nerdfont`、`unicode`、`ascii`，也支持 `AGENT_REPOS_ICONS` / `NERD_FONT=0|1` / `NO_COLOR` 降级）。`desc` 列按终端宽字符显示宽度自动截断并在窄屏自动折叠；在 `menu` TUI 中按 `Tab` 或 `b` 可切入全量仓库浏览视图（支持 `/` 即时搜索及底部完整换行详情区）。
 
 子模块未配置分支时默认固定版本，`update=none` 会跳过。“快照差异”表示子模块当前提交与父仓索引中的指针不同，日常开发可以保留这种差异。本地只读扫描（默认上限 `min(NumCPU, 6)`）与远端拉取/同步预检（默认上限 `4`）均使用受控并发池并保持确定性顺序，实际写操作严格按先子后父串行执行；可用 `-j` / `--concurrency N`（1–32）显式覆盖（如 `--concurrency 1` 退回串行排错）。
 
@@ -65,7 +66,7 @@ agent-repos sync --help
 
 运行 `agent-repos menu` 时，可用 `--style dashboard` 查看分仓明细和推荐操作，`--style compact` 只看汇总和操作，`--style plain` 输出只读预览。`--theme` 支持 `auto`（终端配色）、`light`、`dark` 和 `mono`。设置 `NO_COLOR` 可关闭颜色。方向键或 j/k 移动，PgUp/PgDn 滚动仓库列表，d 输出完整诊断，Esc 取消。
 
-菜单里按 ? 打开帮助，s 打开设置，r 异步刷新。设置页用 ↑↓ 选择一行，←→ 切换值，回车将当前项保存到 `repos.local.yaml`。本次命令行参数仍优先。按 Esc 中止刷新后会重新扫描本地状态，已更新的跟踪引用会保留。
+菜单里按 ? 打开帮助，s 打开设置，r 异步刷新。设置页用 ↑↓ 选择一行，←→ 切换值，回车将当前项保存到 `agent-repos.local.yaml`。本次命令行参数仍优先。按 Esc 中止刷新后会重新扫描本地状态，已更新的跟踪引用会保留。
 
 可通过 `agent-repos config set ui.style compact` 和 `agent-repos config set ui.theme dark` 保存偏好。
 
@@ -79,23 +80,25 @@ agent-repos sync --help
 
 ## 仓库清单
 
-每个仓库只声明自己的直接子仓。示例 `repos.yaml` 如下。
+每个仓库只声明自己的直接子仓。示例 `agent-repos.yaml` 如下。
 
 ```yaml
 version: 1
+desc: 个人多仓总工作区
 defaults: {remote: team, branch: main}
 remotes: {team: https://github.com/example}
 lazy: ["archive/*"]
+discover: ["labs/*", "!labs/scratch"]
 repos:
-  apps/api: {repo: backend}
-  apps/web: {}
-  archive/old: {}
+  apps/api: {repo: backend, desc: 核心后端 API, tags: [go, core]}
+  apps/web: {desc: 前端主站, tags: [ts, web]}
+  archive/old: {desc: 已归档旧服务}
 groups:
   product: ["apps/*"]
   archive: ["archive/*"]
 ```
 
-键是相对检出路径，也可通过 `url` 指定完整地址。已由 `.gitmodules` 管理的路径无需重复声明。初始化会核对已有 clone 的 origin，并为独立子仓写入直接父仓的忽略规则。通过顶层 `lazy` 路径模式或单仓 `lazy: true` 声明的归档/低频仓默认不被 `init`/`sync` 拉取，也不在 `status`/`doctor` 中报 `missing`（可用 `status --all` 查看、`init <path>` 或 `init --include-lazy` 按需拉取）。跨父目录的本机外部仓库可在未跟踪的 `repos.local.yaml` 中通过 `links` 外挂（`kind: "linked"`），不写入共享 `repos.yaml` 或 `.gitignore`。按目录或分组选取仓库，例如 `agent-repos status apps`、`agent-repos status @product`。
+键是相对检出路径，也可通过 `url` 指定完整地址。已由 `.gitmodules` 管理的路径无需重复声明；也支持通过 `discover` 通配模式（类似 `pnpm-workspace.yaml`，支持 `!` 排除）自动纳管本地已有 Git 仓库（`kind: "discovered"`）。子仓自身也可放 `agent-repos.yaml` 或隐藏文件 `.agent-repos.yaml` 声明 `desc` 与 `tags`（子仓 `desc` 覆盖父仓，`tags` 父子合并去重）。初始化会核对已有 clone 的 origin，并为独立子仓写入直接父仓的忽略规则。通过顶层 `lazy` 路径模式或单仓 `lazy: true` 声明的归档/低频仓默认不被 `init`/`sync` 拉取，也不在 `status`/`doctor` 中报 `missing`（可用 `status --all` 查看、`init <path>` 或 `init --include-lazy` 按需拉取）。跨父目录的本机外部仓库可在未跟踪的 `agent-repos.local.yaml` 中通过 `links` 外挂（`kind: "linked"`），不写入共享 `agent-repos.yaml` 或 `.gitignore`。按目录、标签或分组选取仓库，例如 `agent-repos status apps`、`agent-repos status @product`、`agent-repos list --tag go`。
 
 ## 提交与可选外部 Agent CLI 辅助
 
@@ -112,7 +115,7 @@ agent-repos auto apps/api
 agent-repos commit --agent --sync-first --push
 ```
 
-在 Claude Code / Codex 等编程 Agent 中操作时，推荐直接用 `commit -m "..."` 提交。人直接在终端使用 `menu`、`commit --agent` 或 `auto` 时，可按需在根目录 [repos.local.yaml](repos.local.example.yaml) 配置任意可信外部 CLI 命令数组（如 `claude`、`codex`）或 `pi` 预设；未配置时 `commitCommand` 与 `resolveCommand` 均默认为 `manual`（不隐式绑定 `pi`）。不要提交 `repos.local.yaml`。项目共享提示词写在 [repos.yaml](repos.yaml) 的 `agent` 下。`config init` 仅在第一次需要生成模板时使用。
+在 Claude Code / Codex 等编程 Agent 中操作时，推荐直接用 `commit -m "..."` 提交。人直接在终端使用 `menu`、`commit --agent` 或 `auto` 时，可按需在根目录 [agent-repos.local.yaml](agent-repos.local.example.yaml) 配置任意可信外部 CLI 命令数组（如 `claude`、`codex`）或 `pi` 预设；未配置时 `commitCommand` 与 `resolveCommand` 均默认为 `manual`（不隐式绑定 `pi`）。不要提交 `agent-repos.local.yaml`。项目共享提示词写在 [agent-repos.yaml](agent-repos.yaml) 的 `agent` 下。`config init` 仅在第一次需要生成模板时使用。
 
 `prompt` 只输出交接说明。`auto` 优先使用已配置的 `resolveCommand` 处理普通文本冲突，只暂存解决后的文件，留给人复核；没有冲突时，使用已配置的 `commitCommand` 根据暂存差异生成提交说明。差异和冲突块会发送给所配置的命令服务，请先检查内容。它不会自动推送。
 

@@ -82,7 +82,7 @@ func TestMixedWorkspaceConflict(t *testing.T) {
 	d := t.TempDir()
 	lib := seed(t, d, "lib")
 	// Set up independent repositories before introducing their own pending work.
-	write(t, root, "repos.yaml", "version: 1\nrepos:\n  api: {url: '"+lib+"'}\n")
+	write(t, root, "agent-repos.yaml", "version: 1\nrepos:\n  api: {url: '"+lib+"'}\n")
 	mustGit(t, root, "clone", lib, "api")
 	mustGit(t, root, "submodule", "add", lib, "module")
 	api := filepath.Join(root, "api")

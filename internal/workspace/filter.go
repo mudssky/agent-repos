@@ -25,11 +25,17 @@ type Filter struct {
 	Branch string `json:"branch,omitempty"`
 	Kind   string `json:"kind,omitempty"`
 	Remote string `json:"remote,omitempty"`
+	Tag    string `json:"tag,omitempty"`
 }
 
 // HasDynamic reports whether any dynamic filter flag is set.
 func (f Filter) HasDynamic() bool {
-	return f.Since != "" || f.Dirty || f.Clean || f.Staged || f.Behind || f.Ahead || f.Branch != "" || f.Kind != "" || f.Remote != ""
+	return f.Since != "" || f.Dirty || f.Clean || f.Staged || f.Behind || f.Ahead || f.Branch != "" || f.Kind != "" || f.Remote != "" || f.Tag != ""
+}
+
+// RequiresInspect reports whether evaluating f requires live Git status inspection.
+func (f Filter) RequiresInspect() bool {
+	return f.Since != "" || f.Dirty || f.Clean || f.Staged || f.Behind || f.Ahead || f.Branch != ""
 }
 
 // CLIFlags reconstructs canonical CLI flags matching f.
@@ -65,6 +71,9 @@ func (f Filter) CLIFlags() []string {
 	if f.Remote != "" {
 		args = append(args, "--remote", f.Remote)
 	}
+	if f.Tag != "" {
+		args = append(args, "--tag", f.Tag)
+	}
 	return args
 }
 
@@ -73,8 +82,8 @@ func (f Filter) Validate() error {
 	if f.Dirty && f.Clean {
 		return errors.New("--dirty and --clean cannot be combined")
 	}
-	if f.Kind != "" && f.Kind != "root" && f.Kind != "clone" && f.Kind != "submodule" && f.Kind != "linked" {
-		return fmt.Errorf("--kind: expected root, clone, submodule, or linked, got %q", f.Kind)
+	if f.Kind != "" && f.Kind != "root" && f.Kind != "clone" && f.Kind != "submodule" && f.Kind != "linked" && f.Kind != "discovered" {
+		return fmt.Errorf("--kind: expected root, clone, submodule, linked, or discovered, got %q", f.Kind)
 	}
 	if f.Branch != "" {
 		if _, err := path.Match(f.Branch, ""); err != nil {
@@ -84,6 +93,11 @@ func (f Filter) Validate() error {
 	if f.Remote != "" {
 		if _, err := path.Match(f.Remote, ""); err != nil {
 			return fmt.Errorf("--remote: invalid pattern %q: %w", f.Remote, err)
+		}
+	}
+	if f.Tag != "" {
+		if _, err := path.Match(strings.ToLower(f.Tag), ""); err != nil {
+			return fmt.Errorf("--tag: invalid pattern %q: %w", f.Tag, err)
 		}
 	}
 	if f.Since != "" {
@@ -123,6 +137,43 @@ func ParseSince(raw string, now time.Time) (time.Time, error) {
 		return t, nil
 	}
 	return time.Time{}, fmt.Errorf("invalid --since %q: expected duration (e.g. 30d, 2w, 24h) or date (YYYY-MM-DD / RFC3339)", raw)
+}
+
+// MatchesTagFilter reports whether any tag on r matches pattern (case-insensitive glob).
+func MatchesTagFilter(r Repository, pattern string) bool {
+	pat := strings.ToLower(strings.TrimSpace(pattern))
+	if pat == "" {
+		return true
+	}
+	for _, tag := range r.Tags {
+		if ok, err := path.Match(pat, strings.ToLower(tag)); err == nil && ok {
+			return true
+		}
+	}
+	return false
+}
+
+// PreFilterStatic applies manifest-level selectors and static filters (kind, tag) without
+// requiring Git status inspection, returning candidate repository paths to inspect.
+func (w *Workspace) PreFilterStatic(selectors []string, rf Filter) ([]Repository, error) {
+	if err := rf.Validate(); err != nil {
+		return nil, err
+	}
+	repos, err := w.SelectReposWithExcludes(selectors, rf.Exact)
+	if err != nil {
+		return nil, err
+	}
+	var out []Repository
+	for _, r := range repos {
+		if rf.Kind != "" && r.Kind != rf.Kind {
+			continue
+		}
+		if rf.Tag != "" && !MatchesTagFilter(r, rf.Tag) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 // MatchesRemoteFilter reports whether r matches a remote alias or detected platform pattern.
@@ -295,6 +346,9 @@ func applyDynamicFilter(ctx context.Context, repos []Repository, rf Filter, loca
 			continue
 		}
 		if rf.Remote != "" && !MatchesRemoteFilter(r, rf.Remote) {
+			continue
+		}
+		if rf.Tag != "" && !MatchesTagFilter(r, rf.Tag) {
 			continue
 		}
 		if rf.Branch != "" {

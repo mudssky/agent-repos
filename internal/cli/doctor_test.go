@@ -20,7 +20,7 @@ func TestDoctorHealthyAndMultiIssueWorkspace(t *testing.T) {
 	apiSrc := seed(t, d, "api-src")
 	root := filepath.Join(d, "workspace")
 	mustGit(t, d, "clone", rootSrc, root)
-	write(t, root, "repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  apps/api: {url: %q, branch: main}\n", apiSrc))
+	write(t, root, "agent-repos.yaml", fmt.Sprintf("version: 1\nrepos:\n  apps/api: {url: %q, branch: main}\n", apiSrc))
 	run(t, root, "init")
 
 	// 1. 健康工作区应通过且无错误/警告。

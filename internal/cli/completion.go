@@ -23,7 +23,7 @@ func completeSelectors(cmd *cobra.Command, _ []string, toComplete string) ([]str
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	w, err := workspace.DiscoverWithConcurrency(context.Background(), root, false, gitx.DefaultLocalConcurrency())
+	w, err := workspace.DiscoverManifestOnly(context.Background(), root, gitx.DefaultLocalConcurrency())
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
@@ -63,7 +63,7 @@ func completeRunArgs(cmd *cobra.Command, args []string, toComplete string) ([]st
 	rec, _ := cmd.Flags().GetBool("recursive")
 	var repos []workspace.Repository
 	if rec {
-		w, err := workspace.DiscoverWithConcurrency(context.Background(), root, false, gitx.DefaultLocalConcurrency())
+		w, err := workspace.DiscoverManifestOnly(context.Background(), root, gitx.DefaultLocalConcurrency())
 		if err != nil {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}

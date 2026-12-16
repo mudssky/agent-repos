@@ -30,7 +30,7 @@ func TestLazyReposAndArchivePaths(t *testing.T) {
 	pinned := seed(t, d, "pinned.git")
 	rare := seed(t, d, "rare.git")
 
-	write(t, root, "repos.yaml", fmt.Sprintf(`version: 1
+	write(t, root, "agent-repos.yaml", fmt.Sprintf(`version: 1
 defaults: {remote: local, branch: main}
 remotes: {local: %q}
 lazy:
@@ -46,7 +46,7 @@ groups:
 
 	// Default init clones non-lazy repos (including explicit lazy: false inside archive/) and skips lazy ones.
 	run(t, root, "init")
-	mustGit(t, root, "add", "repos.yaml", ".gitignore")
+	mustGit(t, root, "add", "agent-repos.yaml", ".gitignore")
 	mustGit(t, root, "commit", "-qm", "add manifest")
 	if !gitx.Exists(filepath.Join(root, "apps/active/.git")) {
 		t.Fatal("expected apps/active to be cloned")
@@ -155,7 +155,7 @@ func TestMoveRepoAndDropArchive(t *testing.T) {
 	appRemote := seed(t, d, "app.git")
 	_ = appRemote
 
-	write(t, root, "repos.yaml", fmt.Sprintf(`version: 1
+	write(t, root, "agent-repos.yaml", fmt.Sprintf(`version: 1
 # keep top comment
 defaults: {remote: local, branch: main}
 remotes: {local: %q}
@@ -183,7 +183,7 @@ groups:
 		t.Fatal("dry-run modified directories on disk")
 	}
 
-	// Real mv moves dir, rewrites repos.yaml, preserves comments, updates group & .gitignore.
+	// Real mv moves dir, rewrites agent-repos.yaml, preserves comments, updates group & .gitignore.
 	var moved ops.MoveReport
 	if err := json.Unmarshal([]byte(run(t, root, "mv", "apps/app", "archive/app", "--json")), &moved); err != nil {
 		t.Fatal(err)
@@ -194,12 +194,12 @@ groups:
 	if gitx.Exists(filepath.Join(root, "apps/app")) || !gitx.Exists(filepath.Join(root, "archive/app/.git")) {
 		t.Fatal("directory not moved as expected")
 	}
-	yamlData, err := os.ReadFile(filepath.Join(root, "repos.yaml"))
+	yamlData, err := os.ReadFile(filepath.Join(root, "agent-repos.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(yamlData), "# keep top comment") || !strings.Contains(string(yamlData), "archive/app") {
-		t.Fatalf("unexpected repos.yaml:\n%s", yamlData)
+		t.Fatalf("unexpected agent-repos.yaml:\n%s", yamlData)
 	}
 	ignoreData, err := os.ReadFile(filepath.Join(root, ".gitignore"))
 	if err != nil {
@@ -328,7 +328,7 @@ func TestRemoteColumnsIconsAndFilter(t *testing.T) {
 	seed(t, ghDir, "cli.git")
 	seed(t, gtDir, "app.git")
 
-	write(t, root, "repos.yaml", fmt.Sprintf(`version: 1
+	write(t, root, "agent-repos.yaml", fmt.Sprintf(`version: 1
 defaults: {remote: gitea, branch: main}
 remotes:
   gitea: %q

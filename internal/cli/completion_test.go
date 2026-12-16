@@ -14,7 +14,7 @@ func TestCompletionAliasesAndList(t *testing.T) {
 	root := seed(t, d, "root")
 	api := seed(t, d, "api")
 	web := seed(t, d, "web")
-	write(t, root, "repos.yaml", fmt.Sprintf(`version: 1
+	write(t, root, "agent-repos.yaml", fmt.Sprintf(`version: 1
 repos:
   apps/api: {url: %q, branch: main}
   apps/web: {url: %q, branch: main}
