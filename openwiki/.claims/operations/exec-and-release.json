@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:6bbfa73683d31adcfee1d21553ecd05ce57cfcb4b9e3daf1029b90b8aaf194b9",
+  "claims": [
+    {
+      "id": "claim_7b840667a28581bf312ef59e96d3cb15",
+      "statement": "runExecInRepos 以参数数组直接执行命令，剥离 GIT_* 环境变量，按 64KiB 截断输出并支持 --timeout 与 --fail-fast。",
+      "evidence": [
+        {
+          "resource": "repo://exec.go#L52-L218",
+          "version": "repo-lines-v1:sha256:f875a7384c31d2fe302ad0099baee8dbbccd9da8a99435b4f59ee3da650cda2a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTY3LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJlM2Q3NDAwNWRhMmM0ZDFjY2Y1ZDM1YTk0MmNkZTZmY2I0ZDg3MjcwZjE5YjZlZDhkZTRhZmUzZjE2YjQ1NzlkIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJkMTBiMzZhYTc0YTU5YmNmNGE4ODE4NTgzN2Y2NThhZmFmMzY0NmVmZjJiYjE2YzM5MjhkMGU5MzM1ZTk0NWQyIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJkYjc0NTA1Y2Y0MDRiZDZkNDg5NGJjYmNmYmZmOGYwZGJhYjZjMjA3NzY4NGVkYTNmODkwNGM1MmFhODA5YzRjIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI5MTI0OTQ2NmJjNzRhYmRhMWE3NGE3YzBkNDM5MjAyNWIzNjAyOTkzY2NlZmQ0MDJhODhhMzg1ZmYxNzkyNGJmIn0="
+        }
+      ]
+    },
+    {
+      "id": "claim_095410806aea00f994d074a1b6322d9a",
+      "statement": "scripts/release.sh 构建 6 个 CGO_ENABLED=0 平台二进制并生成 SHA256SUMS，release.yml 验证版本与自更新。",
+      "evidence": [
+        {
+          "resource": "repo://scripts/release.sh#L1-L21",
+          "version": "repo-lines-v1:sha256:6dfa8369d7da690f8a3a2e9bb60b46cdc7f0192ef72ae19f030ac7f513ebf740:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyYjM3ZDBmYmVlYmQ1MzU4YmE4OGE1ZWY1NDY5Y2ZhYjk0MGM5MWYzOTdiNzJiOTUxMDdiOWI2NTE1YTllY2UiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEyNDc0NzM2ZWU0OTNhNjZhZWZlODI1YzFjOGY4NzZhZTA0NjY0NzQ0ZmVhNmJiNTFmZDdhMDYzZTYzMmExMDciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ=="
+        },
+        {
+          "resource": "repo://.github/workflows/release.yml#L27-L75",
+          "version": "repo-lines-v1:sha256:09b0bac6bb01a53bad2fda7b0bd0ce9a9df1ad0617506743d22d21ae948d3c2e:eyJzZWxlY3RlZExpbmVDb3VudCI6NDksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE5NDhiY2JkMGNkZTllM2U1ZDAxYTlmYzY2NmU0NzdkNDZmYWQ2OGI0YzQwYTQxOTA2NDQ4M2ZjM2VjYjM1ZmYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZlZWRhMjM3YjVkYjFjZDI1MGM2NWVkZGU1MTJkYmUzMTdlYTAwODA4MGI4NDNjMTE3OWIzMTkxNTVjMWFhNDEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjMzMDE0YzFkNjdmOTJjNjNmZjk0MDgxMzQ3ZjNhY2UwMjUxMmJjODE3MDQ3M2NlYzI0YjQ2ZGZkOTk0Y2U0ZDIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ=="
+        }
+      ]
+    }
+  ]
+}

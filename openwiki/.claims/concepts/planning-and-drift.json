@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:588b752a2e752cf3df3d9da34ae2381fac7526c2ffb57b47f41c2286e350fbfc",
+  "claims": [
+    {
+      "id": "claim_9103dcb0f6f225acbbedc16f4b395b6f",
+      "statement": "buildPlanDocument 兼容既有 plan --json 字段，补充 plans、pointerDifferences 与受阻 sync 对比项。",
+      "evidence": [
+        {
+          "resource": "repo://plan.go#L59-L73",
+          "version": "repo-lines-v1:sha256:41bdf57c23bd88bba24d6f3a475bd0b677e07c9966852d3e0505ca6a093653b5:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQxMGIzNmFhNzRhNTliY2Y0YTg4MTg1ODM3ZjY1OGFmYWYzNjQ2ZWZmMmJiMTZjMzkyOGQwZTkzMzVlOTQ1ZDIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjZhN2EwMjZhMDYzYWQzMzM5YjJjNTg0ZDMwYjFiNWRlOTcxMjM1OGZjNGFlODZhMjFjMGJhYmFlNjVkMzQ2NGYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjkwNGFlYTZiMDIwMjgwNmQ3NGQ4MTU0YzQ3ZjExYTUxYjdmOTk0YzYyNmY1N2Y2MjJkMjhiNmVkODIwYTcyMWUifQ=="
+        },
+        {
+          "resource": "repo://plan.go#L448-L505",
+          "version": "repo-lines-v1:sha256:a0367c2a4eeda42eefd5af985829a92e49fffba4d1be328574c2a29d4db4f938:eyJzZWxlY3RlZExpbmVDb3VudCI6NTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEzMmEzYmI3MTIxNDg1ZWJjYmMxYTJiNmFmNTg1Y2NjNWY2YTRjNGJjMWU5OTc5MTFmY2RiODk1ZTY2OTI2MTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNjYmEwOWM0YTNiMDE3NGY2MTBmNWYxNzAyMWY0NTJjNzdlMmQxZmM1NWRjMWZhYTBjNWFiZDlkM2Y2ZDJkZTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ5MWFmOGM0MTZhNTY4OTkwOWVhMTRhNWU0YTE1NTIyZjgxYTYxZmE0YjQ5ZDI0NjI0ZWM4OTUwZjBiNGI1NjkifQ=="
+        }
+      ]
+    },
+    {
+      "id": "claim_df9cc943cb0d34e755f50dffb0342e92",
+      "statement": "repoFingerprint 与 verifyExpectedState 校验整组 fp1 或逐仓 rfp1 指纹，发现漂移立即在写前中止。",
+      "evidence": [
+        {
+          "resource": "repo://report.go#L47-L127",
+          "version": "repo-lines-v1:sha256:17623b96e8dc17935a4837b0ae52012746170d19ce76a281d271a09db3553ad9:eyJzZWxlY3RlZExpbmVDb3VudCI6ODEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY2MTZlYThjZTYwNTEzMzVkNWI3NzVhOWIzZThlMWQ3NmYyODZhOGQ4NmM5MTE2MGQyNzc2NmJiY2RhYzAzYzgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQxMGIzNmFhNzRhNTliY2Y0YTg4MTg1ODM3ZjY1OGFmYWYzNjQ2ZWZmMmJiMTZjMzkyOGQwZTkzMzVlOTQ1ZDIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg3MGRjYTNiM2Q5MmNmMzQxZGI0MTY0M2FjZTU1ZWU1NzYwODc0MjM2ZmJiYjZmZDgwNWQwMWU5ZGZmN2I0MWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijg5NzM0ZmNiZDhlMjg0ZmQyZTg5ZWVkYzBmZTI5NWQ2NDE2NjRhOTNiNWU4NzA4N2I1ODAxMzk1MjkwN2Q4MzIifQ=="
+        }
+      ]
+    }
+  ]
+}

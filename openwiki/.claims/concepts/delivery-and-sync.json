@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:af13fe23673911c15b02474772fd5598b03e623643eca4722b0e3dea6282dc5f",
+  "claims": [
+    {
+      "id": "claim_8fdf34d0390db80931ece319e71b5acc",
+      "statement": "syncReposWithOptions 并发执行远端预检 planContext，但写阶段严格逆序先子后父串行快进精确目标 SHA。",
+      "evidence": [
+        {
+          "resource": "repo://sync.go#L104-L240",
+          "version": "repo-lines-v1:sha256:5d449a5621db42ca62ebb638ee73887c5f37ced4d571f5a18ab5ee6fb20ae13a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTM3LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI0YmIzODY4NTdiOTM1ZmJhYTNmYWE1MWVjYzdmZjMxN2RiNzFkZDdkZmUxOTdkZDUwYWRjYmNlZTY0YzAxZmRlIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJkMTBiMzZhYTc0YTU5YmNmNGE4ODE4NTgzN2Y2NThhZmFmMzY0NmVmZjJiYjE2YzM5MjhkMGU5MzM1ZTk0NWQyIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIwNzk2YjIzNWFmODE1NmMzY2M1ZGFlNTY0MmNjM2NjMzJlNDI4ODY4MWNhMWU2NDRmNTI0ZGY4NWViNGYyZDUzIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI1OWQyOTI0OGUzMWMxNTk2NTlhODY0ZTliMmEyMzkzYTU3NWQxMDE5NDRlOWE4ODFjMzM3MzllOWI0MmRlNWJkIn0="
+        }
+      ]
+    },
+    {
+      "id": "claim_531a86b894168492068c025055d31d53",
+      "statement": "delivery.executeWithReport 仅提交已暂存内容，显式 --snapshot 才更新子模块指针，并在中途失败时记录 not_run 与新 SHA。",
+      "evidence": [
+        {
+          "resource": "repo://actions.go#L30-L72",
+          "version": "repo-lines-v1:sha256:1698016f48ad856d77505864dfca087f8b3a0ca86c11c5777fb7a9306a58b4a3:eyJzZWxlY3RlZExpbmVDb3VudCI6NDMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM5NTNiZDM3NWZjYmVlNDk1YmZiM2VkZDI2YmU3NDY0MDRjNTdjYmNmZGRlOGIyNjM2ZjVjNDEzOGYwN2JiMDgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQxMGIzNmFhNzRhNTliY2Y0YTg4MTg1ODM3ZjY1OGFmYWYzNjQ2ZWZmMmJiMTZjMzkyOGQwZTkzMzVlOTQ1ZDIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBlZGYzODdhZmM4ZWYxNDBlMTYxYzRhZDFhY2MwMWE1NGYyMTBjYTE5NDA0NjI0YzI5OTVlNjlhYTMyZjBhMDIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE3Y2IzYjdhZGQwMmEzMmI4ZDMyMWUwNzg3MGUwMzU4NDRjNDg1MGU1MDBkZjQyZjFkNDlkYTVkNTc2NTc3MjQifQ=="
+        },
+        {
+          "resource": "repo://actions.go#L114-L296",
+          "version": "repo-lines-v1:sha256:b5fbb222c1be6f69199c1db91d7cafc8291f9c9c96b301db9066a97441ad9368:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgzLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJkZDhjMjYzYTM5YTAzZDc1NTE1NDZhMmZmNWNkNTcxY2ZiMTI4N2Q1OTUxYTliMGYxNWUwNzgzM2FkZTg1NTBjIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJkMTBiMzZhYTc0YTU5YmNmNGE4ODE4NTgzN2Y2NThhZmFmMzY0NmVmZjJiYjE2YzM5MjhkMGU5MzM1ZTk0NWQyIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlNDA0MmY2MDAwMGQ4YjY4NTZkNTljMjA0NWI0ZjA2NjFkYzVhZDllNzFmY2EzMDU5ZGM3YjczNzMzNDBmYzg0IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0="
+        }
+      ]
+    }
+  ]
+}
