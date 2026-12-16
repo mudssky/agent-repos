@@ -1,0 +1,31 @@
+{
+  "id": "workspace-tui",
+  "name": "workspace-tui",
+  "title": "工作区 TUI、多语言与智能推荐",
+  "description": "启动即展示本地状态，按需刷新远端。支持中英文帮助、可配置外观与键盘交互，保持 JSON、Git 安全边界和 Agent 配置兼容。先本机试用并提交 main，不打标签。",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-16-local-first",
+    "12-16-cli-language",
+    "12-16-tui-styles",
+    "12-16-menu-workflows"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

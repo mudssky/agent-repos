@@ -1,0 +1,32 @@
+{
+  "id": "menu-workflows",
+  "name": "menu-workflows",
+  "title": "04 菜单设置与集成试用",
+  "description": "支持设置、帮助、刷新进度与取消，验证混合工作区、键盘操作、跨平台构建、本机命令和发布边界。",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-16-workspace-tui",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "fernflow": {
+      "depends_on": [
+        "12-16-tui-styles"
+      ]
+    }
+  }
+}

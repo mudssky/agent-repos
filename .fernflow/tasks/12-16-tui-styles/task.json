@@ -1,0 +1,32 @@
+{
+  "id": "tui-styles",
+  "name": "tui-styles",
+  "title": "03 可切换工作区界面",
+  "description": "使用 Bubble Tea、Bubbles 与 Lip Gloss 构建 dashboard、compact、plain，分区汇总，适配窄屏、无色终端和管道。",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-16-workspace-tui",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "fernflow": {
+      "depends_on": [
+        "12-16-cli-language"
+      ]
+    }
+  }
+}
