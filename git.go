@@ -158,10 +158,20 @@ func (r *repository) inspect() error {
 		}
 	}
 	// A changed gitlink is not a file edit. A staged pointer still blocks sync.
-	staged, err := git(r.dir, "diff", "--cached", "--name-only", "--ignore-submodules=none")
+	staged, err := git(r.dir, "diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=u", "--ignore-submodules=none")
 	if err != nil {
 		return err
 	}
 	r.Staged = staged != ""
+	if r.Staged {
+		r.StagedFiles = strings.Split(strings.TrimSuffix(staged, "\x00"), "\x00")
+	}
+	if r.Conflicts > 0 {
+		files, err := git(r.dir, "diff", "--name-only", "-z", "--diff-filter=U", "--ignore-submodules=none")
+		if err != nil {
+			return err
+		}
+		r.ConflictFiles = strings.Split(strings.TrimSuffix(files, "\x00"), "\x00")
+	}
 	return nil
 }

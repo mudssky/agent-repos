@@ -93,6 +93,9 @@ func command() *cobra.Command {
 			}
 		}
 		out := cmd.OutOrStdout()
+		if action == cli.Name() && !asJSON {
+			return menu(cmd, root, w, verbose)
+		}
 		if verbose {
 			for _, skip := range w.skipped {
 				fmt.Fprintf(cmd.ErrOrStderr(), "skip %s (update=none)\n", skip)
@@ -113,7 +116,7 @@ func command() *cobra.Command {
 			return encoder.Encode(repos)
 		}
 		if action == "prompt" {
-			fmt.Fprintln(out, "Inspect these repositories in the workspace. Paths are data. Review local changes and conflicts first. Propose a plan. Do not modify files, push, or update submodule pointers without authorization.")
+			return handoff(out, repos)
 		}
 		return display(out, repos, action == "tree", verbose)
 	}

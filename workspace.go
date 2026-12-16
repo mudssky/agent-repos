@@ -10,19 +10,21 @@ import (
 )
 
 type repository struct {
-	Path           string `json:"path"`
-	Kind           string `json:"kind"`
-	Missing        bool   `json:"missing,omitempty"`
-	Branch         string `json:"branch,omitempty"`
-	Head           string `json:"head,omitempty"`
-	Upstream       string `json:"upstream,omitempty"`
-	Target         string `json:"target,omitempty"`
-	Ahead          int    `json:"ahead"`
-	Behind         int    `json:"behind"`
-	Changes        int    `json:"changes"`
-	Staged         bool   `json:"staged"`
-	Conflicts      int    `json:"conflicts"`
-	PointerChanged bool   `json:"pointerChanged,omitempty"`
+	Path           string   `json:"path"`
+	Kind           string   `json:"kind"`
+	Missing        bool     `json:"missing,omitempty"`
+	Branch         string   `json:"branch,omitempty"`
+	Head           string   `json:"head,omitempty"`
+	Upstream       string   `json:"upstream,omitempty"`
+	Target         string   `json:"target,omitempty"`
+	Ahead          int      `json:"ahead"`
+	Behind         int      `json:"behind"`
+	Changes        int      `json:"changes"`
+	StagedFiles    []string `json:"stagedFiles,omitempty"`
+	ConflictFiles  []string `json:"conflictFiles,omitempty"`
+	Staged         bool     `json:"staged"`
+	Conflicts      int      `json:"conflicts"`
+	PointerChanged bool     `json:"pointerChanged,omitempty"`
 	dir, url       string
 }
 

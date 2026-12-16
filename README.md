@@ -21,11 +21,15 @@ Run from a Git worktree root or pass `-C <directory>`. For an existing
 submodule project, use these commands directly. No manifest is required.
 
 ```sh
-agent-repos                 # local status, no fetch
+agent-repos                 # review local status and choose an action
 agent-repos tree -v         # show upstreams and skipped paths
 agent-repos init            # populate missing checkouts
 agent-repos sync            # fetch and fast-forward tracking branches
 ```
+
+In a terminal, use ↑↓ to choose, Enter to run, or Ctrl+C to cancel.
+With redirected input or output the menu is a read-only preview. Use
+`status` for a table, `-v` for diagnostics, and `--json` for automation.
 
 To reproduce the parent's recorded submodule versions, use
 `agent-repos sync --locked` instead of branch sync. This follows the Git
