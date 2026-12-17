@@ -18,38 +18,42 @@ import (
 
 // Repository represents a single discovered Git repository in the workspace.
 type Repository struct {
-	Operation          string   `json:"operation,omitempty"`
-	Path               string   `json:"path"`
-	Kind               string   `json:"kind"`
-	Remote             string   `json:"remote,omitempty"`
-	Desc               string   `json:"desc,omitempty"`
-	Tags               []string `json:"tags,omitempty"`
-	Lazy               bool     `json:"lazy,omitempty"`
-	Missing            bool     `json:"missing,omitempty"`
-	LinkPolicy         string   `json:"linkPolicy,omitempty"`
-	LinkStatus         string   `json:"linkStatus,omitempty"`
-	LinkError          string   `json:"linkError,omitempty"`
-	LinkMounted        bool     `json:"linkMounted,omitempty"`
-	InspectStatus      string   `json:"inspectStatus,omitempty"`
-	InspectError       string   `json:"inspectError,omitempty"`
-	InspectStep        string   `json:"inspectStep,omitempty"`
-	InspectDurationMs  int64    `json:"inspectDurationMs,omitempty"`
-	Branch             string   `json:"branch,omitempty"`
-	Head               string   `json:"head,omitempty"`
-	Upstream           string   `json:"upstream,omitempty"`
-	Target             string   `json:"target,omitempty"`
-	Ahead              int      `json:"ahead"`
-	Behind             int      `json:"behind"`
-	Changes            int      `json:"changes"`
-	StagedFiles        []string `json:"stagedFiles,omitempty"`
-	UnstagedFiles      []string `json:"unstagedFiles,omitempty"`
-	UntrackedFiles     []string `json:"untrackedFiles,omitempty"`
-	ConflictFiles      []string `json:"conflictFiles,omitempty"`
-	Staged             bool     `json:"staged"`
-	Conflicts          int      `json:"conflicts"`
-	PointerChanged     bool     `json:"pointerChanged,omitempty"`
-	Dir                string   `json:"-"`
-	URL                string   `json:"-"`
+	Operation          string    `json:"operation,omitempty"`
+	Path               string    `json:"path"`
+	Kind               string    `json:"kind"`
+	Remote             string    `json:"remote,omitempty"`
+	Desc               string    `json:"desc,omitempty"`
+	Tags               []string  `json:"tags,omitempty"`
+	Lazy               bool      `json:"lazy,omitempty"`
+	Missing            bool      `json:"missing,omitempty"`
+	LinkPolicy         string    `json:"linkPolicy,omitempty"`
+	LinkStatus         string    `json:"linkStatus,omitempty"`
+	LinkError          string    `json:"linkError,omitempty"`
+	LinkMounted        bool      `json:"linkMounted,omitempty"`
+	InspectStatus      string    `json:"inspectStatus,omitempty"`
+	InspectError       string    `json:"inspectError,omitempty"`
+	InspectStep        string    `json:"inspectStep,omitempty"`
+	InspectDurationMs  int64     `json:"inspectDurationMs,omitempty"`
+	ScanPolicy         string    `json:"scanPolicy,omitempty"`
+	ScanDeferred       bool      `json:"scanDeferred,omitempty"`
+	ScanCached         bool      `json:"scanCached,omitempty"`
+	ScanCachedAt       time.Time `json:"scanCachedAt,omitzero"`
+	Branch             string    `json:"branch,omitempty"`
+	Head               string    `json:"head,omitempty"`
+	Upstream           string    `json:"upstream,omitempty"`
+	Target             string    `json:"target,omitempty"`
+	Ahead              int       `json:"ahead"`
+	Behind             int       `json:"behind"`
+	Changes            int       `json:"changes"`
+	StagedFiles        []string  `json:"stagedFiles,omitempty"`
+	UnstagedFiles      []string  `json:"unstagedFiles,omitempty"`
+	UntrackedFiles     []string  `json:"untrackedFiles,omitempty"`
+	ConflictFiles      []string  `json:"conflictFiles,omitempty"`
+	Staged             bool      `json:"staged"`
+	Conflicts          int       `json:"conflicts"`
+	PointerChanged     bool      `json:"pointerChanged,omitempty"`
+	Dir                string    `json:"-"`
+	URL                string    `json:"-"`
 	originURL          string
 	unstaged           []string
 	untracked          []string
@@ -101,11 +105,12 @@ func CheckOperationalLinkHealth(repos []Repository) error {
 	return nil
 }
 
-// FilterOperationalRepos returns a shallow copy of repos excluding explicit-only runtime links.
+// FilterOperationalRepos returns a shallow copy of repos excluding explicit-only runtime links
+// and unscoped deferred explicit-scan repositories.
 func FilterOperationalRepos(repos []Repository) []Repository {
 	out := make([]Repository, 0, len(repos))
 	for _, r := range repos {
-		if r.IsExplicitOnly() {
+		if r.IsExplicitOnly() || r.IsScanDeferred() {
 			continue
 		}
 		out = append(out, r)
@@ -159,14 +164,18 @@ func applyManifestMetadata(r *Repository, m manifest.Manifest) {
 }
 
 // DiscoverConfig controls workspace discovery behavior including initialization, timeouts,
-// progress callbacks, and deferred Git inspection.
+// progress callbacks, explicit-scan inclusion, optional read-only TTL cache, and deferred Git inspection.
 type DiscoverConfig struct {
-	Init        bool
-	InitOpts    InitOptions
-	SkipInspect bool
-	Concurrency int
-	Timeout     time.Duration
-	Observer    ScanObserver
+	Init            bool
+	InitOpts        InitOptions
+	SkipInspect     bool
+	IncludeDeferred bool
+	WakePaths       map[string]bool
+	CacheTTL        time.Duration
+	Fresh           bool
+	Concurrency     int
+	Timeout         time.Duration
+	Observer        ScanObserver
 }
 
 // Workspace holds the discovered repositories, resolved group patterns, and skipped submodule paths.

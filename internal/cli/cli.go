@@ -83,10 +83,11 @@ func NewCommand() *cobra.Command {
 	var sortOrder string
 	var diagCleanup func()
 	var rf workspace.Filter
-	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles bool
+	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles, freshScan bool
 
 	cli := &cobra.Command{Use: "agent-repos", Version: ops.Version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.Flags().Bool("version", false, "print version")
+	cli.Flags().BoolVar(&showAll, "all", false, "include lazy and deferred explicit-scan repositories")
 	cli.Flags().BoolVar(&showFiles, "files", false, "include unstaged and untracked file paths")
 	cli.Flags().StringVar(&sortOrder, "sort", ui.SortPriority, "sort repositories: priority (conflicts/dirty/ahead first) or path")
 	cli.AddCommand(updateCommand())
@@ -95,6 +96,7 @@ func NewCommand() *cobra.Command {
 	flags.String("lang", "", "interface language: auto, zh-CN, en")
 	flags.IntVarP(&concurrency, "concurrency", "j", 0, "override worker concurrency limit (1-32; 0 uses safe tiered defaults)")
 	flags.DurationVar(&scanTimeout, "scan-timeout", config.DefaultScanTimeout, "per-repository Git scan timeout (e.g. 15s, 30s; 0 disables timeout)")
+	flags.BoolVar(&freshScan, "fresh", false, "bypass read-only scan cache and inspect live Git state")
 	flags.BoolVar(&debugLog, "debug", false, "enable structured CLI diagnostic logs on stderr (or --log-file)")
 	flags.StringVar(&logFile, "log-file", "", "write structured CLI diagnostic logs to file (0600)")
 	cli.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
@@ -288,7 +290,7 @@ func NewCommand() *cobra.Command {
 		}
 		if action == "doctor" {
 			concurrencyChanged := cmd.Flags().Changed("concurrency")
-			localLimit, err := gitx.ResolveConcurrency(concurrency, concurrencyChanged, gitx.DefaultLocalConcurrency())
+			scanSettings, err := resolveEffectiveScanSettings(root, scanTimeout, cmd.Flags().Changed("scan-timeout"), concurrency, concurrencyChanged)
 			if err != nil {
 				return err
 			}
@@ -296,7 +298,7 @@ func NewCommand() *cobra.Command {
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			rep := ops.RunDoctor(ctx, root, localLimit)
+			rep := ops.RunDoctor(ctx, root, scanSettings.concurrency)
 			if err := ops.RenderDoctorReport(l, cmd.OutOrStdout(), rep, asJSON); err != nil {
 				return err
 			}
@@ -390,10 +392,13 @@ func NewCommand() *cobra.Command {
 			return errors.New("sync --locked operates on all submodules; omit the selector")
 		}
 		concurrencyChanged := cmd.Flags().Changed("concurrency")
-		localLimit, err := gitx.ResolveConcurrency(concurrency, concurrencyChanged, gitx.DefaultLocalConcurrency())
+		scanSettings, err := resolveEffectiveScanSettings(root, scanTimeout, cmd.Flags().Changed("scan-timeout"), concurrency, concurrencyChanged)
 		if err != nil {
 			return err
 		}
+		localLimit := scanSettings.concurrency
+		effectiveScanTimeout := scanSettings.timeout
+		resolvedSettings := scanSettings.resolved
 		netLimit, err := gitx.ResolveConcurrency(concurrency, concurrencyChanged, gitx.DefaultNetworkConcurrency())
 		if err != nil {
 			return err
@@ -402,15 +407,17 @@ func NewCommand() *cobra.Command {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		effectiveScanTimeout, resolvedSettings, err := resolveEffectiveScanTimeout(root, scanTimeout, cmd.Flags().Changed("scan-timeout"))
-		if err != nil {
-			return err
-		}
 		plainMode, _ := cmd.Flags().GetBool("plain")
+		var wakePaths map[string]bool
+		if !dirExplicit {
+			wakePaths = resolveWakePathsFromDir(root, dir)
+		}
 		if action == menuAction && !asJSON {
 			return ui.MenuAsync(cmd, root, verbose, noFetch, workspace.DiscoverConfig{
-				Concurrency: localLimit,
-				Timeout:     effectiveScanTimeout,
+				Concurrency:     localLimit,
+				Timeout:         effectiveScanTimeout,
+				IncludeDeferred: showAll,
+				WakePaths:       wakePaths,
 			})
 		}
 		scanProg := ui.NewScanProgress(ui.ScanProgressOptions{
@@ -420,17 +427,27 @@ func NewCommand() *cobra.Command {
 		defer scanProg.Finish()
 
 		rf.IncludeExplicit = action == cli.Name() || action == viewList || action == "status" || action == treeAction
+		// Only pure read-only display commands (without --fetch) may read the optional scan TTL cache.
+		// Write, planning, sync, execution, and hook commands always inspect live Git state.
+		var readOnlyCacheTTL time.Duration
+		if !fetch && (action == cli.Name() || action == "status" || action == treeAction) {
+			readOnlyCacheTTL = scanSettings.cacheTTL
+		}
 		w, err := discoverForCLI(ctx, root, cliDiscoverRequest{
-			action:      action,
-			rootAction:  cli.Name(),
-			selectors:   selectors,
-			rf:          rf,
-			doInit:      (action == "init" || initMissing) && !runDryRun,
-			includeLazy: includeLazy,
-			locked:      locked,
-			localLimit:  localLimit,
-			scanTimeout: effectiveScanTimeout,
-			observer:    scanProg.Observer(),
+			action:          action,
+			rootAction:      cli.Name(),
+			selectors:       selectors,
+			rf:              rf,
+			doInit:          (action == "init" || initMissing) && !runDryRun,
+			includeLazy:     includeLazy,
+			includeDeferred: showAll,
+			wakePaths:       wakePaths,
+			cacheTTL:        readOnlyCacheTTL,
+			fresh:           freshScan,
+			locked:          locked,
+			localLimit:      localLimit,
+			scanTimeout:     effectiveScanTimeout,
+			observer:        scanProg.Observer(),
 		})
 		scanProg.Finish()
 		if err != nil {
@@ -814,7 +831,7 @@ func NewCommand() *cobra.Command {
 			if err := ui.OverviewWithOptions(l, out, w, verbose, dispOpts); err != nil {
 				return err
 			}
-			return workspace.CheckOperationalScanHealth(w.Repos)
+			return workspace.CheckReadOnlyScanHealth(w.Repos)
 		}
 		if action == "menu" && !asJSON {
 			opW := *w
@@ -1137,9 +1154,15 @@ func NewCommand() *cobra.Command {
 func configure(cmd *cobra.Command, l i18n.Language, root string, args []string, asJSON bool) error {
 	if len(args) > 0 && (args[0] == "list" || args[0] == "get" || args[0] == "explain") {
 		flags := map[string]string{}
-		for flag, key := range map[string]string{"lang": "ui.language", "concurrency": "exec.concurrency"} {
+		for flag, keys := range map[string][]string{
+			"lang":         {"ui.language"},
+			"concurrency":  {"exec.concurrency", "scan.concurrency"},
+			"scan-timeout": {"scan.timeout"},
+		} {
 			if f := cmd.Flags().Lookup(flag); f != nil && f.Changed {
-				flags[key] = f.Value.String()
+				for _, key := range keys {
+					flags[key] = f.Value.String()
+				}
 			}
 		}
 		return config.Query(cmd.OutOrStdout(), root, args, flags, asJSON)

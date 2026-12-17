@@ -31,14 +31,21 @@ const (
 	keyViewBranch  = "view.branchTemplate"
 	keyConcurrency = "exec.concurrency"
 	// LocalName is the untracked workspace-local configuration filename.
-	LocalName      = "agent-repos.local.yaml"
-	keyLogsKeep    = "logs.keep"
-	keyLogsMaxAge  = "logs.maxAge"
-	keyScanTimeout = "scan.timeout"
+	LocalName          = "agent-repos.local.yaml"
+	keyLogsKeep        = "logs.keep"
+	keyLogsMaxAge      = "logs.maxAge"
+	keyScanTimeout     = "scan.timeout"
+	keyScanConcurrency = "scan.concurrency"
+	keyScanCacheTTL    = "scan.cacheTTL"
+	prefAuto           = "auto"
 	// DefaultScanTimeout is the default per-repository Git inspection timeout.
 	DefaultScanTimeout = 15 * time.Second
 	// EnvScanTimeout is the environment variable overriding scan.timeout.
 	EnvScanTimeout = "AGENT_REPOS_SCAN_TIMEOUT"
+	// EnvScanConcurrency is the environment variable overriding scan.concurrency.
+	EnvScanConcurrency = "AGENT_REPOS_SCAN_CONCURRENCY"
+	// EnvScanCacheTTL is the environment variable overriding scan.cacheTTL.
+	EnvScanCacheTTL = "AGENT_REPOS_SCAN_CACHE_TTL"
 )
 
 //go:embed agent-repos.local.example.yaml
@@ -47,9 +54,37 @@ var localTemplate []byte
 // Keys lists all supported configuration keys for config get/set/unset.
 var Keys = []string{
 	"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt",
-	"sync.fetchOnStart", keyScanTimeout, keyConcurrency, keyLogsKeep, keyLogsMaxAge,
+	"sync.fetchOnStart", keyScanTimeout, keyScanConcurrency, keyScanCacheTTL, keyConcurrency, keyLogsKeep, keyLogsMaxAge,
 	"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns",
 	keyViewBase, keyViewMode, keyViewBranch,
+}
+
+// ParseScanCacheTTL parses an optional read-only scan cache TTL duration (e.g. "2m", "5m",
+// or "0" to disable). Empty string or "0" resolves to 0 (disabled by default).
+func ParseScanCacheTTL(raw string) (time.Duration, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" || v == "0" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("invalid duration %q (expected non-negative duration like 2m, 5m, or 0 to disable)", raw)
+	}
+	return d, nil
+}
+
+// ParseScanConcurrency parses a per-machine local scan concurrency value ("auto" or 1-32).
+// Empty string or "auto" resolves to gitx.DefaultLocalConcurrency().
+func ParseScanConcurrency(raw string) (int, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" || v == prefAuto {
+		return gitx.DefaultLocalConcurrency(), nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 32 {
+		return 0, fmt.Errorf("expected auto or integer between 1 and 32 (got %q)", raw)
+	}
+	return n, nil
 }
 
 // ParseScanTimeout parses a per-repository scan timeout value (Go duration such as "15s",
@@ -79,6 +114,18 @@ func ValidatePref(key, value string) error {
 	}
 	if key == keyScanTimeout {
 		if _, err := ParseScanTimeout(value); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		return nil
+	}
+	if key == keyScanConcurrency {
+		if _, err := ParseScanConcurrency(value); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		return nil
+	}
+	if key == keyScanCacheTTL {
+		if _, err := ParseScanCacheTTL(value); err != nil {
 			return fmt.Errorf("%s: %w", key, err)
 		}
 		return nil
@@ -340,7 +387,7 @@ func parseConfigMapping(file string, mapping *yaml.Node, requireUntracked bool) 
 		key, value := fields[i].Value, fields[i+1]
 		switch key {
 		case "sync", "scan", "exec", "logs", "ui", "view":
-			if err := parseConfigSection(file, key, value, sections, values); err != nil {
+			if err := parseConfigSection(file, key, value, requireUntracked, sections, values); err != nil {
 				return nil, err
 			}
 		case "links", "linkOverrides":
@@ -356,13 +403,28 @@ func parseConfigMapping(file string, mapping *yaml.Node, requireUntracked bool) 
 	return values, nil
 }
 
-func parseConfigSection(file, key string, value *yaml.Node, sections map[string]bool, values map[string]string) error {
+func parseConfigSection(file, key string, value *yaml.Node, requireUntracked bool, sections map[string]bool, values map[string]string) error {
 	if sections[key] || value.Kind != yaml.MappingNode {
 		return fmt.Errorf("%s: expected one %s mapping", file, key)
 	}
 	sections[key] = true
+	seenSpecial := map[string]bool{}
 	for j := 0; j < len(value.Content); j += 2 {
-		k, v := key+"."+value.Content[j].Value, value.Content[j+1]
+		subKey, v := value.Content[j].Value, value.Content[j+1]
+		if key == "scan" && subKey == "explicit" {
+			if !requireUntracked {
+				return fmt.Errorf("%s: scan.explicit is only supported in workspace %s", file, LocalName)
+			}
+			if seenSpecial[subKey] {
+				return fmt.Errorf("%s: duplicate preference \"scan.explicit\"", file)
+			}
+			seenSpecial[subKey] = true
+			if _, err := parseScanExplicitNode(file, v); err != nil {
+				return err
+			}
+			continue
+		}
+		k := key + "." + subKey
 		if _, seen := values[k]; seen || !slices.Contains(Keys, k) || v.Kind != yaml.ScalarNode {
 			return fmt.Errorf("%s: unknown or duplicate preference %q", file, k)
 		}
@@ -376,6 +438,49 @@ func parseConfigSection(file, key string, value *yaml.Node, sections map[string]
 		values[k] = v.Value
 	}
 	return nil
+}
+
+func parseScanExplicitNode(file string, node *yaml.Node) ([]string, error) {
+	if node.Kind == yaml.ScalarNode && node.Tag == yamlTagNull {
+		return nil, nil
+	}
+	if node.Kind != yaml.SequenceNode {
+		return nil, fmt.Errorf("%s: scan.explicit must be a string list", file)
+	}
+	patterns := make([]string, 0, len(node.Content))
+	for _, item := range node.Content {
+		if item.Kind != yaml.ScalarNode || item.Tag != yamlTagStr {
+			return nil, fmt.Errorf("%s: scan.explicit entries must be strings", file)
+		}
+		p := strings.TrimSpace(item.Value)
+		if err := manifest.ValidateLazyPattern(p); err != nil {
+			return nil, fmt.Errorf("%s: scan.explicit: %w", file, err)
+		}
+		patterns = append(patterns, p)
+	}
+	return patterns, nil
+}
+
+// LoadLocalScanExplicitContext reads machine-local scan.explicit path patterns from
+// untracked agent-repos.local.yaml. Returns nil when absent.
+func LoadLocalScanExplicitContext(ctx context.Context, root string) ([]string, error) {
+	file := filepath.Join(root, LocalName)
+	if !gitx.Exists(file) {
+		return nil, nil
+	}
+	doc, _, err := readConfigFileContext(ctx, file, root, true)
+	if err != nil {
+		return nil, err
+	}
+	scanNode := manifest.FindMappingNode(doc.Content[0], "scan")
+	if scanNode == nil {
+		return nil, nil
+	}
+	explicitNode := manifest.FindMappingNode(scanNode, "explicit")
+	if explicitNode == nil {
+		return nil, nil
+	}
+	return parseScanExplicitNode(file, explicitNode)
 }
 
 func parseConfigTopLevelKey(file, key string, value *yaml.Node, values map[string]string) error {

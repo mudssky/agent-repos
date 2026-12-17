@@ -88,6 +88,7 @@ flags:
   expect-state: "要求与 plan --json 的状态指纹一致，防止执行前状态漂移"
   concurrency: "覆盖并发 worker 上限（1-32；默认按操作类型使用安全上限）"
   scan-timeout: "单仓 Git 扫描超时时间（如 15s、30s；0 表示不限时）"
+  fresh: "绕过只读扫描缓存，强制执行实时 Git 状态检查"
   debug: "开启 CLI 自身结构化诊断日志（默认写 stderr，或由 --log-file 指定文件）"
   log-file: "将 CLI 自身诊断日志写入指定文件（0600 权限）"
   timeout: "单仓命令超时时间（如 2m、30s；0 表示不限时）"
@@ -178,6 +179,9 @@ messages:
 
   common.skipped: "跳过"
   common.lazy: "按需拉取（未检出）"
+  common.deferred: "按需扫描（已跳过）"
+  common.cached: "缓存"
+  common.cached_age: "缓存于 %s 前"
   common.missing: "缺少检出"
   common.staged: "已暂存"
   common.clean: "干净"
@@ -208,6 +212,7 @@ messages:
   display.col.status: "状态"
   display.col.desc: "说明"
   display.hidden_lazy: "（已折叠 %d 个未检出的按需/归档仓库；使用 --all 或 -v 查看）\n"
+  display.hidden_deferred: "（已跳过 %d 个按需扫描仓库；使用 --all、-v 或指定路径查看）\n"
   display.skip_update_none: "跳过 %s (update=none)\n"
   display.resolutions_staged: "已暂存冲突处理结果，请复核后手动继续 Git 操作。"
 
@@ -346,6 +351,8 @@ messages:
   menu.overview.hint: "提示：repos menu 交互菜单 · repos status 查看全部 · repos plan 预览推荐操作"
   menu.overview.snapshots: "\n  快照差异 (%d)\n"
   menu.overview.lazy: "  按需拉取 (%d)   未检出"
+  menu.overview.deferred: "  按需扫描 (%d)   已跳过（使用 --all 或指定路径检查）"
+  menu.overview.cached: "  命中缓存 (%d)   最旧 %s 前（使用 --fresh 强制重扫）"
   menu.overview.skipped: "  已跳过 (%d)   update=none"
 
   handoff.commit: "核对待提交文件和暂存范围，按仓库建议提交标题，未经授权不要暂存。"

@@ -1127,7 +1127,7 @@ func Menu(cmd *cobra.Command, root string, w *workspace.Workspace, verbose, noFe
 		if err := Preview(l, out, w, choices, verbose, false); err != nil {
 			return err
 		}
-		return workspace.CheckOperationalScanHealth(w.Repos)
+		return workspace.CheckReadOnlyScanHealth(w.Repos)
 	}
 	return runMenuDashboard(m, root, verbose)
 }
@@ -1177,7 +1177,7 @@ func MenuAsync(cmd *cobra.Command, root string, verbose, noFetch bool, discoverC
 		if err := Preview(l, out, &opW, choices, verbose, false); err != nil {
 			return err
 		}
-		return workspace.CheckOperationalScanHealth(opW.Repos)
+		return workspace.CheckReadOnlyScanHealth(opW.Repos)
 	}
 	return runMenuDashboard(m, root, verbose)
 }
@@ -1197,7 +1197,7 @@ func runMenuDashboard(m *Dashboard, root string, verbose bool) error {
 		if err := Preview(l, out, w, m.Choices, verbose, false); err != nil {
 			return err
 		}
-		return workspace.CheckOperationalScanHealth(w.Repos)
+		return workspace.CheckReadOnlyScanHealth(w.Repos)
 	case "", "quit":
 		return nil
 	case "details":
@@ -1207,7 +1207,7 @@ func runMenuDashboard(m *Dashboard, root string, verbose bool) error {
 		}); err != nil {
 			return err
 		}
-		return workspace.CheckOperationalScanHealth(w.Repos)
+		return workspace.CheckReadOnlyScanHealth(w.Repos)
 	case "prompt":
 		return Handoff(l, out, root, w.Repos, m.Delivery.Note)
 	}

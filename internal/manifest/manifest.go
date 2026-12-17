@@ -60,14 +60,31 @@ type Defaults struct {
 	Branch string `yaml:"branch"`
 }
 
+// ScanPolicyDefault scans the repository during normal workspace discovery.
+const (
+	ScanPolicyDefault  = "default"
+	ScanPolicyExplicit = "explicit"
+)
+
 // Declaration declares a single direct child clone repository under repos.
 type Declaration struct {
 	Defaults `yaml:",inline"`
 	Repo     string   `yaml:"repo"`
 	URL      string   `yaml:"url"`
 	Lazy     *bool    `yaml:"lazy,omitempty"`
+	Scan     string   `yaml:"scan,omitempty"`
 	Desc     string   `yaml:"desc,omitempty"`
 	Tags     []string `yaml:"tags,omitempty"`
+}
+
+// ValidateScanPolicy checks that a repository scan policy is empty, "default", or "explicit".
+func ValidateScanPolicy(policy string) error {
+	switch strings.TrimSpace(policy) {
+	case "", ScanPolicyDefault, ScanPolicyExplicit:
+		return nil
+	default:
+		return fmt.Errorf("invalid scan policy %q (expected default or explicit)", policy)
+	}
 }
 
 // ScriptSpec describes a named script declared under scripts in agent-repos.yaml.
@@ -340,6 +357,7 @@ type Manifest struct {
 	Defaults      Defaults                `yaml:"defaults"`
 	Remotes       map[string]string       `yaml:"remotes"`
 	Lazy          []string                `yaml:"lazy"`
+	ScanExplicit  []string                `yaml:"scanExplicit,omitempty"`
 	Discover      []string                `yaml:"discover,omitempty"`
 	Repos         map[string]Declaration  `yaml:"repos"`
 	LinkTemplates map[string]LinkTemplate `yaml:"linkTemplates,omitempty"`
@@ -351,16 +369,17 @@ type Manifest struct {
 
 // Child represents a resolved direct child repository (from manifest repos, .gitmodules, or discover).
 type Child struct {
-	Path       string
-	URL        string
-	Branch     string
-	Module     string
-	Remote     string
-	Desc       string
-	Tags       []string
-	Skip       bool
-	Lazy       bool
-	Discovered bool
+	Path         string
+	URL          string
+	Branch       string
+	Module       string
+	Remote       string
+	Desc         string
+	Tags         []string
+	Skip         bool
+	Lazy         bool
+	ScanExplicit bool
+	Discovered   bool
 }
 
 // ValidateTag checks that a repository tag is non-empty and free of whitespace or control characters.
@@ -613,12 +632,20 @@ func Load(dir string) (Manifest, error) {
 			return m, fmt.Errorf("%s: %w", file, err)
 		}
 	}
+	for _, pattern := range m.ScanExplicit {
+		if err := ValidateLazyPattern(pattern); err != nil {
+			return m, fmt.Errorf("%s: scanExplicit: %w", file, err)
+		}
+	}
 	for _, pattern := range m.Discover {
 		if err := ValidateDiscoverPattern(pattern); err != nil {
 			return m, fmt.Errorf("%s: %w", file, err)
 		}
 	}
 	for rel, decl := range m.Repos {
+		if err := ValidateScanPolicy(decl.Scan); err != nil {
+			return m, fmt.Errorf("%s: %s: %w", file, rel, err)
+		}
 		for _, tag := range decl.Tags {
 			if err := ValidateTag(tag); err != nil {
 				return m, fmt.Errorf("%s: %s: %w", file, rel, err)
@@ -883,6 +910,12 @@ func (m Manifest) ChildrenContext(ctx context.Context, dir string) ([]Child, err
 	if err != nil {
 		return nil, err
 	}
+	for rel, sub := range subs {
+		if m.IsScanExplicitPath(rel) {
+			sub.ScanExplicit = true
+			subs[rel] = sub
+		}
+	}
 	for rel, decl := range m.Repos {
 		if _, ok := subs[rel]; ok {
 			return nil, fmt.Errorf("%q already belongs to .gitmodules; remove its %s entry", rel, ManifestName)
@@ -903,6 +936,9 @@ func (m Manifest) ChildrenContext(ctx context.Context, dir string) ([]Child, err
 			return nil, err
 		}
 		for _, c := range discovered {
+			if m.IsScanExplicitPath(c.Path) {
+				c.ScanExplicit = true
+			}
 			subs[c.Path] = c
 		}
 	}
@@ -944,15 +980,45 @@ func (m Manifest) resolveDeclaredChild(rel string, decl Declaration) (Child, err
 	if decl.Lazy != nil {
 		isLazy = *decl.Lazy
 	}
+	scanExplicit := m.IsScanExplicitPath(rel)
+	switch strings.TrimSpace(decl.Scan) {
+	case ScanPolicyExplicit:
+		scanExplicit = true
+	case ScanPolicyDefault:
+		scanExplicit = false
+	}
 	return Child{
-		Path:   rel,
-		Branch: branch,
-		URL:    url,
-		Remote: remoteAlias,
-		Desc:   strings.TrimSpace(decl.Desc),
-		Tags:   MergeTags(decl.Tags),
-		Lazy:   isLazy,
+		Path:         rel,
+		Branch:       branch,
+		URL:          url,
+		Remote:       remoteAlias,
+		Desc:         strings.TrimSpace(decl.Desc),
+		Tags:         MergeTags(decl.Tags),
+		Lazy:         isLazy,
+		ScanExplicit: scanExplicit,
 	}, nil
+}
+
+// IsScanExplicitPath reports whether rel matches any declared scanExplicit pattern.
+func (m Manifest) IsScanExplicitPath(rel string) bool {
+	return MatchesPathPatterns(m.ScanExplicit, rel)
+}
+
+// MatchesPathPatterns reports whether rel (or any of its ancestor prefixes) matches any
+// local glob or path pattern in patterns.
+func MatchesPathPatterns(patterns []string, rel string) bool {
+	for _, pat := range patterns {
+		if MatchLazyPattern(pat, rel) {
+			return true
+		}
+		// Match nested children under a matched parent prefix (e.g. submodules under reference/*).
+		for p := path.Dir(rel); p != "." && p != ""; p = path.Dir(p) {
+			if MatchLazyPattern(pat, p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func validateAndSortChildren(ctx context.Context, dir string, subs map[string]Child) ([]Child, error) {

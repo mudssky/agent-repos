@@ -13,6 +13,10 @@ syncPrompt:
 #   fetchOnStart: false
 # scan:
 #   timeout: 15s # per-repository Git scan timeout (e.g. 15s, 30s, or 0 to disable)
+#   concurrency: auto # auto or 1-32 (per-machine local scan workers; lower e.g. 2 on slow USB disks)
+#   cacheTTL: 0 # optional read-only scan cache TTL (default 0 disabled; e.g. 2m or 5m on slow disks; --fresh bypasses)
+#   explicit: # skip git status for matching paths unless explicitly selected, --all, or .git state changed
+#     - "infra/self-hosted-compose/reference/*"
 # exec:
 #   concurrency: auto # auto or 1-32 (default concurrency for exec / run -r)
 # logs:

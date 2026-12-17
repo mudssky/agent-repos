@@ -2,10 +2,12 @@ package cli
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/mudssky/agent-repos/internal/config"
+	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
@@ -16,35 +18,124 @@ const (
 )
 
 type cliDiscoverRequest struct {
-	action      string
-	rootAction  string
-	selectors   []string
-	rf          workspace.Filter
-	doInit      bool
-	includeLazy bool
-	locked      bool
-	localLimit  int
-	scanTimeout time.Duration
-	observer    workspace.ScanObserver
+	action          string
+	rootAction      string
+	selectors       []string
+	rf              workspace.Filter
+	doInit          bool
+	includeLazy     bool
+	includeDeferred bool
+	wakePaths       map[string]bool
+	cacheTTL        time.Duration
+	fresh           bool
+	locked          bool
+	localLimit      int
+	scanTimeout     time.Duration
+	observer        workspace.ScanObserver
 }
 
-func resolveEffectiveScanTimeout(root string, flagVal time.Duration, flagSet bool) (time.Duration, *config.Resolved, error) {
+// resolveWakePathsFromDir returns workspace-relative paths owning dir (when dir is inside root)
+// so running unscoped commands from inside a scan: explicit repository wakes that repository.
+func resolveWakePathsFromDir(root, dir string) map[string]bool {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil
+	}
+	if realRoot, rerr := filepath.EvalSymlinks(absRoot); rerr == nil {
+		absRoot = realRoot
+	}
+	if realDir, rerr := filepath.EvalSymlinks(absDir); rerr == nil {
+		absDir = realDir
+	}
+	rel, err := filepath.Rel(absRoot, absDir)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return nil
+	}
+	relSlash := filepath.ToSlash(rel)
+	wake := map[string]bool{relSlash: true}
+	for p := filepath.ToSlash(filepath.Dir(rel)); p != "." && p != ""; p = filepath.ToSlash(filepath.Dir(p)) {
+		wake[p] = true
+	}
+	return wake
+}
+
+type effectiveScanSettings struct {
+	timeout     time.Duration
+	concurrency int
+	cacheTTL    time.Duration
+	resolved    *config.Resolved
+}
+
+func resolveEffectiveScanSettings(
+	root string,
+	timeoutFlag time.Duration,
+	timeoutSet bool,
+	concurrencyFlag int,
+	concurrencySet bool,
+) (effectiveScanSettings, error) {
+	out := effectiveScanSettings{
+		timeout:     config.DefaultScanTimeout,
+		concurrency: gitx.DefaultLocalConcurrency(),
+	}
 	resolved, err := config.Resolve(root, nil)
 	if err != nil {
-		// Propagate scan-timeout configuration errors immediately; other invalid local config
+		// Propagate scan setting errors immediately; unrelated invalid local config
 		// keys are validated lazily by commands that depend on them.
-		if strings.Contains(err.Error(), config.EnvScanTimeout) || strings.Contains(err.Error(), "scan.timeout") {
-			return 0, nil, err
+		if isScanSettingError(err) {
+			return effectiveScanSettings{}, err
 		}
-		if flagSet {
-			return flagVal, nil, nil
+		if timeoutSet {
+			out.timeout = timeoutFlag
 		}
-		return config.DefaultScanTimeout, nil, nil
+		if concurrencySet {
+			n, cerr := gitx.ResolveConcurrency(concurrencyFlag, true, out.concurrency)
+			if cerr != nil {
+				return effectiveScanSettings{}, cerr
+			}
+			out.concurrency = n
+		}
+		return out, nil
 	}
-	if flagSet {
-		return flagVal, &resolved, nil
+	out.resolved = &resolved
+	out.timeout = resolved.ScanTimeout
+	out.concurrency = resolved.ScanConcurrency
+	out.cacheTTL = resolved.ScanCacheTTL
+	if timeoutSet {
+		out.timeout = timeoutFlag
 	}
-	return resolved.ScanTimeout, &resolved, nil
+	if concurrencySet {
+		n, cerr := gitx.ResolveConcurrency(concurrencyFlag, true, out.concurrency)
+		if cerr != nil {
+			return effectiveScanSettings{}, cerr
+		}
+		out.concurrency = n
+	}
+	return out, nil
+}
+
+func isScanSettingError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, config.EnvScanTimeout) ||
+		strings.Contains(msg, "scan.timeout") ||
+		strings.Contains(msg, config.EnvScanConcurrency) ||
+		strings.Contains(msg, "scan.concurrency") ||
+		strings.Contains(msg, config.EnvScanCacheTTL) ||
+		strings.Contains(msg, "scan.cacheTTL")
+}
+
+func resolveEffectiveScanTimeout(root string, flagVal time.Duration, flagSet bool) (time.Duration, error) {
+	st, err := resolveEffectiveScanSettings(root, flagVal, flagSet, 0, false)
+	if err != nil {
+		return 0, err
+	}
+	return st.timeout, nil
 }
 
 func discoverForCLI(ctx context.Context, root string, req cliDiscoverRequest) (*workspace.Workspace, error) {
@@ -58,9 +149,13 @@ func discoverForCLI(ctx context.Context, root string, req cliDiscoverRequest) (*
 		return discoverManifestWithOptionalInspect(ctx, root, req, true)
 	}
 	return workspace.DiscoverWithConfig(ctx, root, workspace.DiscoverConfig{
-		Concurrency: req.localLimit,
-		Timeout:     req.scanTimeout,
-		Observer:    req.observer,
+		Concurrency:     req.localLimit,
+		Timeout:         req.scanTimeout,
+		IncludeDeferred: req.includeDeferred,
+		WakePaths:       req.wakePaths,
+		CacheTTL:        req.cacheTTL,
+		Fresh:           req.fresh,
+		Observer:        req.observer,
 	})
 }
 
@@ -136,14 +231,18 @@ func inspectFilteredCandidates(ctx context.Context, root string, w *workspace.Wo
 		targets[r.Path] = true
 	}
 	return w.InspectPathsWithOptions(ctx, root, targets, workspace.InspectOptions{
-		Concurrency: req.localLimit,
-		Timeout:     req.scanTimeout,
-		Observer:    req.observer,
+		Concurrency:     req.localLimit,
+		Timeout:         req.scanTimeout,
+		IncludeDeferred: true,
+		WakePaths:       req.wakePaths,
+		CacheTTL:        req.cacheTTL,
+		Fresh:           req.fresh,
+		Observer:        req.observer,
 	})
 }
 
 func wrapReadOnlyScanError(repos []workspace.Repository, asJSON bool) error {
-	err := workspace.CheckOperationalScanHealth(repos)
+	err := workspace.CheckReadOnlyScanHealth(repos)
 	if err == nil {
 		return nil
 	}

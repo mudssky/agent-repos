@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -62,9 +63,13 @@ type ScanObserver func(ScanEvent)
 
 // InspectOptions configures deferred or standalone repository Git inspection.
 type InspectOptions struct {
-	Concurrency int
-	Timeout     time.Duration
-	Observer    ScanObserver
+	Concurrency     int
+	Timeout         time.Duration
+	IncludeDeferred bool
+	WakePaths       map[string]bool
+	CacheTTL        time.Duration
+	Fresh           bool
+	Observer        ScanObserver
 }
 
 // HasInspectProblem reports whether r failed to complete Git inspection (e.g. timed out)
@@ -97,9 +102,9 @@ func (w *Workspace) IncompleteRepos() []Repository {
 	return IncompleteRepos(w.Repos)
 }
 
-// CheckOperationalScanHealth returns an error if any selected repository has an incomplete
-// or timed-out scan state, blocking write, execution, and planning operations until resolved.
-func CheckOperationalScanHealth(repos []Repository) error {
+// CheckReadOnlyScanHealth returns an error if any repository has an incomplete or timed-out
+// scan state, while allowing intentionally deferred explicit-scan repositories.
+func CheckReadOnlyScanHealth(repos []Repository) error {
 	incomplete := IncompleteRepos(repos)
 	if len(incomplete) == 0 {
 		return nil
@@ -114,6 +119,18 @@ func CheckOperationalScanHealth(repos []Repository) error {
 	}
 	return fmt.Errorf("%d repositories have incomplete scan results (first: %s: %s); refusing to proceed without verified Git state",
 		len(incomplete), first.Path, detail)
+}
+
+// CheckOperationalScanHealth returns an error if any selected repository has an incomplete,
+// timed-out, deferred, or cached scan state, blocking write, execution, and planning operations until resolved.
+func CheckOperationalScanHealth(repos []Repository) error {
+	if err := CheckOperationalDeferredHealth(repos); err != nil {
+		return err
+	}
+	if err := CheckOperationalCachedHealth(repos); err != nil {
+		return err
+	}
+	return CheckReadOnlyScanHealth(repos)
 }
 
 func emitScanEvent(obs ScanObserver, ev ScanEvent) {
@@ -269,6 +286,9 @@ func (w *Workspace) discoverTwoPhase(ctx context.Context, root string, cfg Disco
 	if err := w.attachLocalLinksPhase1(ctx, root, limit, cfg.Timeout); err != nil {
 		return err
 	}
+	if err := w.applyExplicitScanPolicies(ctx, root, rootManifest); err != nil {
+		return err
+	}
 	if len(w.Repos) > 0 && w.Repos[0].Path == "." {
 		w.RootDesc = w.Repos[0].Desc
 	}
@@ -276,9 +296,13 @@ func (w *Workspace) discoverTwoPhase(ctx context.Context, root string, cfg Disco
 		return nil
 	}
 	return w.InspectPathsWithOptions(ctx, root, nil, InspectOptions{
-		Concurrency: limit,
-		Timeout:     cfg.Timeout,
-		Observer:    cfg.Observer,
+		Concurrency:     limit,
+		Timeout:         cfg.Timeout,
+		IncludeDeferred: cfg.IncludeDeferred,
+		WakePaths:       cfg.WakePaths,
+		CacheTTL:        cfg.CacheTTL,
+		Fresh:           cfg.Fresh,
+		Observer:        cfg.Observer,
 	})
 }
 
@@ -436,16 +460,21 @@ func buildChildRepository(parent Repository, c manifest.Child) Repository {
 	if c.Discovered {
 		kind = "discovered"
 	}
+	scanPolicy := ""
+	if c.ScanExplicit || parent.IsScanExplicit() {
+		scanPolicy = manifest.ScanPolicyExplicit
+	}
 	return Repository{
-		Path:   path.Join(parent.Path, c.Path),
-		Dir:    filepath.Join(parent.Dir, c.Path),
-		Kind:   kind,
-		Remote: c.Remote,
-		Desc:   c.Desc,
-		Tags:   manifest.MergeTags(c.Tags),
-		Lazy:   c.Lazy,
-		Target: c.Branch,
-		URL:    c.URL,
+		Path:       path.Join(parent.Path, c.Path),
+		Dir:        filepath.Join(parent.Dir, c.Path),
+		Kind:       kind,
+		Remote:     c.Remote,
+		Desc:       c.Desc,
+		Tags:       manifest.MergeTags(c.Tags),
+		Lazy:       c.Lazy,
+		ScanPolicy: scanPolicy,
+		Target:     c.Branch,
+		URL:        c.URL,
 	}
 }
 
@@ -602,27 +631,21 @@ func (w *Workspace) InspectPathsWithOptions(ctx context.Context, root string, ta
 		*w.viewParent = single.Repos[0]
 	}
 
-	var indices []int
-	for i, r := range w.Repos {
-		if r.Missing || r.inspected || r.HasInspectProblem() || r.LinkStatus == links.StatusDrifted {
-			continue
-		}
-		if targetPaths != nil && !targetPaths[r.Path] {
-			continue
-		}
-		indices = append(indices, i)
-	}
+	allCandidates := w.selectInspectIndices(root, targetPaths, opts)
+	rootManifest, _ := manifest.Load(root)
+	indices, cacheFile := w.applyScanCache(root, allCandidates, opts, rootManifest)
 	total := len(indices)
 	emitScanEvent(opts.Observer, ScanEvent{Kind: ScanEventDiscovered, Total: total})
 	if total == 0 {
-		return nil
+		return w.finalizeInspectedMetadata(ctx, allCandidates, opts.Timeout)
 	}
 
-	rootManifest, _ := manifest.Load(root)
+	dispatch := orderInspectIndicesByIndexSize(w.Repos, indices)
+
 	var completed, timedOut, failed atomic.Int64
 
 	_, errs := gitx.RunBounded(ctx, total, limit, func(workerCtx context.Context, idx int) (struct{}, error) {
-		r := &w.Repos[indices[idx]]
+		r := &w.Repos[dispatch[idx]]
 		return struct{}{}, inspectSingleRepo(workerCtx, r, rootManifest, opts, total, &completed, &timedOut, &failed)
 	})
 	if ctx.Err() != nil {
@@ -634,7 +657,77 @@ func (w *Workspace) InspectPathsWithOptions(ctx context.Context, root string, ta
 		}
 	}
 
-	return w.finalizeInspectedMetadata(ctx, indices, opts.Timeout)
+	if err := w.finalizeInspectedMetadata(ctx, allCandidates, opts.Timeout); err != nil {
+		return err
+	}
+	w.updateScanPolicyBaselines(root, indices)
+	w.persistScanCache(root, cacheFile, indices)
+	return nil
+}
+
+func (w *Workspace) selectInspectIndices(root string, targetPaths map[string]bool, opts InspectOptions) []int {
+	var policyState *scanPolicyStateFile
+	policyDirty := false
+	now := time.Now().UTC()
+	allowDefer := targetPaths == nil && !opts.IncludeDeferred
+
+	var indices []int
+	for i := range w.Repos {
+		r := &w.Repos[i]
+		if r.Missing || r.inspected || r.HasInspectProblem() || r.LinkStatus == links.StatusDrifted {
+			continue
+		}
+		if targetPaths != nil && !targetPaths[r.Path] {
+			continue
+		}
+		if allowDefer && r.IsScanExplicit() && !opts.WakePaths[r.Path] {
+			if policyState == nil {
+				policyState = loadScanPolicyState(root)
+			}
+			deferNow, mutated := shouldDeferExplicitRepo(*r, policyState, now)
+			if mutated {
+				policyDirty = true
+			}
+			if deferNow {
+				r.ScanDeferred = true
+				continue
+			}
+		}
+		r.ScanDeferred = false
+		indices = append(indices, i)
+	}
+	if policyDirty && policyState != nil {
+		saveScanPolicyState(root, policyState)
+	}
+	return indices
+}
+
+// orderInspectIndicesByIndexSize applies Longest Processing Time First (LPT) scheduling by
+// sorting dispatch indices in descending order of each repository's .git/index byte size.
+// Ties preserve the original workspace order, and w.Repos itself is never reordered.
+func orderInspectIndicesByIndexSize(repos []Repository, indices []int) []int {
+	if len(indices) <= 1 {
+		return indices
+	}
+	type weightedIndex struct {
+		idx  int
+		size int64
+	}
+	weighted := make([]weightedIndex, len(indices))
+	for i, repoIdx := range indices {
+		weighted[i] = weightedIndex{
+			idx:  repoIdx,
+			size: gitx.IndexFileSize(repos[repoIdx].Dir),
+		}
+	}
+	slices.SortStableFunc(weighted, func(a, b weightedIndex) int {
+		return cmp.Compare(b.size, a.size)
+	})
+	ordered := make([]int, len(indices))
+	for i, w := range weighted {
+		ordered[i] = w.idx
+	}
+	return ordered
 }
 
 func inspectSingleRepo(

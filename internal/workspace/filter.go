@@ -206,7 +206,7 @@ func (w *Workspace) matchRootSelector(exact, isExclude, includeExplicit bool) ma
 		return matched
 	}
 	for _, r := range w.Repos {
-		if !includeExplicit && r.IsExplicitOnly() {
+		if !includeExplicit && (r.IsExplicitOnly() || r.IsScanDeferred()) {
 			continue
 		}
 		matched[r.Path] = true
@@ -272,7 +272,7 @@ func (w *Workspace) resolveIncludedPaths(includes []string, exact, includeExplic
 	selected := map[string]bool{}
 	if len(includes) == 0 {
 		for _, r := range w.Repos {
-			if !includeExplicit && r.IsExplicitOnly() {
+			if !includeExplicit && (r.IsExplicitOnly() || r.IsScanDeferred()) {
 				continue
 			}
 			selected[r.Path] = true
@@ -376,7 +376,7 @@ func applyDynamicFilter(ctx context.Context, repos []Repository, rf Filter, loca
 		if rf.Dirty && (r.Changes <= 0 && !r.Staged && r.Conflicts <= 0) {
 			continue
 		}
-		if rf.Clean && (r.Missing || r.HasInspectProblem() || r.HasLinkProblem() || r.Changes > 0 || r.Staged || r.Conflicts > 0 || r.Operation != "") {
+		if rf.Clean && (r.Missing || r.IsScanDeferred() || r.HasInspectProblem() || r.HasLinkProblem() || r.Changes > 0 || r.Staged || r.Conflicts > 0 || r.Operation != "") {
 			continue
 		}
 		if rf.Staged && !r.Staged {

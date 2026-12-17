@@ -20,7 +20,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/mudssky/agent-repos/internal/config"
+	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/i18n"
+	"github.com/mudssky/agent-repos/internal/ops"
 	"github.com/mudssky/agent-repos/internal/ui"
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
@@ -366,7 +368,7 @@ func TestScanTimeoutConfigPrecedenceAndSharedManifestGuard(t *testing.T) {
 	}
 
 	// Flag overrides env.
-	effective, _, err := resolveEffectiveScanTimeout(root, 3*time.Second, true)
+	effective, err := resolveEffectiveScanTimeout(root, 3*time.Second, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +378,7 @@ func TestScanTimeoutConfigPrecedenceAndSharedManifestGuard(t *testing.T) {
 
 	// Invalid env fails fast.
 	t.Setenv(config.EnvScanTimeout, "-5s")
-	if _, _, err := resolveEffectiveScanTimeout(root, 0, false); err == nil {
+	if _, err := resolveEffectiveScanTimeout(root, 0, false); err == nil {
 		t.Fatalf("expected negative AGENT_REPOS_SCAN_TIMEOUT to fail")
 	}
 	t.Setenv(config.EnvScanTimeout, "")
@@ -385,6 +387,76 @@ func TestScanTimeoutConfigPrecedenceAndSharedManifestGuard(t *testing.T) {
 	write(t, root, "agent-repos.yaml", "version: 1\nscan:\n  timeout: 5s\n")
 	if _, err := workspace.Discover(root, false); err == nil {
 		t.Fatalf("expected shared agent-repos.yaml with scan.timeout to be rejected")
+	}
+}
+
+func TestScanConcurrencyPrecedenceSharedGuardAndDoctorUntrackedCache(t *testing.T) {
+	base := setup(t)
+	root := seed(t, base, "ws")
+
+	// 1. Default scan.concurrency resolves to gitx.DefaultLocalConcurrency().
+	res, err := config.Resolve(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ScanConcurrency != gitx.DefaultLocalConcurrency() {
+		t.Fatalf("expected default scan.concurrency %d, got %d", gitx.DefaultLocalConcurrency(), res.ScanConcurrency)
+	}
+
+	// 2. Global < local < env < -j flag precedence.
+	run(t, root, "config", "--global", "set", "scan.concurrency", "3")
+	res, err = config.Resolve(root, nil)
+	if err != nil || res.ScanConcurrency != 3 {
+		t.Fatalf("expected global scan.concurrency=3, got %d (err=%v)", res.ScanConcurrency, err)
+	}
+
+	run(t, root, "config", "set", "scan.concurrency", "2")
+	res, err = config.Resolve(root, nil)
+	if err != nil || res.ScanConcurrency != 2 {
+		t.Fatalf("expected local scan.concurrency=2, got %d (err=%v)", res.ScanConcurrency, err)
+	}
+
+	t.Setenv(config.EnvScanConcurrency, "4")
+	st, err := resolveEffectiveScanSettings(root, 0, false, 0, false)
+	if err != nil || st.concurrency != 4 {
+		t.Fatalf("expected env scan.concurrency=4, got %d (err=%v)", st.concurrency, err)
+	}
+
+	st, err = resolveEffectiveScanSettings(root, 0, false, 5, true)
+	if err != nil || st.concurrency != 5 {
+		t.Fatalf("expected flag scan.concurrency=5, got %d (err=%v)", st.concurrency, err)
+	}
+
+	explain := run(t, root, "config", "explain", "scan.concurrency", "-j", "5", "--json")
+	if !strings.Contains(explain, `"source":"flag"`) || !strings.Contains(explain, `"value":"5"`) {
+		t.Fatalf("expected config explain to include -j flag layer for scan.concurrency, got:\n%s", explain)
+	}
+
+	t.Setenv(config.EnvScanConcurrency, "99")
+	if _, err := resolveEffectiveScanSettings(root, 0, false, 0, false); err == nil {
+		t.Fatalf("expected out-of-range AGENT_REPOS_SCAN_CONCURRENCY=99 to fail")
+	}
+	t.Setenv(config.EnvScanConcurrency, "")
+
+	// 3. Doctor large-repo untrackedCache advisory (read-only, threshold-based, clears once enabled).
+	checks := ops.InspectLargeRepoUntrackedCache(context.Background(), []workspace.Repository{
+		{Path: ".", Dir: root, Kind: "root"},
+	}, 1)
+	if len(checks) != 1 || checks[0].Category != "scan" || checks[0].Status != "warn" || !strings.Contains(checks[0].Hint, "core.untrackedCache true") {
+		t.Fatalf("expected untrackedCache warning for repo over threshold, got %+v", checks)
+	}
+	mustGit(t, root, "config", "--local", "core.untrackedCache", "true")
+	checksAfter := ops.InspectLargeRepoUntrackedCache(context.Background(), []workspace.Repository{
+		{Path: ".", Dir: root, Kind: "root"},
+	}, 1)
+	if len(checksAfter) != 0 {
+		t.Fatalf("expected untrackedCache warning to disappear once enabled, got %+v", checksAfter)
+	}
+
+	// 4. Shared agent-repos.yaml must reject scan.concurrency.
+	write(t, root, "agent-repos.yaml", "version: 1\nscan:\n  concurrency: 2\n")
+	if _, err := workspace.Discover(root, false); err == nil {
+		t.Fatalf("expected shared agent-repos.yaml with scan.concurrency to be rejected")
 	}
 }
 

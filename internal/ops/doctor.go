@@ -275,6 +275,10 @@ func RunDoctor(ctx context.Context, root string, localLimit int) DoctorReport {
 					})
 				}
 			}
+			// Check large repositories that have not enabled core.untrackedCache yet.
+			for _, chk := range InspectLargeRepoUntrackedCache(ctx, w.Repos, DefaultLargeRepoIndexThreshold) {
+				rep.add(chk)
+			}
 			// Check runtime repository links when linkTemplates or local overrides/bindings exist.
 			if lrep, lerr := links.DoctorContext(ctx, root, nil, links.DefaultRuntimeEnv()); lerr != nil {
 				rep.add(DoctorCheck{
@@ -300,6 +304,53 @@ func RunDoctor(ctx context.Context, root string, localLimit int) DoctorReport {
 
 	rep.OK = rep.Errors == 0
 	return rep
+}
+
+// DefaultLargeRepoIndexThreshold is the .git/index byte size (~2,000+ tracked files)
+// above which doctor recommends testing and enabling Git's core.untrackedCache.
+const DefaultLargeRepoIndexThreshold int64 = 300 * 1024
+
+// InspectLargeRepoUntrackedCache inspects non-missing repositories whose .git/index
+// meets or exceeds threshold bytes and returns read-only warnings for any that have not
+// enabled core.untrackedCache yet. It never mutates Git configuration or recommends
+// core.fsmonitor (which can stall on external USB volumes).
+func InspectLargeRepoUntrackedCache(ctx context.Context, repos []workspace.Repository, threshold int64) []DoctorCheck {
+	if threshold <= 0 {
+		threshold = DefaultLargeRepoIndexThreshold
+	}
+	var checks []DoctorCheck
+	for _, r := range repos {
+		if r.Missing || r.HasLinkProblem() || r.HasInspectProblem() || r.Dir == "" {
+			continue
+		}
+		indexBytes := gitx.IndexFileSize(r.Dir)
+		if indexBytes < threshold {
+			continue
+		}
+		val, err := gitx.GitReadContext(ctx, r.Dir, "config", "--get", "core.untrackedCache")
+		if err == nil {
+			norm := strings.ToLower(strings.TrimSpace(val))
+			if norm == "true" || norm == "keep" {
+				continue
+			}
+		} else if !gitx.NoMatch(err) {
+			continue
+		}
+		targetArg := r.Path
+		if r.Kind == "linked" && r.Dir != "" {
+			targetArg = r.Dir
+		}
+		checks = append(checks, DoctorCheck{
+			Category: "scan",
+			Status:   "warn",
+			Path:     r.Path,
+			Summary: fmt.Sprintf("large repository (.git/index %d KB) has core.untrackedCache disabled; cold git status may scan thousands of directories",
+				(indexBytes+1023)/1024),
+			Hint: fmt.Sprintf("verify filesystem support and enable locally: git -C %s update-index --test-untracked-cache && git -C %s config --local core.untrackedCache true && git -C %s status",
+				targetArg, targetArg, targetArg),
+		})
+	}
+	return checks
 }
 
 // RenderDoctorReport prints a DoctorReport in JSON or human-readable form.

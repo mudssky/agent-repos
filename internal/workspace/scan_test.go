@@ -112,3 +112,35 @@ func TestInspectSubmoduleGitlinkSemantics(t *testing.T) {
 		t.Fatalf("expected untracked.txt in root, got %+v", withFiles[0].UntrackedFiles)
 	}
 }
+
+// TestOrderInspectIndicesByIndexSize verifies LPT scheduling dispatches larger repositories
+// first while keeping ties stable and never mutating the caller's repository slice order.
+func TestOrderInspectIndicesByIndexSize(t *testing.T) {
+	base := t.TempDir()
+	makeRepoWithIndex := func(name string, size int) Repository {
+		dir := filepath.Join(base, name)
+		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".git", "index"), make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Repository{Path: name, Dir: dir}
+	}
+
+	repos := []Repository{
+		makeRepoWithIndex("apps/small-a", 1024),
+		makeRepoWithIndex("infra/huge", 500*1024),
+		makeRepoWithIndex("apps/small-b", 1024),
+		makeRepoWithIndex("apps/medium", 64*1024),
+	}
+	indices := []int{0, 1, 2, 3}
+	got := orderInspectIndicesByIndexSize(repos, indices)
+	want := []int{1, 3, 0, 2}
+	if !slices.Equal(got, want) {
+		t.Fatalf("LPT dispatch order = %v, want %v", got, want)
+	}
+	if !slices.Equal(indices, []int{0, 1, 2, 3}) {
+		t.Fatalf("input indices mutated: %v", indices)
+	}
+}

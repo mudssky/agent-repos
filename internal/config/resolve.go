@@ -18,12 +18,14 @@ import (
 
 // Resolved holds validated runtime settings. Raw command arguments stay private.
 type Resolved struct {
-	View        ViewSettings
-	Concurrency int
-	ScanTimeout time.Duration
-	Retention   runstate.RetentionPolicy
-	values      map[string]string
-	history     map[string][]layer
+	View            ViewSettings
+	Concurrency     int
+	ScanConcurrency int
+	ScanTimeout     time.Duration
+	ScanCacheTTL    time.Duration
+	Retention       runstate.RetentionPolicy
+	values          map[string]string
+	history         map[string][]layer
 }
 
 type layer struct {
@@ -44,6 +46,8 @@ var envKeys = map[string]string{
 	"ui.icons":          "AGENT_REPOS_ICONS",
 	"ui.columns":        "AGENT_REPOS_UI_COLUMNS",
 	keyScanTimeout:      EnvScanTimeout,
+	keyScanConcurrency:  EnvScanConcurrency,
+	keyScanCacheTTL:     EnvScanCacheTTL,
 	keyConcurrency:      "AGENT_REPOS_EXEC_CONCURRENCY",
 	keyLogsKeep:         "AGENT_REPOS_LOGS_KEEP",
 	keyLogsMaxAge:       "AGENT_REPOS_LOGS_MAX_AGE",
@@ -56,14 +60,16 @@ func defaults() map[string]string {
 		base = filepath.Join(data, "agent-repos", "views")
 	}
 	values := map[string]string{
-		keyViewBase:    base,
-		keyViewMode:    "directory",
-		keyViewBranch:  "view/{name}",
-		"ui.columns":   "auto",
-		keyScanTimeout: DefaultScanTimeout.String(),
-		keyConcurrency: "auto",
-		keyLogsKeep:    strconv.Itoa(runstate.DefaultKeepRuns),
-		keyLogsMaxAge:  "14d",
+		keyViewBase:        base,
+		keyViewMode:        "directory",
+		keyViewBranch:      "view/{name}",
+		"ui.columns":       prefAuto,
+		keyScanTimeout:     DefaultScanTimeout.String(),
+		keyScanConcurrency: prefAuto,
+		keyScanCacheTTL:    "0",
+		keyConcurrency:     prefAuto,
+		keyLogsKeep:        strconv.Itoa(runstate.DefaultKeepRuns),
+		keyLogsMaxAge:      "14d",
 	}
 	for key, choices := range Preferences {
 		values[key] = choices[0]
@@ -72,7 +78,7 @@ func defaults() map[string]string {
 }
 
 func (r *Resolved) add(key, source, value string) {
-	if key == keyConcurrency || key == keyLogsKeep || key == keyScanTimeout {
+	if key == keyConcurrency || key == keyScanConcurrency || key == keyScanCacheTTL || key == keyLogsKeep || key == keyScanTimeout {
 		value = strings.TrimSpace(value)
 	}
 	if value == "" && source != "default" {
@@ -185,10 +191,12 @@ func Resolve(root string, flags map[string]string) (Resolved, error) {
 	}
 	r.View = ViewSettings{BaseDir: r.values[keyViewBase], ParentMode: r.values[keyViewMode], BranchTemplate: r.values[keyViewBranch]}
 	r.Concurrency = gitx.DefaultExecConcurrency()
-	if v := r.values[keyConcurrency]; v != "auto" {
+	if v := r.values[keyConcurrency]; v != prefAuto {
 		r.Concurrency, _ = strconv.Atoi(v)
 	}
+	r.ScanConcurrency, _ = ParseScanConcurrency(r.values[keyScanConcurrency])
 	r.ScanTimeout, _ = ParseScanTimeout(r.values[keyScanTimeout])
+	r.ScanCacheTTL, _ = ParseScanCacheTTL(r.values[keyScanCacheTTL])
 	r.Retention.Keep, _ = strconv.Atoi(r.values[keyLogsKeep])
 	r.Retention.MaxAge, _ = runstate.ParseMaxAge(r.values[keyLogsMaxAge])
 	return r, nil

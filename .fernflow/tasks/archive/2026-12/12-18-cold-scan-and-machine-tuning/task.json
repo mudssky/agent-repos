@@ -1,0 +1,32 @@
+{
+  "id": "cold-scan-and-machine-tuning",
+  "name": "cold-scan-and-machine-tuning",
+  "title": "优化大仓冷启动扫描与按机器扫描调优（LPT 调度 / 本机 scan.concurrency / untrackedCache 体检）",
+  "description": "新增纯本机隔离的 scan.concurrency 配置、Phase 2 按 .git/index 大小的 LPT 大仓优先调度，以及 doctor 对大仓未开启 core.untrackedCache 的只读体检引导。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-18",
+  "completedAt": "2026-12-18",
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "internal/config/config.go",
+    "internal/config/resolve.go",
+    "internal/workspace/scan.go",
+    "internal/ops/doctor.go",
+    "internal/cli/cli.go"
+  ],
+  "notes": "Mac mini 外接盘实测：core.untrackedCache=true 让 self-hosted-compose 的 read_directory 提速 5.3x（58ms -> 11ms）；core.fsmonitor=true 在该外接盘首次卡 116.8s，明确不采用。",
+  "meta": {}
+}

@@ -46,7 +46,7 @@ func (d Delivery) Plan(repos []Repository) ([]Change, error) {
 	pending := map[string][]Repository{}
 	var changes []Change
 	for _, r := range slices.Backward(repos) {
-		if r.HasInspectProblem() {
+		if r.IsScanDeferred() || r.HasInspectProblem() {
 			return nil, fmt.Errorf("%s: incomplete scan (%s); refusing delivery", r.Path, r.Blocker())
 		}
 		if r.Operation != "" {

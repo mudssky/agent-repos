@@ -39,13 +39,16 @@ type SummaryRow struct {
 	Repo   workspace.Repository
 }
 
-// Summary aggregates counts, noteworthy rows, clean count, snapshot differences, and lazy repositories.
+// Summary aggregates counts, noteworthy rows, clean count, snapshot differences, lazy, deferred, and cached metadata.
 type Summary struct {
-	Title, Counts string
-	Rows          []SummaryRow
-	CleanCount    int
-	Pins          []string
-	Lazy          []string
+	Title, Counts  string
+	Rows           []SummaryRow
+	CleanCount     int
+	Pins           []string
+	Lazy           []string
+	Deferred       []string
+	CachedCount    int
+	OldestCacheAge time.Duration
 }
 
 // Summarize condenses workspace state for overview and TUI dashboard rendering,
@@ -160,20 +163,38 @@ func appendSyncSummaryParts(l i18n.Language, r workspace.Repository, upstreams b
 
 // SummarizeWithSort condenses workspace state using the requested sort order ("priority" or "path").
 func SummarizeWithSort(l i18n.Language, w *workspace.Workspace, filenames, upstreams bool, sortMode string) Summary {
-	var pins, lazy []string
+	var pins, lazy, deferred []string
 	var lines []SummaryRow
 	var counts repoSummaryCounts
 	cleanCount := 0
+	cachedCount := 0
+	var oldestCacheAge time.Duration
+	now := time.Now()
 	for _, r := range w.Repos {
 		if r.IsLazyUncloned() {
 			lazy = append(lazy, r.Path)
 			continue
+		}
+		if r.IsScanDeferred() {
+			deferred = append(deferred, r.Path)
+			continue
+		}
+		if r.ScanCached {
+			cachedCount++
+			if !r.ScanCachedAt.IsZero() {
+				if age := max(0, now.Sub(r.ScanCachedAt)); age > oldestCacheAge {
+					oldestCacheAge = age
+				}
+			}
 		}
 		state := summarizeRepoParts(l, r, filenames, upstreams, &counts)
 		if r.PointerChanged {
 			pins = append(pins, r.Path)
 		}
 		if len(state) > 0 {
+			if r.ScanCached {
+				state = append(state, formatCachedAgeLabel(l, r.ScanCachedAt, now))
+			}
 			name := r.Path
 			if name == "." {
 				name = l.T("common.root")
@@ -191,13 +212,27 @@ func SummarizeWithSort(l i18n.Language, w *workspace.Workspace, filenames, upstr
 		source = l.T("menu.source.refreshed")
 	}
 	return Summary{
-		Title:      l.Tf("menu.summary.title", len(w.Repos), source),
-		Counts:     l.Tf("menu.summary.counts", counts.conflicts, counts.staged, counts.changed, counts.ahead, counts.behind),
-		Rows:       lines,
-		CleanCount: cleanCount,
-		Pins:       pins,
-		Lazy:       lazy,
+		Title:          l.Tf("menu.summary.title", len(w.Repos), source),
+		Counts:         l.Tf("menu.summary.counts", counts.conflicts, counts.staged, counts.changed, counts.ahead, counts.behind),
+		Rows:           lines,
+		CleanCount:     cleanCount,
+		Pins:           pins,
+		Lazy:           lazy,
+		Deferred:       deferred,
+		CachedCount:    cachedCount,
+		OldestCacheAge: oldestCacheAge,
 	}
+}
+
+func formatCachedAgeLabel(l i18n.Language, cachedAt, now time.Time) string {
+	if cachedAt.IsZero() {
+		return l.T("common.cached")
+	}
+	age := max(0, now.Sub(cachedAt)).Truncate(time.Second)
+	if age < time.Second {
+		return l.Tf("common.cached_age", "<1s")
+	}
+	return l.Tf("common.cached_age", age.String())
 }
 
 // Display renders the repository table using default display options.
@@ -213,6 +248,9 @@ type displayTableRow struct {
 }
 
 func formatRepoStatusText(l i18n.Language, r workspace.Repository, verbose bool) string {
+	if r.IsScanDeferred() {
+		return l.T("common.deferred")
+	}
 	if r.HasInspectProblem() {
 		return formatInspectProblemLabel(r)
 	}
@@ -270,6 +308,9 @@ func formatRepoStatusText(l i18n.Language, r workspace.Repository, verbose bool)
 	}
 	if len(states) == 0 {
 		states = append(states, l.T("common.clean"))
+	}
+	if r.ScanCached {
+		states = append(states, formatCachedAgeLabel(l, r.ScanCachedAt, time.Now()))
 	}
 	if verbose && r.Upstream != "" {
 		states = append(states, r.Upstream)
@@ -726,14 +767,19 @@ func writeStyledTable(out io.Writer, cols []string, colWidths []int, rows []disp
 func DisplayWithOptions(l i18n.Language, out io.Writer, repos []workspace.Repository, tree, verbose bool, opts DisplayOptions) error {
 	visible := make([]workspace.Repository, 0, len(repos))
 	hiddenLazy := 0
+	hiddenDeferred := 0
 	for _, r := range repos {
 		if r.IsLazyUncloned() && !verbose && !opts.ShowAll && !opts.ExplicitScope {
 			hiddenLazy++
 			continue
 		}
+		if r.IsScanDeferred() && !verbose && !opts.ShowAll && !opts.ExplicitScope {
+			hiddenDeferred++
+			continue
+		}
 		visible = append(visible, r)
 	}
-	if len(visible) == 0 && hiddenLazy == 0 {
+	if len(visible) == 0 && hiddenLazy == 0 && hiddenDeferred == 0 {
 		fmt.Fprintln(out, l.T("display.no_matches"))
 		return nil
 	}
@@ -764,6 +810,9 @@ func DisplayWithOptions(l i18n.Language, out io.Writer, repos []workspace.Reposi
 	}
 	if hiddenLazy > 0 {
 		fmt.Fprintf(out, l.T("display.hidden_lazy"), hiddenLazy)
+	}
+	if hiddenDeferred > 0 {
+		fmt.Fprintf(out, l.T("display.hidden_deferred"), hiddenDeferred)
 	}
 	return nil
 }
@@ -855,6 +904,20 @@ func OverviewWithOptions(l i18n.Language, out io.Writer, w *workspace.Workspace,
 			fmt.Fprint(out, "  ", workspace.Names(s.Lazy))
 		}
 		fmt.Fprintln(out)
+	}
+	if len(s.Deferred) > 0 {
+		fmt.Fprintf(out, "%s", pal.render(pal.dim, l.Tf("menu.overview.deferred", len(s.Deferred))))
+		if verbose {
+			fmt.Fprint(out, "  ", workspace.Names(s.Deferred))
+		}
+		fmt.Fprintln(out)
+	}
+	if s.CachedCount > 0 {
+		ageText := "<1s"
+		if age := s.OldestCacheAge.Truncate(time.Second); age >= time.Second {
+			ageText = age.String()
+		}
+		fmt.Fprintln(out, pal.render(pal.dim, l.Tf("menu.overview.cached", s.CachedCount, ageText)))
 	}
 	if len(w.Skipped) > 0 {
 		fmt.Fprintf(out, "%s", pal.render(pal.dim, l.Tf("menu.overview.skipped", len(w.Skipped))))

@@ -88,6 +88,7 @@ flags:
   expect-state: "require state fingerprint(s) from plan --json before executing (fp1:<hash> or <path>=rfp1:<hash>)"
   concurrency: "override worker concurrency limit (1-32; 0 uses safe tiered defaults)"
   scan-timeout: "per-repository Git scan timeout (e.g. 15s, 30s; 0 disables timeout)"
+  fresh: "bypass read-only scan cache and inspect live Git state"
   debug: "enable structured CLI diagnostic logs on stderr (or --log-file)"
   log-file: "write structured CLI diagnostic logs to file (0600)"
   timeout: "per-repository command timeout (0 disables timeout)"
@@ -178,6 +179,9 @@ messages:
 
   common.skipped: "skipped"
   common.lazy: "lazy (not cloned)"
+  common.deferred: "deferred (scan: explicit)"
+  common.cached: "cached"
+  common.cached_age: "cached %s ago"
   common.missing: "missing"
   common.staged: "staged"
   common.clean: "clean"
@@ -208,6 +212,7 @@ messages:
   display.col.status: "STATUS"
   display.col.desc: "DESC"
   display.hidden_lazy: "(%d lazy uncloned repositories hidden; pass --all or -v to show)\n"
+  display.hidden_deferred: "(%d deferred explicit-scan repositories skipped; pass --all, -v, or a path to inspect)\n"
   display.skip_update_none: "skip %s (update=none)\n"
   display.resolutions_staged: "Resolutions staged. Review and continue Git manually."
 
@@ -346,6 +351,8 @@ messages:
   menu.overview.hint: "Tip: repos menu (interactive) · repos status (all repos) · repos plan (recommended actions)"
   menu.overview.snapshots: "\n  Snapshot differences (%d)\n"
   menu.overview.lazy: "  Lazy (%d)   not cloned"
+  menu.overview.deferred: "  Deferred (%d)   not scanned (pass --all or path to inspect)"
+  menu.overview.cached: "  Cached (%d)   up to %s ago (pass --fresh to rescan)"
   menu.overview.skipped: "  Skipped (%d)   update=none"
 
   handoff.commit: "Review staged and unstaged files and propose commit titles per repository."

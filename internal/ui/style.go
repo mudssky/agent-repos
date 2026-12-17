@@ -46,7 +46,7 @@ func ValidateSort(raw string) (string, error) {
 // RepoPriority classifies a repository's urgency tier for priority-first display sorting.
 // Lower numbers sort earlier so conflicts and active local work always appear above missing or clean checkouts.
 func RepoPriority(r workspace.Repository) int {
-	if r.IsLazyUncloned() {
+	if r.IsLazyUncloned() || r.IsScanDeferred() {
 		return priorityLazy
 	}
 	if r.HasInspectProblem() || r.HasLinkProblem() || r.Conflicts > 0 || r.Operation != "" || (r.Ahead > 0 && r.Behind > 0) {

@@ -20,6 +20,8 @@ func (r Repository) DetachedModule() bool {
 // Blocker returns a canonical English reason why r cannot be fast-forward synced, or empty if ready.
 func (r Repository) Blocker() string {
 	switch {
+	case r.IsScanDeferred():
+		return "scan deferred (scan: explicit)"
 	case r.HasInspectProblem():
 		if r.InspectError != "" {
 			return r.InspectError
