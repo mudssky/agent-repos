@@ -292,7 +292,11 @@ messages:
   doctor.summary: "体检汇总：%d 通过，%d 警告，%d 错误\n"
 
   update.updated: "已更新 %s → %s，旧版已保存为 .previous。\n"
+  update.updated_managed: "已更新 %s → %s（通过 %s）。\n"
+  update.dry_run_standalone: "预演 · %s → %s（standalone）：将下载 %s 并原子替换 %s\n"
+  update.dry_run_managed: "预演 · %s → %s（%s）：将执行：\n"
   update.available: "发现更新 %s → %s。运行 agent-repos update 安装。\n"
+  update.available_managed: "发现更新 %s → %s（%s）。运行 agent-repos update（或 %s）。\n"
   update.up_to_date: "agent-repos %s 已是最新版本。\n"
 
   plan.effect.network: "联网"

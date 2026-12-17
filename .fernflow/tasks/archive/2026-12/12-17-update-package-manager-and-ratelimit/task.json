@@ -1,0 +1,30 @@
+{
+  "id": "update-package-manager-and-ratelimit",
+  "name": "update-package-manager-and-ratelimit",
+  "title": "优化 agent-repos update：包管理器感知更新与消除 GitHub API 403 限流",
+  "description": "让 agent-repos update 识别 Homebrew/Scoop/独立二进制安装来源并委托对应包管理器更新，同时通过规范请求头、Token 透传与 Web 重定向 + SHA256SUMS 降级彻底消除 GitHub API 403 限流与 CI 误报。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-17",
+  "completedAt": "2026-12-17",
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "internal/cli/update.go",
+    "internal/ops/update.go",
+    ".github/workflows/release.yml"
+  ],
+  "notes": "",
+  "meta": {}
+}

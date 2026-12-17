@@ -512,6 +512,7 @@ manual review. Use `prompt` for a read-only handoff.
 ```sh
 agent-repos --version
 agent-repos update --check
+agent-repos update --dry-run
 agent-repos update
 ```
 
@@ -519,11 +520,14 @@ The interactive menu checks GitHub for a stable release in the background
 after a successful remote refresh, caching the result for one day.
 Set `AGENT_REPOS_UPDATE_CHECK=0` to disable automatic checks. Scripts and
 development builds skip automatic checks. Nothing is installed until you
-run `update`. It verifies the size and SHA-256 from GitHub before replacing
-the running executable, keeping the previous binary alongside it with
-the suffix `.previous`. To roll back, close the CLI and rename that backup
-over the executable. For package-managed installations, update through
-your package manager.
+run `update`. Release checks authenticate with `GITHUB_TOKEN`/`GH_TOKEN`
+when set and automatically fall back to the public web redirect plus
+`SHA256SUMS` verification if unauthenticated GitHub API rate limits return
+`403`/`429`. When installed via Homebrew or Scoop, `agent-repos update`
+automatically delegates to the package manager (refreshing `mudssky/tap`
+before `brew upgrade` or running `scoop update`) without overwriting
+package-managed directories; for standalone binaries, it verifies SHA-256
+before replacing the running executable and keeps a single `.previous` backup.
 
 Pull requests and pushes to main run the test suite. Pushing a stable
 `vMAJOR.MINOR.PATCH` tag runs the same checks and publishes all six

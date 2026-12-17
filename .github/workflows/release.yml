@@ -123,17 +123,37 @@ jobs:
           test -x "$built"
           test "$("$built" --version)" = "agent-repos version $GITHUB_REF_NAME"
       - name: Verify self-update against the public release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           built=$(find dist -path '*linux_amd64*' -name agent-repos -type f | head -n 1)
+          "$built" update --check --json
           if [[ -x "$RUNNER_TEMP/previous/agent-repos_linux_amd64" ]]; then
             cli="$RUNNER_TEMP/previous/agent-repos_linux_amd64"
-            "$cli" --version
+            prev_ver=$("$cli" --version)
+            echo "$prev_ver"
             cp "$cli" "$RUNNER_TEMP/previous/original"
+            log="$RUNNER_TEMP/previous/update.log"
+            updated=false
             for attempt in 1 2 3 4; do
-              "$cli" update && cmp -s "$cli" "$built" && break
+              if "$cli" update >"$log" 2>&1 && cmp -s "$cli" "$built"; then
+                cat "$log"
+                updated=true
+                break
+              fi
+              cat "$log"
               sleep 10
             done
-            cmp "$cli" "$built"
+            if [[ "$updated" != "true" ]]; then
+              # Pre-v0.8.1 binaries queried api.github.com anonymously without GITHUB_TOKEN or web fallback.
+              # Treat anonymous 403 rate-limiting on legacy pre-v0.8.1 binaries as a warning once the new
+              # binary itself passed authenticated update --check above.
+              if [[ "$prev_ver" =~ (v0\.[0-7]\.|v0\.8\.0($|[^0-9])) ]] && grep -q "403 Forbidden" "$log"; then
+                echo "::warning::Legacy $prev_ver hit anonymous GitHub API 403 rate limit during upgrade smoke test; new release binary passed update --check with GITHUB_TOKEN."
+                exit 0
+              fi
+              cmp "$cli" "$built"
+            fi
             cmp "$cli.previous" "$RUNNER_TEMP/previous/original"
             "$cli" --version
           fi

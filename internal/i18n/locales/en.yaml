@@ -292,7 +292,11 @@ messages:
   doctor.summary: "Doctor summary: %d ok, %d warnings, %d errors\n"
 
   update.updated: "Updated %s → %s. Previous executable saved as .previous.\n"
+  update.updated_managed: "Updated %s → %s via %s.\n"
+  update.dry_run_standalone: "Dry run · %s → %s (standalone): would download %s and replace %s\n"
+  update.dry_run_managed: "Dry run · %s → %s (%s): would run:\n"
   update.available: "Update available: %s → %s. Run agent-repos update.\n"
+  update.available_managed: "Update available: %s → %s (%s). Run agent-repos update (or %s).\n"
   update.up_to_date: "agent-repos %s is up to date.\n"
 
   plan.effect.network: "network"
