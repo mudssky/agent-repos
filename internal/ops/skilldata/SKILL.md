@@ -41,8 +41,21 @@ Child clone directories are anchored in the parent `.gitignore` (e.g. `/apps/foo
 - **Large top-level workspaces** (dozens of unrelated repos): leave `.ignore` absent so accidental root `rg`/`fd` calls never scan unrelated repos; use `agent-repos search` or exact repo paths.
 - **Cohesive domain hubs** (e.g. `hubs/agent-hub`, `hubs/eternity-kingdom`): add `!/<child>/` entries in the hub's `.ignore` so `rg`/`fd` traverse all hub children naturally while each child's own `.gitignore` remains enforced.
 
-## 3. Safe Deterministic Delivery Workflow
+## 3. Safe Sync & Deterministic Delivery Workflow
 
+### Routine Workspace Sync (When Asked to "Sync Repos")
+Run best-effort safe fast-forward sync first, then follow the structured `attention` and `nextSteps` returned by the CLI:
+
+```bash
+agent-repos sync --skip-blocked --json           # Fast-forward all clean tracking repos; report blocked repos with options & recommendations
+agent-repos sync --skip-blocked --dry-run --json # Preview without mutating any repository
+```
+
+- **Strict default**: Use plain `agent-repos sync [scope]` when strict all-or-nothing preflight is desired (coupled repos, CI, or explicit single-repo sync).
+- **Follow CLI guidance to ask the user**: For `attention` items (`conflicts`, `diverged`, `local_changes`, `branch_or_upstream`), present the CLI's `options` and `recommended` action to the user — never auto-`stash`, `rebase`, `merge`, `reset`, switch branches, or `init` missing repos.
+- **`@runtime` runtime links**: When `nextSteps` notes excluded runtime link repos, mention them and only inspect via `agent-repos status @runtime --json` if relevant/requested. Never read credentials; distinguish runtime noise (`.gitignore`) from real config edits before acting.
+
+### Commit & Push Delivery
 Always follow **read-only inspect → plan → explicit scoped write**:
 
 1. **Inspect & Plan**:
@@ -68,14 +81,17 @@ agent-repos mv <src> archive/<name> --drop                # Archive repo & drop 
 agent-repos relocate --from ../forgejo --json             # Preview external moves; --apply only after approval. Review complex cases separately.
 agent-repos adopt --dry-run                               # Discover & register unmanaged local repos
 agent-repos catalog --write README.md                     # Refresh Markdown catalog block
-agent-repos doctor --json                                 # Full read-only health check
+agent-repos doctor --json                                 # Full read-only health check (including large-repo untrackedCache hints)
+agent-repos status --fresh / --all                        # Bypass optional scan.cacheTTL / inspect deferred scan:explicit repos
 agent-repos hooks status / install / export <repo>        # Manage worktree-safe hooks (.githooks, workspace hookPolicies via LEFTHOOK_CONFIG, or export standalone lefthook.yml)
 agent-repos links list --all / scan / apply --dry-run     # Inspect, probe on demand, and preview cross-platform runtime linkTemplates
 agent-repos links apply / doctor / rm <key>               # Explicitly activate mounts (.git/info/exclude), diagnose drift, or safely unbind without touching target files
 agent-repos run -r qa --resume                            # Resume an interrupted/failed multi-repo run (auto re-runs changed repos)
 agent-repos logs last --failed                            # Inspect complete untruncated logs for failed repositories
+agent-repos update --dry-run / update                     # Package-manager-aware update (Homebrew / Scoop / standalone with 403 fallback)
 agent-repos skill install --global --lang en              # Install or update this skill (en / zh-CN)
 ```
 
 - Leaf repositories can declare `desc`, `tags`, and `scripts` in `.agent-repos.yaml`, `package.json` (`"agentRepos"` + native `"scripts"`), or `pyproject.toml` (`[tool.agent-repos]` + `[project].description` + `[tool.poe.tasks]`). Child `desc` overrides parent; `tags` merge and deduplicate.
+- Per-machine scan tuning (in untracked `agent-repos.local.yaml`, never shared manifests): `scan.timeout` (default `15s`, `--scan-timeout`), `scan.concurrency` (`auto` or `1–32`), `scan.cacheTTL` (default `0` disabled; read-only views label `cached`, `--fresh` bypasses, write/plan commands always inspect live state), and `scan.explicit` / shared `scanExplicit` (defers untouched reference repos unless explicitly targeted, `--all`, or `.git`/submodule pin changed).
 - Shared runtime repository candidates live in `agent-repos.yaml` under `linkTemplates` (default `policy: explicit`), with per-machine overrides/disables in untracked `agent-repos.local.yaml` under `linkOverrides` (and legacy local-only `links`). `explicit` runtime links stay visible in `list`/`status` but require explicit selectors (`@runtime`, `live/...`, or `--kind linked`) for `sync`/`commit`/`push`/`exec`/`run`/`search`/`hooks`/`plan`. Directory mounts do not expand OS sandbox permissions or control editor indexing.

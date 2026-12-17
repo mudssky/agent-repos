@@ -83,7 +83,7 @@ func NewCommand() *cobra.Command {
 	var sortOrder string
 	var diagCleanup func()
 	var rf workspace.Filter
-	var verbose, asJSON, locked, initMissing, behindOnly, fetch, noFetch, showFiles, freshScan bool
+	var verbose, asJSON, locked, initMissing, behindOnly, skipBlocked, fetch, noFetch, showFiles, freshScan bool
 
 	cli := &cobra.Command{Use: "agent-repos", Version: ops.Version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.Flags().Bool("version", false, "print version")
@@ -528,6 +528,26 @@ func NewCommand() *cobra.Command {
 			if err := workspace.CheckOperationalScanHealth(repos); err != nil {
 				return err
 			}
+			if action == "sync" && skipBlocked {
+				if err := workspace.CheckOperationalLinkHealth(repos); err != nil {
+					return err
+				}
+				rep, err := workspace.SyncSkipBlockedWithOptions(ctx, repos, workspace.SyncSkipBlockedOptions{
+					NetLimit:   netLimit,
+					BehindOnly: behindOnly,
+					DryRun:     true,
+					AllRepos:   w.Repos,
+				})
+				if err != nil {
+					return err
+				}
+				if showFiles {
+					rep.Repositories = workspace.WithFiles(repos)
+				} else {
+					rep.Repositories = repos
+				}
+				return workspace.RenderExecutionReport(l, out, rep, asJSON)
+			}
 			whole := workspace.IsWholeWorkspace(selectors, rf)
 			scope := &workspace.Workspace{Repos: repos}
 			if whole {
@@ -749,9 +769,16 @@ func NewCommand() *cobra.Command {
 				err = workspace.ResolveConflicts(root, repos, d.Note)
 			} else if action == "sync" {
 				var rep workspace.ExecutionReport
-				if behindOnly {
+				switch {
+				case skipBlocked:
+					rep, err = workspace.SyncSkipBlockedWithOptions(ctx, repos, workspace.SyncSkipBlockedOptions{
+						NetLimit:   netLimit,
+						BehindOnly: behindOnly,
+						AllRepos:   w.Repos,
+					})
+				case behindOnly:
 					rep, err = workspace.SyncBehindWithOptions(ctx, repos, netLimit)
-				} else {
+				default:
 					rep, err = workspace.SyncReposWithOptions(ctx, repos, netLimit)
 				}
 				execReport = &rep
@@ -809,6 +836,9 @@ func NewCommand() *cobra.Command {
 			}
 			if err := workspace.RenderExecutionReport(l, out, *execReport, false); err != nil {
 				return err
+			}
+			if action == "sync" && skipBlocked {
+				return nil
 			}
 		}
 		normSort, sortErr := ui.ValidateSort(sortOrder)
@@ -1142,7 +1172,10 @@ func NewCommand() *cobra.Command {
 			sub.Flags().BoolVar(&includeLazy, "include-lazy", false, "also clone lazy/archive repositories when used with --init")
 			sub.Flags().BoolVar(&locked, "locked", false, "restore submodules to indexed commits, without pulling branches")
 			sub.Flags().BoolVar(&behindOnly, "behind", false, "fast-forward only clean tracking branches that are already behind")
+			sub.Flags().BoolVar(&skipBlocked, "skip-blocked", false, "fast-forward all clean tracking repos and report blocked repos with options and recommendations")
 			sub.MarkFlagsMutuallyExclusive("init", "locked", "behind")
+			sub.MarkFlagsMutuallyExclusive("init", "skip-blocked")
+			sub.MarkFlagsMutuallyExclusive("locked", "skip-blocked")
 		}
 		cli.AddCommand(sub)
 	}

@@ -44,8 +44,21 @@ agent-repos status <scope> --json   # 延迟检查（仅对命中仓库执行 gi
 - **大型顶层总工作区**（几十个无关项目）：默认不加 `.ignore`，防止误扫无关仓；搜索统一走 `agent-repos search` 或精确路径。
 - **高内聚领域父仓**（如 `hubs/agent-hub`、`hubs/eternity-kingdom`）：可在父仓 `.ignore` 写入 `!/<子仓>/` 放开检索，同时子仓自己的 `.gitignore`（如 `node_modules/`）依然生效。
 
-## 3. 安全确定性交付流程
+## 3. 安全同步与确定性交付流程
 
+### 日常同步仓库（用户说“同步仓库”时）
+直接用安全分流同步把所有可快进的干净仓一键拉齐，并严格依据 CLI 返回的结构化 `attention` 与 `nextSteps` 向用户汇报与确认：
+
+```bash
+agent-repos sync --skip-blocked --json          # 安全快进全部干净仓，跳过受阻仓并输出选项与推荐方案
+agent-repos sync --skip-blocked --dry-run --json # 仅预演（不修改任何仓库）
+```
+
+- **默认严格同步**：需要全仓强一致（如父子联调/CI）或单仓精确同步时，用 `agent-repos sync [范围]`（遇任何受阻立刻失败）。
+- **遵循 CLI 提示向用户确认**：对 `attention` 中的 `conflicts` / `diverged` / `local_changes` / `branch_or_upstream`，直接向用户展示 CLI 给出的 `options` 与 `recommended`，**绝不擅自 `stash`/`rebase`/`merge`/`reset`/切分支或 `init` 缺失仓**。
+- **`@runtime` 运行配置仓**：`nextSteps` 提醒存在未纳入的运行仓时，仅按需提示或经用户确认后执行 `agent-repos status @runtime --json`；**绝不读取凭据内容**，先区分运行态噪声（建议补 `.gitignore`）与真实配置改动再决定处理。
+
+### 提交与推送交付
 写操作始终遵循 **只读检查 → 计划 → 防漂移显式写入**：
 
 1. **先看计划**：
@@ -71,14 +84,17 @@ agent-repos mv <src> archive/<name> --drop                # 移动/归档并安�
 agent-repos relocate --from ../forgejo --json             # 默认预演迁入；确认后加 --apply，复杂仓单独核对
 agent-repos adopt --dry-run                               # 扫描并纳管未登记的本地仓库
 agent-repos catalog --write README.md                     # 自动刷新 README.md 仓库目录区块
-agent-repos doctor --json                                 # 只读体检工作区、清单与配置
+agent-repos doctor --json                                 # 只读体检工作区、清单、大仓 untrackedCache 与配置
+agent-repos status --fresh / --all                        # 绕过只读 scan.cacheTTL 缓存强刷 / 强制检查 scan: explicit 仓
 agent-repos hooks status / install / export <repo>        # 管理 worktree 友好的 Git Hook（.githooks、父仓 hookPolicies 零污染 LEFTHOOK_CONFIG 编排，或导出独立 lefthook.yml）
 agent-repos links list --all / scan / apply --dry-run     # 按需探测并预演跨平台运行仓 linkTemplates 与本机 linkOverrides
 agent-repos links apply / doctor / rm <key>               # 显式激活目录映射（写 .git/info/exclude）、体检漂移或安全解绑（不动目标仓文件）
 agent-repos run -r qa --resume                            # 从上次中断/失败的批处理任务断点续跑（改过代码的仓自动重跑）
 agent-repos logs last --failed                            # 回查上次失败仓库的完整不截断日志（也支持 logs last <repo> / prune）
+agent-repos update --dry-run / update                     # 自动识别 Homebrew / Scoop / 独立二进制并委托升级（防 GitHub API 403 限流）
 agent-repos skill install --global --lang zh-CN           # 安装或更新本 Skill（支持 zh-CN / en）
 ```
 
 - 叶子仓可通过 `.agent-repos.yaml`、`package.json`（`"agentRepos"` 与原生 `"scripts"`）或 `pyproject.toml`（`[tool.agent-repos]`、`[project].description`、`[tool.poe.tasks]`）声明自身的 `desc`、`tags` 与 `scripts`（子仓 `desc` 覆盖父仓，`tags` 父子合并去重）。
+- 扫描调优（纯本机 `agent-repos.local.yaml`，不进共享清单）：支持 `scan.timeout`（默认 `15s`，`--scan-timeout` 覆盖）、`scan.concurrency`（`auto` 或 `1–32`）、`scan.cacheTTL`（默认 `0` 关闭，开启后只读视图标注 `cached`，`--fresh` 强刷，写/规划命令永不信缓存）与 `scan.explicit` / 共享 `scanExplicit`（参考大仓无参折叠跳过，显式指定、`--all` 或 `.git`/子模块指针变动时自动唤醒）。
 - 共享运行仓候选声明写在 `agent-repos.yaml` 的 `linkTemplates`（默认 `policy: explicit`），本机路径覆盖/禁用与旧版 `links` 写在未跟踪的 `agent-repos.local.yaml`（`linkOverrides` / `links`）。`explicit` 运行仓在 `list`/`status` 可见，但 `sync`/`commit`/`push`/`exec`/`run`/`search`/`hooks`/`plan` 须通过 `@runtime`、`live/...` 或 `--kind linked` 显式选中；目录链接不控制编辑器索引或沙箱权限。

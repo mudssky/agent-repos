@@ -301,6 +301,7 @@ agent-repos status '!.' '!@docs'               # exclude root or a group from th
 agent-repos status --since 30d --dirty         # repos updated in the last 30 days with local changes
 agent-repos status @product --files --json     # include unstaged and untracked file paths
 agent-repos sync --behind                      # fast-forward only clean checkouts that are behind
+agent-repos sync --skip-blocked                # fast-forward all clean tracking repos; report blocked repos with options & recommendations
 agent-repos sync apps/api                      # only this subtree
 agent-repos push --sync-first @product         # fast-forward other clean behind checkouts, then push
 agent-repos exec --since 30d '!@docs' -- go test ./... # run across recently active repos

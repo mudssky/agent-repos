@@ -60,6 +60,7 @@ type Repository struct {
 	parent, rel, index string
 	parentDir          string
 	pin                string
+	targetSHA          string
 	preverifiedGitDir  string
 	legacyLink         bool
 	inspectDuration    time.Duration

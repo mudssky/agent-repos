@@ -159,6 +159,7 @@ repos links rm live/example-config  # 安全解绑并清理验证过的入口，
 | 预演写命令影响（不改仓库不联网） | `agent-repos sync --dry-run` / `commit --dry-run` / `push --dry-run` |
 | 快进干净的同名跟踪分支 | `agent-repos sync` |
 | 仅快进已落后的干净仓库 | `agent-repos sync --behind` |
+| 安全分流同步（快进干净仓并跳过受阻仓给出选项与推荐方案） | `agent-repos sync --skip-blocked` |
 | 先初始化，再同步 | `agent-repos sync --init` |
 | 按父仓索引恢复子模块 | `agent-repos sync --locked` |
 | 在选中仓库受控并发执行命令（支持 `--allow-exit`） | `agent-repos exec --allow-exit 1 --since 30d '!@docs' -- rg -l TODO` |

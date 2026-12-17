@@ -62,6 +62,7 @@ flags:
   init: "initialize missing checkouts before syncing"
   locked: "restore submodules to indexed commits, without pulling branches"
   behind: "include only repositories behind upstream (or fast-forward behind branches on sync)"
+  skip-blocked: "fast-forward all clean tracking repos and report blocked repos with options and recommendations"
   exact: "match exact repository paths without descending into children"
   files: "include unstaged and untracked file paths"
   sort: "sort repositories: priority (conflicts/dirty/ahead first) or path"
