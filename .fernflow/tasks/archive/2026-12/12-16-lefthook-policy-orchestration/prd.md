@@ -54,3 +54,7 @@ hookPolicies:
 2. 子仓新建 `git worktree` 后无需重新执行 install，hook 自动生效。
 3. 支持 `stage_fixed: true` 自动格式化并安全回写暂存区（不把 `git add -p` 的未暂存改动误提交）。
 4. `repos hooks status` 与 `repos doctor` 清晰展示每个仓的策略命中情况与激活状态。
+
+## 补充验收（2026-12-17）
+
+在临时父子仓中用本地构建的 `agent-repos hooks install sub` 安装策略，使用真实 Lefthook 2.3.3，配置 `no_auto_install: true`、`gofmt -w {staged_files}` 和 `stage_fixed: true`。同一个 Go 文件先暂存 `A=1`，再在另一处仅修改工作树为 `B = 2`。提交后 HEAD 为 `A = 1`、`B = 0`，工作树保留 `B = 2`，暂存区无剩余差异。该场景验证了格式化回写与部分暂存保护，不仅是模拟执行器的参数传递。
