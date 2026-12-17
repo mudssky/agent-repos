@@ -52,6 +52,7 @@ agent-repos tree -v         # show upstreams and skipped paths
 agent-repos init            # populate non-lazy checkouts (supports --template, --git-init, --scan, --include-lazy)
 agent-repos adopt --dry-run # scan unmanaged local Git repos into agent-repos.yaml and .gitignore
 agent-repos add <url> [dir] # clone or adopt a single repository (supports --remote, --branch, --desc, --tag, --lazy)
+agent-repos relocate --from ../forgejo --json # preview moves to existing manifest paths
 agent-repos mv <src> <dst>  # move or archive a manifest clone and sync agent-repos.yaml & .gitignore (optional --drop)
 agent-repos catalog         # generate a Markdown or JSON repository catalog from manifests (optional --write README.md)
 agent-repos search <pat>    # search code concurrently across selected repos via ripgrep (alias: grep)
@@ -60,6 +61,8 @@ agent-repos skill install --global --lang en # install the bundled agent skill (
 agent-repos sync --dry-run  # preview fast-forward sync without modifying repositories
 agent-repos sync            # fetch and fast-forward tracking branches
 ```
+
+**Relocating checkouts (Linux/macOS):** Run `agent-repos relocate --from ../forgejo` in the destination workspace. Repeat `--from` for more sources or pass a single checkout (relative to the current directory). Matching uses the effective Git origin, including `insteadOf`, against direct manifest entries. Review branches, local changes and old path dependencies first. Add `--apply` to rescan and move all MOVE rows intact, without overwrites, fetches or manifest edits. Ambiguous matches, cross-device moves, submodules, nested repositories and linked worktrees stay put. Execution stops on error; keep the `--json` moved entries for manual rollback in reverse order. Preview sync separately with `agent-repos sync --dry-run --exact apps/api` for moved paths, then remove `--dry-run` when approved.
 
 Short aliases are available for frequent commands: `st` (`status`), `ls` (`list`),
 `p` (`plan`), `x` (`exec`), `r` (`run`), and `ci` (`commit`). Run

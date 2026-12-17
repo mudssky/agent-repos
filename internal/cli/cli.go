@@ -58,7 +58,8 @@ func NewCommand() *cobra.Command {
 	var concurrency int
 	var execTimeout time.Duration
 	var failFast, stream, runRecursive, runList, runDryRun, configGlobal, listAbs bool
-	var includeLazy, showAll, mvDrop bool
+	var relocateFrom []string
+	var includeLazy, showAll, mvDrop, relocateApply bool
 	var initTemplate string
 	var initGitInit, initScan bool
 	var addBranch, addRemote, addDesc string
@@ -233,6 +234,15 @@ func NewCommand() *cobra.Command {
 		}
 		if action == "config" {
 			return configure(cmd, l, root, args, asJSON)
+		}
+		if action == "relocate" {
+			rep, err := ops.RunRelocate(root, relocateFrom, relocateApply)
+			if rep.Root != "" {
+				if renderErr := ops.RenderRelocateReport(l, cmd.OutOrStdout(), rep, asJSON); renderErr != nil {
+					return renderErr
+				}
+			}
+			return err
 		}
 		if action == "mv" {
 			rep, err := ops.RunMoveRepo(root, args[0], args[1], ops.MoveOptions{DryRun: runDryRun, Drop: mvDrop})
@@ -878,6 +888,7 @@ func NewCommand() *cobra.Command {
 		{"menu", "Open the interactive quick-action menu for sync, commit, push, and conflicts"},
 		{"tree", "Show nested repository paths and branches"},
 		{"init", "Clone missing repositories and initialize submodules from trusted manifests"},
+		{"relocate", "Preview or move external checkouts into declared manifest paths"},
 		{"adopt", "Scan unmanaged local Git repositories and add them to agent-repos.yaml and .gitignore"},
 		{"add", "Clone or adopt a single repository and record it in agent-repos.yaml and .gitignore"},
 		{"mv", "Move or archive a manifest-declared repository and update agent-repos.yaml and .gitignore"},
@@ -989,6 +1000,13 @@ func NewCommand() *cobra.Command {
 			sub.Example = "  agent-repos catalog\n  agent-repos catalog --write README.md\n  agent-repos catalog --tag go --json"
 			sub.Flags().StringVar(&catalogWrite, "write", "", "update or append the generated catalog block in a Markdown file (e.g. README.md)")
 		}
+		if item.name == "relocate" {
+			sub.Use = "relocate --from <dir> [--from <dir> ...] [--apply]"
+			sub.Args = cobra.NoArgs
+			sub.Example = "  agent-repos relocate --from ../forgejo --json\n  agent-repos relocate --from ../forgejo --apply"
+			sub.Flags().StringArrayVar(&relocateFrom, "from", nil, "external directory or checkout (repeatable; relative to current directory)")
+			sub.Flags().BoolVar(&relocateApply, "apply", false, "move eligible checkouts; default is a read-only preview")
+		}
 		if item.name == "mv" {
 			sub.Use = "mv <src> <dst>"
 			sub.Example = "  agent-repos mv apps/old archive/old\n  agent-repos mv apps/old archive/old --dry-run --json\n  agent-repos mv apps/old archive/old --drop"
@@ -1011,7 +1029,7 @@ func NewCommand() *cobra.Command {
 			sub.Use = item.name
 			sub.Args = cobra.NoArgs
 		}
-		if item.name != "config" && item.name != "init" && item.name != "adopt" && item.name != "add" && item.name != "mv" && item.name != "menu" && item.name != "doctor" && item.name != "root" && item.name != "skill" && item.name != "logs" {
+		if item.name != "config" && item.name != "init" && item.name != "adopt" && item.name != "add" && item.name != "mv" && item.name != "relocate" && item.name != "menu" && item.name != "doctor" && item.name != "root" && item.name != "skill" && item.name != "logs" {
 			if item.name == "run" {
 				sub.ValidArgsFunction = completeRunArgs
 			} else {

@@ -65,6 +65,7 @@ Always follow **read-only inspect → plan → explicit scoped write**:
 agent-repos init --template workspace --git-init          # Scaffold a new workspace
 agent-repos add <url|repo> <path> --desc "..." --tag a,b  # Register & clone a repo
 agent-repos mv <src> archive/<name> --drop                # Archive repo & drop clean checkout
+agent-repos relocate --from ../forgejo --json             # Preview external moves; --apply only after approval. Review complex cases separately.
 agent-repos adopt --dry-run                               # Discover & register unmanaged local repos
 agent-repos catalog --write README.md                     # Refresh Markdown catalog block
 agent-repos doctor --json                                 # Full read-only health check
