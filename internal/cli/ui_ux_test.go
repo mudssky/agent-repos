@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/ui"
@@ -202,5 +203,144 @@ func TestCLISortFlagValidation(t *testing.T) {
 	out := run(t, root, "status", "--sort", "path")
 	if !strings.Contains(out, "PATH") {
 		t.Fatalf("expected status table with --sort path, got:\n%s", out)
+	}
+}
+
+func assertLinesFitWidth(t *testing.T, label, rendered string, maxWidth int) {
+	t.Helper()
+	for idx, line := range strings.Split(rendered, "\n") {
+		if w := lipgloss.Width(line); w > maxWidth {
+			t.Fatalf("%s: line %d exceeds width %d (got %d): %q\nfull output:\n%s", label, idx+1, maxWidth, w, line, rendered)
+		}
+	}
+}
+
+func TestTruncatePathDisplay(t *testing.T) {
+	if got := ui.TruncatePathDisplay("apps/sitehub", 20); got != "apps/sitehub" {
+		t.Fatalf("expected short path unchanged, got %q", got)
+	}
+	got := ui.TruncatePathDisplay("very/deep/nested/group/self-hosted-compose", 24)
+	if lipgloss.Width(got) > 24 || !strings.HasPrefix(got, "…") || !strings.HasSuffix(got, "self-hosted-compose") {
+		t.Fatalf("expected leading-ellipsis path preserving repo name within 24 cells, got %q (w=%d)", got, lipgloss.Width(got))
+	}
+	// Tree-indented names keep leading indentation rather than replacing it with leading ellipsis.
+	treeGot := ui.TruncatePathDisplay("    very-long-tree-leaf-repository", 16)
+	if !strings.HasPrefix(treeGot, "    ") || !strings.HasSuffix(treeGot, "…") || lipgloss.Width(treeGot) > 16 {
+		t.Fatalf("expected tree-indented path to keep indentation and trailing ellipsis, got %q", treeGot)
+	}
+	// CJK multi-segment path respects display width without splitting wide runes.
+	cjkGot := ui.TruncatePathDisplay("项目/子目录/核心服务仓库", 12)
+	if lipgloss.Width(cjkGot) > 12 || !strings.HasPrefix(cjkGot, "…") {
+		t.Fatalf("expected CJK path within 12 cells, got %q (w=%d)", cjkGot, lipgloss.Width(cjkGot))
+	}
+}
+
+func TestNarrowTerminalOverviewAndStatusTables(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	l := i18n.Language("en")
+	longPath := "infra/self-hosted-compose/services/observability/prometheus-alertmanager-stack"
+	repos := []workspace.Repository{
+		{Path: ".", Kind: "root", Remote: "gitea", URL: "ssh://git@git.internal:32222/mudssky/dev-workspace.git", Branch: "main", Upstream: "origin/main", Changes: 2, UnstagedFiles: []string{"README.md", "docs/notes.md"}},
+		{Path: "agents/fern-flow", Kind: "clone", Remote: "github", URL: "https://github.com/mudssky/fern-flow.git", Branch: "main", Upstream: "origin/main", Changes: 1, UnstagedFiles: []string{"main.go"}},
+		{Path: "apps/sitehub", Kind: "clone", Remote: "gitea", URL: "ssh://git@git.internal:32222/mudssky/sitehub.git", Branch: "main", Upstream: "origin/main", Changes: 2, Ahead: 1, UnstagedFiles: []string{"web/app.tsx", "api/server.go"}},
+		{Path: longPath, Kind: "submodule", Remote: "gitea", URL: "ssh://git@git.internal:32222/mudssky/stack.git", Branch: "feature/narrow-terminal-fit", Upstream: "origin/main", Changes: 31, Ahead: 2, Desc: "Long description that should gracefully hide or truncate"},
+		{Path: "apps/clean-ok", Kind: "clone", Remote: "github", URL: "https://github.com/mudssky/clean-ok.git", Branch: "main", Upstream: "origin/main"},
+	}
+	w := &workspace.Workspace{Repos: repos}
+
+	// 1. Overview across narrow widths (78, 60, 44, 36): zero lines may exceed terminal width.
+	for _, width := range []int{78, 60, 44, 36} {
+		var buf bytes.Buffer
+		if err := ui.OverviewWithOptions(l, &buf, w, false, ui.DisplayOptions{
+			Columns:    "auto",
+			Icons:      "unicode",
+			ShowHint:   true,
+			ForceColor: true,
+			Theme:      "dark",
+			Width:      width,
+		}); err != nil {
+			t.Fatalf("OverviewWithOptions(width=%d): %v", width, err)
+		}
+		out := buf.String()
+		assertLinesFitWidth(t, "overview width="+string(rune('0'+width/10))+string(rune('0'+width%10)), out, width)
+
+		switch width {
+		case 78:
+			for _, want := range []string{"PATH", "REMOTE", "BRANCH", "STATUS", "apps/sitehub", "alertmanager-stack"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("width=78 overview missing %q:\n%s", want, out)
+				}
+			}
+		case 44:
+			if strings.Contains(out, "REMOTE") {
+				t.Fatalf("width=44 auto overview should hide REMOTE column:\n%s", out)
+			}
+			for _, want := range []string{"PATH", "BRANCH", "STATUS"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("width=44 overview missing %q:\n%s", want, out)
+				}
+			}
+		case 36:
+			if strings.Contains(out, "REMOTE") || strings.Contains(out, "BRANCH") {
+				t.Fatalf("width=36 auto overview should hide REMOTE and BRANCH columns:\n%s", out)
+			}
+			for _, want := range []string{"PATH", "STATUS"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("width=36 overview missing %q:\n%s", want, out)
+				}
+			}
+		}
+	}
+
+	// 2. Explicit --columns on narrow width keeps requested columns and still fits strictly within width.
+	var explicitBuf bytes.Buffer
+	if err := ui.OverviewWithOptions(l, &explicitBuf, w, false, ui.DisplayOptions{
+		Columns: "path,remote,branch,status",
+		Icons:   "unicode",
+		Width:   44,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertLinesFitWidth(t, "overview explicit width=44", explicitBuf.String(), 44)
+	if !strings.Contains(explicitBuf.String(), "REMOTE") {
+		t.Fatalf("explicit columns should preserve REMOTE column on narrow width:\n%s", explicitBuf.String())
+	}
+
+	// 3. DisplayWithOptions (status & tree) strictly fit within narrow terminal widths.
+	for _, width := range []int{78, 56, 40} {
+		var stBuf bytes.Buffer
+		if err := ui.DisplayWithOptions(l, &stBuf, repos, false, false, ui.DisplayOptions{
+			Columns:    "auto",
+			Icons:      "unicode",
+			ForceColor: true,
+			Theme:      "dark",
+			Width:      width,
+		}); err != nil {
+			t.Fatalf("DisplayWithOptions status width=%d: %v", width, err)
+		}
+		assertLinesFitWidth(t, "status narrow", stBuf.String(), width)
+
+		var treeBuf bytes.Buffer
+		if err := ui.DisplayWithOptions(l, &treeBuf, repos, true, false, ui.DisplayOptions{
+			Columns: "auto",
+			Icons:   "unicode",
+			Width:   width,
+		}); err != nil {
+			t.Fatalf("DisplayWithOptions tree width=%d: %v", width, err)
+		}
+		assertLinesFitWidth(t, "tree narrow", treeBuf.String(), width)
+	}
+
+	// 4. Non-TTY pipe mode (Width=0) preserves complete untruncated repository paths.
+	var pipeBuf bytes.Buffer
+	if err := ui.DisplayWithOptions(l, &pipeBuf, repos, false, false, ui.DisplayOptions{
+		Columns: "auto",
+		Icons:   "unicode",
+		Width:   0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(pipeBuf.String(), longPath) {
+		t.Fatalf("non-TTY pipe output must keep full path untruncated:\n%s", pipeBuf.String())
 	}
 }

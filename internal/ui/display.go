@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/i18n"
@@ -52,7 +53,14 @@ func Summarize(l i18n.Language, w *workspace.Workspace, filenames, upstreams boo
 	return SummarizeWithSort(l, w, filenames, upstreams, SortPriority)
 }
 
-const colPath = "path"
+const (
+	colPath   = "path"
+	colRemote = "remote"
+	colSource = "source"
+	colBranch = "branch"
+	colStatus = "status"
+	colDesc   = "desc"
+)
 
 type repoSummaryCounts struct {
 	conflicts int
@@ -277,15 +285,15 @@ func buildRepoCells(r workspace.Repository, name, statusText string, cols []stri
 		switch col {
 		case colPath:
 			cells[i] = name
-		case "remote":
+		case colRemote:
 			cells[i] = FormatRemoteCell(r, iconMode)
-		case "source":
+		case colSource:
 			cells[i] = r.Kind
-		case "branch":
+		case colBranch:
 			cells[i] = r.Branch
-		case "status":
+		case colStatus:
 			cells[i] = statusText
-		case "desc":
+		case colDesc:
 			cells[i] = SingleLineDesc(r.Desc)
 		}
 	}
@@ -324,55 +332,254 @@ func buildDisplayTableRows(l i18n.Language, visible []workspace.Repository, cols
 	return allRows
 }
 
-func fitFlexibleColumn(cols []string, colWidths []int, allRows []displayTableRow, colName string, termW int, autoDrop bool, defaultPipeWidth int) ([]string, []int) {
-	colIdx := slices.Index(cols, colName)
-	if colIdx < 0 {
-		return cols, colWidths
+func tableTotalWidth(colWidths []int) int {
+	if len(colWidths) == 0 {
+		return 0
 	}
-	const minColWidth = 12
-	limit := defaultPipeWidth
-	dropCol := false
-	if termW > 0 {
-		otherWidth := 0
-		otherCols := 0
-		for i, w := range colWidths {
-			if i == colIdx {
-				continue
-			}
-			otherWidth += w
-			otherCols++
-		}
-		if otherCols > 0 {
-			otherWidth += otherCols * 2
-		}
-		avail := termW - otherWidth
-		if avail < minColWidth && autoDrop {
-			dropCol = true
-		} else {
-			limit = max(minColWidth, avail)
+	total := (len(colWidths) - 1) * 2
+	for _, w := range colWidths {
+		total += w
+	}
+	return total
+}
+
+func deleteTableColumn(cols []string, colWidths []int, rows []displayTableRow, colIdx int) ([]string, []int) {
+	cols = slices.Delete(cols, colIdx, colIdx+1)
+	colWidths = slices.Delete(colWidths, colIdx, colIdx+1)
+	for i := range rows {
+		if len(rows[i].cells) > colIdx {
+			rows[i].cells = slices.Delete(rows[i].cells, colIdx, colIdx+1)
 		}
 	}
-	if dropCol {
-		cols = slices.Delete(cols, colIdx, colIdx+1)
-		colWidths = slices.Delete(colWidths, colIdx, colIdx+1)
-		for i := range allRows {
-			if len(allRows[i].cells) > colIdx {
-				allRows[i].cells = slices.Delete(allRows[i].cells, colIdx, colIdx+1)
-			}
-		}
-		return cols, colWidths
+	return cols, colWidths
+}
+
+func columnMinWidth(col string, naturalWidth int) int {
+	switch col {
+	case colPath:
+		return min(naturalWidth, 14)
+	case colStatus:
+		return min(naturalWidth, 12)
+	case colBranch:
+		return min(naturalWidth, 8)
+	case colSource:
+		return min(naturalWidth, 9)
+	case colRemote:
+		return min(naturalWidth, 6)
+	case colDesc:
+		return min(naturalWidth, 12)
+	default:
+		return min(naturalWidth, 10)
 	}
+}
+
+func columnWeight(col string) int {
+	switch col {
+	case colPath:
+		return 42
+	case colStatus:
+		return 38
+	case colDesc:
+		return 24
+	case colBranch:
+		return 16
+	case colRemote:
+		return 12
+	case colSource:
+		return 10
+	default:
+		return 10
+	}
+}
+
+func minTableReadableWidth(cols []string, colWidths []int) int {
+	if len(cols) == 0 {
+		return 0
+	}
+	total := (len(cols) - 1) * 2
+	for i, col := range cols {
+		total += columnMinWidth(col, colWidths[i])
+	}
+	return total
+}
+
+func truncateTableColumn(cols []string, colWidths []int, rows []displayTableRow, colIdx, limit int) []int {
+	if colIdx < 0 || colIdx >= len(cols) || limit <= 0 {
+		return colWidths
+	}
+	col := cols[colIdx]
 	newMax := 0
-	for i := range allRows {
-		if len(allRows[i].cells) <= colIdx {
+	for i := range rows {
+		if len(rows[i].cells) <= colIdx {
 			continue
 		}
-		allRows[i].cells[colIdx] = TruncateDisplay(allRows[i].cells[colIdx], limit)
-		if w := lipgloss.Width(allRows[i].cells[colIdx]); w > newMax {
+		if !rows[i].header && col == colPath {
+			rows[i].cells[colIdx] = TruncatePathDisplay(rows[i].cells[colIdx], limit)
+		} else {
+			rows[i].cells[colIdx] = TruncateDisplay(rows[i].cells[colIdx], limit)
+		}
+		if w := lipgloss.Width(rows[i].cells[colIdx]); w > newMax {
 			newMax = w
 		}
 	}
 	colWidths[colIdx] = newMax
+	return colWidths
+}
+
+func fitDescColumn(cols []string, colWidths []int, rows []displayTableRow, maxWidth int, autoDrop bool) ([]string, []int) {
+	colIdx := slices.Index(cols, colDesc)
+	if colIdx < 0 {
+		return cols, colWidths
+	}
+	const minDescWidth = 12
+	otherWidth := tableTotalWidth(colWidths) - colWidths[colIdx]
+	avail := maxWidth - otherWidth
+	if avail < minDescWidth && autoDrop {
+		return deleteTableColumn(cols, colWidths, rows, colIdx)
+	}
+	if avail >= minDescWidth && colWidths[colIdx] > avail {
+		colWidths = truncateTableColumn(cols, colWidths, rows, colIdx, avail)
+	}
+	return cols, colWidths
+}
+
+func dropSecondaryColumnsIfNarrow(cols []string, colWidths []int, rows []displayTableRow, maxWidth int) ([]string, []int) {
+	dropOrder := []string{colDesc, colSource, colRemote, colBranch}
+	for _, name := range dropOrder {
+		if minTableReadableWidth(cols, colWidths) <= maxWidth {
+			break
+		}
+		if idx := slices.Index(cols, name); idx >= 0 && len(cols) > 2 {
+			cols, colWidths = deleteTableColumn(cols, colWidths, rows, idx)
+		}
+	}
+	return cols, colWidths
+}
+
+func distributeRemainingBudget(cols []string, colWidths, targets []int, locked []bool, rem, weightSum int) {
+	used := 0
+	var active []int
+	for i := range cols {
+		if locked[i] {
+			continue
+		}
+		active = append(active, i)
+		alloc := min(colWidths[i], max(1, rem*columnWeight(cols[i])/weightSum))
+		targets[i] = alloc
+		used += alloc
+	}
+	slices.SortStableFunc(active, func(a, b int) int {
+		return columnWeight(cols[b]) - columnWeight(cols[a])
+	})
+	for leftover := rem - used; leftover > 0; {
+		progressed := false
+		for _, idx := range active {
+			if leftover == 0 {
+				break
+			}
+			if targets[idx] < colWidths[idx] {
+				targets[idx]++
+				leftover--
+				progressed = true
+			}
+		}
+		if !progressed {
+			break
+		}
+	}
+	for overflow := used - rem; overflow > 0; {
+		progressed := false
+		for i := len(active) - 1; i >= 0 && overflow > 0; i-- {
+			idx := active[i]
+			if targets[idx] > 1 {
+				targets[idx]--
+				overflow--
+				progressed = true
+			}
+		}
+		if !progressed {
+			break
+		}
+	}
+}
+
+func allocateColumnBudgets(cols []string, colWidths []int, maxWidth int) []int {
+	n := len(cols)
+	targets := make([]int, n)
+	if n == 0 {
+		return targets
+	}
+	budget := maxWidth - (n-1)*2
+	if budget <= n {
+		for i := range targets {
+			targets[i] = 1
+		}
+		return targets
+	}
+
+	locked := make([]bool, n)
+	rem := budget
+	// Keep compact remote column intact when budget permits so header "REMOTE" is not awkwardly clipped.
+	if remIdx := slices.Index(cols, colRemote); remIdx >= 0 && colWidths[remIdx] <= 6 && rem-colWidths[remIdx] >= (n-1)*4 {
+		targets[remIdx] = colWidths[remIdx]
+		locked[remIdx] = true
+		rem -= colWidths[remIdx]
+	}
+
+	for {
+		weightSum := 0
+		for i, col := range cols {
+			if !locked[i] {
+				weightSum += columnWeight(col)
+			}
+		}
+		if weightSum == 0 || rem <= 0 {
+			break
+		}
+		lockedAny := false
+		for i, col := range cols {
+			if locked[i] {
+				continue
+			}
+			share := max(1, rem*columnWeight(col)/weightSum)
+			if colWidths[i] <= share {
+				targets[i] = colWidths[i]
+				locked[i] = true
+				rem -= colWidths[i]
+				lockedAny = true
+			}
+		}
+		if !lockedAny {
+			distributeRemainingBudget(cols, colWidths, targets, locked, rem, weightSum)
+			break
+		}
+	}
+	return targets
+}
+
+// fitTableToWidth adapts a rendered table to fit within maxWidth terminal cells.
+// When autoCols is true, secondary columns are dropped progressively (desc -> source -> remote -> branch)
+// before proportionally budgeting remaining columns so rows never wrap mid-cell on narrow terminals.
+func fitTableToWidth(cols []string, colWidths []int, rows []displayTableRow, maxWidth int, autoCols bool) ([]string, []int) {
+	if maxWidth <= 0 || len(cols) == 0 {
+		return cols, colWidths
+	}
+	cols, colWidths = fitDescColumn(cols, colWidths, rows, maxWidth, autoCols)
+	if tableTotalWidth(colWidths) <= maxWidth {
+		return cols, colWidths
+	}
+	if autoCols {
+		cols, colWidths = dropSecondaryColumnsIfNarrow(cols, colWidths, rows, maxWidth)
+		if tableTotalWidth(colWidths) <= maxWidth {
+			return cols, colWidths
+		}
+	}
+	targets := allocateColumnBudgets(cols, colWidths, maxWidth)
+	for i := range cols {
+		if colWidths[i] > targets[i] {
+			colWidths = truncateTableColumn(cols, colWidths, rows, i, targets[i])
+		}
+	}
 	return cols, colWidths
 }
 
@@ -401,7 +608,7 @@ func styleTableCell(pal uiPalette, row displayTableRow, col, cell string) string
 	switch col {
 	case colPath:
 		return pal.stylePath(*row.repo, cell)
-	case "status":
+	case colStatus:
 		return pal.styleStatus(*row.repo, cell)
 	default:
 		if RepoPriority(*row.repo) >= priorityClean {
@@ -411,17 +618,42 @@ func styleTableCell(pal uiPalette, row displayTableRow, col, cell string) string
 	}
 }
 
-func writeStyledTable(out io.Writer, cols []string, colWidths []int, rows []displayTableRow, pal uiPalette, indent string, showHeaderRule bool) error {
-	totalWidth := 0
-	for i, w := range colWidths {
-		totalWidth += w
-		if i > 0 {
-			totalWidth += 2
+func clampOutputLine(line string, maxWidth int) string {
+	if maxWidth > 0 && lipgloss.Width(line) > maxWidth {
+		return ansi.Truncate(line, maxWidth, "…")
+	}
+	return line
+}
+
+func formatWrappedIndented(text string, maxWidth int, indent string, style func(string) string) string {
+	if maxWidth <= 0 || lipgloss.Width(indent)+lipgloss.Width(text) <= maxWidth {
+		return indent + style(text)
+	}
+	avail := max(1, maxWidth-lipgloss.Width(indent))
+	wrapped := ansi.Wrap(text, avail, "")
+	lines := strings.Split(wrapped, "\n")
+	for i, ln := range lines {
+		ln = strings.TrimSpace(ln)
+		if lipgloss.Width(ln) > avail {
+			ln = TruncateDisplay(ln, avail)
+		}
+		lines[i] = indent + style(ln)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func writeStyledTable(out io.Writer, cols []string, colWidths []int, rows []displayTableRow, pal uiPalette, indent string, showHeaderRule bool, maxWidth int) error {
+	totalWidth := tableTotalWidth(colWidths)
+	ruleWidth := totalWidth
+	if maxWidth > 0 {
+		if avail := maxWidth - lipgloss.Width(indent); avail > 0 && ruleWidth > avail {
+			ruleWidth = avail
 		}
 	}
 	for _, row := range rows {
 		if row.divider != "" {
-			if _, err := fmt.Fprintln(out, indent+pal.render(pal.dim, row.divider)); err != nil {
+			divLine := clampOutputLine(indent+pal.render(pal.dim, row.divider), maxWidth)
+			if _, err := fmt.Fprintln(out, divLine); err != nil {
 				return err
 			}
 			continue
@@ -440,12 +672,12 @@ func writeStyledTable(out io.Writer, cols []string, colWidths []int, rows []disp
 				line.WriteString(strings.Repeat(" ", pad))
 			}
 		}
-		if _, err := fmt.Fprintln(out, line.String()); err != nil {
+		if _, err := fmt.Fprintln(out, clampOutputLine(line.String(), maxWidth)); err != nil {
 			return err
 		}
-		if row.header && showHeaderRule && totalWidth > 0 {
-			rule := indent + pal.render(pal.dim, strings.Repeat("─", totalWidth))
-			if _, err := fmt.Fprintln(out, rule); err != nil {
+		if row.header && showHeaderRule && ruleWidth > 0 {
+			rule := indent + pal.render(pal.dim, strings.Repeat("─", ruleWidth))
+			if _, err := fmt.Fprintln(out, clampOutputLine(rule, maxWidth)); err != nil {
 				return err
 			}
 		}
@@ -484,8 +716,12 @@ func DisplayWithOptions(l i18n.Language, out io.Writer, repos []workspace.Reposi
 		if termW <= 0 {
 			termW = TerminalWidth(out)
 		}
-		cols, colWidths = fitFlexibleColumn(cols, colWidths, allRows, "desc", termW, autoCols, 60)
-		if err := writeStyledTable(out, cols, colWidths, allRows, pal, "", pal.enabled); err != nil {
+		if termW > 0 {
+			cols, colWidths = fitTableToWidth(cols, colWidths, allRows, termW, autoCols)
+		} else if descIdx := slices.Index(cols, colDesc); descIdx >= 0 && colWidths[descIdx] > 60 {
+			colWidths = truncateTableColumn(cols, colWidths, allRows, descIdx, 60)
+		}
+		if err := writeStyledTable(out, cols, colWidths, allRows, pal, "", pal.enabled, termW); err != nil {
 			return err
 		}
 	}
@@ -500,12 +736,12 @@ func Overview(l i18n.Language, out io.Writer, w *workspace.Workspace, verbose bo
 	return OverviewWithOptions(l, out, w, verbose, DisplayOptions{})
 }
 
-func renderOverviewTable(l i18n.Language, out io.Writer, rows []SummaryRow, showRemote bool, iconMode string, pal uiPalette, termW int) error {
+func renderOverviewTable(l i18n.Language, out io.Writer, rows []SummaryRow, showRemote, autoCols bool, iconMode string, pal uiPalette, termW int) error {
 	cols := []string{colPath}
 	if showRemote {
-		cols = append(cols, "remote")
+		cols = append(cols, colRemote)
 	}
-	cols = append(cols, "branch", "status")
+	cols = append(cols, colBranch, colStatus)
 
 	headers := make([]string, len(cols))
 	for i, col := range cols {
@@ -524,14 +760,11 @@ func renderOverviewTable(l i18n.Language, out io.Writer, rows []SummaryRow, show
 		tableRows = append(tableRows, displayTableRow{cells: cells, repo: &repoCopy})
 	}
 	colWidths := computeColWidths(cols, tableRows)
-	effectiveW := termW
-	if effectiveW > 2 {
-		effectiveW -= 2
+	if termW > 0 {
+		effectiveW := max(1, termW-2)
+		cols, colWidths = fitTableToWidth(cols, colWidths, tableRows, effectiveW, autoCols)
 	}
-	if effectiveW > 0 {
-		cols, colWidths = fitFlexibleColumn(cols, colWidths, tableRows, "status", effectiveW, false, 120)
-	}
-	return writeStyledTable(out, cols, colWidths, tableRows, pal, "  ", true)
+	return writeStyledTable(out, cols, colWidths, tableRows, pal, "  ", true, termW)
 }
 
 // OverviewWithOptions prints the concise read-only workspace summary honoring column, sort, theme, and icon preferences.
@@ -542,7 +775,8 @@ func OverviewWithOptions(l i18n.Language, out io.Writer, w *workspace.Workspace,
 	}
 	s := SummarizeWithSort(l, w, true, false, sortMode)
 	cols := ResolveColumns(opts.Columns, w.Repos)
-	showRemote := hasColumn(cols, "remote")
+	autoCols := strings.TrimSpace(opts.Columns) == "" || strings.TrimSpace(opts.Columns) == "auto"
+	showRemote := hasColumn(cols, colRemote)
 	iconMode := ResolveIconMode(opts.Icons, out, opts.Plain)
 	pal := resolvePalette(out, opts.Theme, opts.Plain, opts.ForceColor)
 	termW := opts.Width
@@ -550,24 +784,31 @@ func OverviewWithOptions(l i18n.Language, out io.Writer, w *workspace.Workspace,
 		termW = TerminalWidth(out)
 	}
 
-	fmt.Fprintf(out, "\n%s\n  %s\n", pal.render(pal.title, s.Title), pal.render(pal.dim, s.Counts))
+	titleLine := formatWrappedIndented(s.Title, termW, "", func(v string) string { return pal.render(pal.title, v) })
+	countsLine := formatWrappedIndented(s.Counts, termW, "  ", func(v string) string { return pal.render(pal.dim, v) })
+	fmt.Fprintf(out, "\n%s\n%s\n", titleLine, countsLine)
 	if len(s.Rows) == 0 {
 		if s.CleanCount > 0 {
-			fmt.Fprintf(out, "\n  %s\n", pal.render(pal.ok, l.Tf("display.all_clean", s.CleanCount)))
+			cleanLine := formatWrappedIndented(l.Tf("display.all_clean", s.CleanCount), termW, "  ", func(v string) string { return pal.render(pal.ok, v) })
+			fmt.Fprintf(out, "\n%s\n", cleanLine)
 		}
 	} else {
 		fmt.Fprintln(out)
-		if err := renderOverviewTable(l, out, s.Rows, showRemote, iconMode, pal, termW); err != nil {
+		if err := renderOverviewTable(l, out, s.Rows, showRemote, autoCols, iconMode, pal, termW); err != nil {
 			return err
 		}
 		if s.CleanCount > 0 {
-			fmt.Fprintf(out, "  %s\n", pal.render(pal.dim, l.Tf("menu.overview.clean_count", s.CleanCount)))
+			cleanLine := formatWrappedIndented(l.Tf("menu.overview.clean_count", s.CleanCount), termW, "  ", func(v string) string { return pal.render(pal.dim, v) })
+			fmt.Fprintln(out, cleanLine)
 		}
 	}
 	pins := s.Pins
 	if len(pins) > 0 {
 		fmt.Fprintf(out, l.T("menu.overview.snapshots"), len(pins))
 		for _, pin := range pins {
+			if termW > 4 {
+				pin = TruncatePathDisplay(pin, termW-4)
+			}
 			fmt.Fprintln(out, "    "+pin)
 		}
 	}
@@ -586,7 +827,8 @@ func OverviewWithOptions(l i18n.Language, out io.Writer, w *workspace.Workspace,
 		fmt.Fprintln(out)
 	}
 	if opts.ShowHint && !opts.Plain {
-		fmt.Fprintf(out, "\n%s\n", pal.render(pal.dim, l.T("menu.overview.hint")))
+		hintLine := formatWrappedIndented(l.T("menu.overview.hint"), termW, "", func(v string) string { return pal.render(pal.dim, v) })
+		fmt.Fprintf(out, "\n%s\n", hintLine)
 	}
 	fmt.Fprintln(out)
 	if verbose {

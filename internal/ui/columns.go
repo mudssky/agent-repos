@@ -117,6 +117,43 @@ func TruncateDisplay(s string, maxWidth int) string {
 	return ansi.Truncate(s, maxWidth, "…")
 }
 
+// TruncatePathDisplay truncates a repository path to at most maxWidth terminal display cells.
+// Multi-segment paths keep their trailing repository name with a leading "…" so entries remain
+// recognizable on narrow terminals; tree-indented or single-segment names fall back to trailing
+// truncation so indentation is preserved.
+func TruncatePathDisplay(s string, maxWidth int) string {
+	if maxWidth <= 0 {
+		return ""
+	}
+	if ansi.StringWidth(s) <= maxWidth {
+		return s
+	}
+	if maxWidth == 1 {
+		return "…"
+	}
+	if strings.HasPrefix(s, " ") || !strings.Contains(s, "/") {
+		return TruncateDisplay(s, maxWidth)
+	}
+	target := maxWidth - 1
+	runes := []rune(s)
+	used := 0
+	start := len(runes)
+	for i, r := range slices.Backward(runes) {
+		w := ansi.StringWidth(string(r))
+		if used+w > target {
+			break
+		}
+		used += w
+		start = i
+	}
+	if start < len(runes) && runes[start] != '/' {
+		if slashOffset := slices.Index(runes[start:], '/'); slashOffset > 0 && slashOffset <= 3 && start+slashOffset+1 < len(runes) {
+			start += slashOffset
+		}
+	}
+	return "…" + string(runes[start:])
+}
+
 // TerminalWidth detects the terminal column width for out when it is a TTY, or returns 0.
 func TerminalWidth(out io.Writer) int {
 	f, ok := out.(*os.File)
