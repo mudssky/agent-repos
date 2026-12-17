@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/manifest"
@@ -19,6 +20,7 @@ import (
 type Resolved struct {
 	View        ViewSettings
 	Concurrency int
+	ScanTimeout time.Duration
 	Retention   runstate.RetentionPolicy
 	values      map[string]string
 	history     map[string][]layer
@@ -41,6 +43,7 @@ var envKeys = map[string]string{
 	"ui.theme":          "AGENT_REPOS_UI_THEME",
 	"ui.icons":          "AGENT_REPOS_ICONS",
 	"ui.columns":        "AGENT_REPOS_UI_COLUMNS",
+	keyScanTimeout:      EnvScanTimeout,
 	keyConcurrency:      "AGENT_REPOS_EXEC_CONCURRENCY",
 	keyLogsKeep:         "AGENT_REPOS_LOGS_KEEP",
 	keyLogsMaxAge:       "AGENT_REPOS_LOGS_MAX_AGE",
@@ -57,6 +60,7 @@ func defaults() map[string]string {
 		keyViewMode:    "directory",
 		keyViewBranch:  "view/{name}",
 		"ui.columns":   "auto",
+		keyScanTimeout: DefaultScanTimeout.String(),
 		keyConcurrency: "auto",
 		keyLogsKeep:    strconv.Itoa(runstate.DefaultKeepRuns),
 		keyLogsMaxAge:  "14d",
@@ -68,7 +72,7 @@ func defaults() map[string]string {
 }
 
 func (r *Resolved) add(key, source, value string) {
-	if key == keyConcurrency || key == keyLogsKeep {
+	if key == keyConcurrency || key == keyLogsKeep || key == keyScanTimeout {
 		value = strings.TrimSpace(value)
 	}
 	if value == "" && source != "default" {
@@ -80,6 +84,31 @@ func (r *Resolved) add(key, source, value string) {
 		value = "[redacted]"
 	}
 	r.history[key] = append(r.history[key], layer{source, value})
+}
+
+func loadLocalGitReposConfig(root string) (map[string]string, error) {
+	result := map[string]string{}
+	data, err := gitx.GitRead(root, "config", "--local", "--no-includes", "-z", "--get-regexp", `^repos\.`)
+	if gitx.NoMatch(err) {
+		return result, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for record := range strings.SplitSeq(strings.TrimSuffix(data, "\x00"), "\x00") {
+		if record == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(record, "\n")
+		if !ok {
+			continue
+		}
+		// git config lowercases section and key names; map back case-insensitively below.
+		if name, trimmed := strings.CutPrefix(strings.ToLower(k), "repos."); trimmed {
+			result[name] = v
+		}
+	}
+	return result, nil
 }
 
 func (r *Resolved) loadFiles(root string) error {
@@ -100,22 +129,29 @@ func (r *Resolved) loadFiles(root string) error {
 		}
 	}
 	shared := m.SharedPreferences()
-	hasGit := root != "" && gitx.Exists(filepath.Join(root, ".git"))
+	var gitReposCfg map[string]string
+	if root != "" && gitx.Exists(filepath.Join(root, ".git")) {
+		gitReposCfg, err = loadLocalGitReposConfig(root)
+		if err != nil {
+			return err
+		}
+	}
 	for _, key := range Keys {
 		// Keep the historical Agent order: shared prompt < global < Git < local.
 		r.add(key, "project", m.Agent[key])
 		r.add(key, "global", global[key])
 		r.add(key, "project", shared[key])
-		if hasGit && !strings.Contains(key, ".") {
-			old, err := gitx.Git(root, "config", "--local", "--no-includes", "--default", "", "--get", "repos."+key)
-			if err != nil {
-				return err
-			}
-			r.add(key, "git", old)
+		if gitReposCfg != nil && !strings.Contains(key, ".") {
+			r.add(key, "git", gitReposCfg[strings.ToLower(key)])
 		}
 		r.add(key, "local", local[key])
 	}
 	return nil
+}
+
+// Value returns the effective resolved string value for key.
+func (r *Resolved) Value(key string) string {
+	return r.values[key]
 }
 
 // Resolve merges configured keys, not whole files. Empty root selects global
@@ -152,6 +188,7 @@ func Resolve(root string, flags map[string]string) (Resolved, error) {
 	if v := r.values[keyConcurrency]; v != "auto" {
 		r.Concurrency, _ = strconv.Atoi(v)
 	}
+	r.ScanTimeout, _ = ParseScanTimeout(r.values[keyScanTimeout])
 	r.Retention.Keep, _ = strconv.Atoi(r.values[keyLogsKeep])
 	r.Retention.MaxAge, _ = runstate.ParseMaxAge(r.values[keyLogsMaxAge])
 	return r, nil

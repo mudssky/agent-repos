@@ -20,6 +20,11 @@ func (r Repository) DetachedModule() bool {
 // Blocker returns a canonical English reason why r cannot be fast-forward synced, or empty if ready.
 func (r Repository) Blocker() string {
 	switch {
+	case r.HasInspectProblem():
+		if r.InspectError != "" {
+			return r.InspectError
+		}
+		return "scan " + r.InspectStatus
 	case r.HasLinkProblem():
 		if r.LinkError != "" {
 			return r.LinkError
@@ -270,7 +275,7 @@ func RestorePins(dir string, depth int) error {
 		if c.Skip {
 			continue
 		}
-		pin, err := indexPin(dir, c)
+		pin, err := indexPinContext(context.Background(), dir, c)
 		if err != nil {
 			return err
 		}

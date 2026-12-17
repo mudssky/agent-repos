@@ -1,6 +1,7 @@
 package links
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -23,20 +24,24 @@ type workspaceContext struct {
 }
 
 func loadWorkspaceContext(root string) (*workspaceContext, error) {
+	return loadWorkspaceContextWithContext(context.Background(), root)
+}
+
+func loadWorkspaceContextWithContext(ctx context.Context, root string) (*workspaceContext, error) {
 	canonRoot := canonicalWorkspaceRoot(root)
 	m, err := manifest.Load(root)
 	if err != nil {
 		return nil, err
 	}
-	subs, err := manifest.Submodules(root)
+	subs, err := manifest.SubmodulesContext(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	ovs, err := config.LoadLocalLinkOverrides(root)
+	ovs, err := config.LoadLocalLinkOverridesContext(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	legacy, err := config.LoadLocalLinks(root)
+	legacy, err := config.LoadLocalLinksContext(ctx, root)
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +109,10 @@ type probeResult struct {
 }
 
 func probeTarget(ctx *workspaceContext, rule ResolvedRule) probeResult {
+	return probeTargetContext(context.Background(), ctx, rule)
+}
+
+func probeTargetContext(reqCtx context.Context, ctx *workspaceContext, rule ResolvedRule) probeResult {
 	if rule.Disabled {
 		return probeResult{Status: StatusDisabled, Reason: "disabled by linkOverrides"}
 	}
@@ -134,7 +143,7 @@ func probeTarget(ctx *workspaceContext, rule ResolvedRule) probeResult {
 		return probeResult{Status: StatusInvalid, Reason: fmt.Sprintf("target is not a directory: %s", rule.ResolvedPath)}
 	}
 
-	realPath, err := verifyExactGitRoot(rule.ResolvedPath)
+	realPath, _, err := verifyExactGitRootContext(reqCtx, rule.ResolvedPath)
 	if err != nil {
 		return probeResult{Status: StatusInvalid, Reason: err.Error()}
 	}
@@ -153,36 +162,35 @@ func probeTarget(ctx *workspaceContext, rule ResolvedRule) probeResult {
 	return probeResult{Status: StatusAvailable, RealPath: realPath}
 }
 
-// verifyExactGitRoot confirms dir exists as a non-bare Git worktree root (not a subdirectory
-// inside an enclosing repository) and returns its canonical EvalSymlinks path.
-func verifyExactGitRoot(dir string) (string, error) {
+// verifyExactGitRootContext confirms dir exists as a non-bare Git worktree root (not a subdirectory
+// inside an enclosing repository) and returns its canonical EvalSymlinks path and absolute git-dir.
+func verifyExactGitRootContext(ctx context.Context, dir string) (string, string, error) {
 	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", fmt.Errorf("resolve real path %s: %w", dir, err)
+		return "", "", fmt.Errorf("resolve real path %s: %w", dir, err)
 	}
 	realDir = filepath.Clean(realDir)
 	if !gitx.Exists(filepath.Join(realDir, ".git")) {
-		return "", fmt.Errorf("target is not a Git repository root (missing .git): %s", realDir)
+		return "", "", fmt.Errorf("target is not a Git repository root (missing .git): %s", realDir)
 	}
-	bare, err := gitx.Git(realDir, "rev-parse", "--is-bare-repository")
+	id, err := gitx.InspectWorktreeContext(ctx, realDir)
 	if err != nil {
-		return "", fmt.Errorf("verify Git repository %s: %w", realDir, err)
+		if ctx.Err() != nil {
+			return "", "", err
+		}
+		if id.IsBare {
+			return "", "", fmt.Errorf("bare Git repository is not supported: %s", realDir)
+		}
+		return "", "", fmt.Errorf("verify Git repository %s: %w", realDir, err)
 	}
-	if strings.TrimSpace(bare) == "true" {
-		return "", fmt.Errorf("bare Git repository is not supported: %s", realDir)
-	}
-	top, err := gitx.Git(realDir, "rev-parse", "--show-toplevel")
+	realTop, err := filepath.EvalSymlinks(strings.TrimSpace(id.TopLevel))
 	if err != nil {
-		return "", fmt.Errorf("verify Git top-level %s: %w", realDir, err)
-	}
-	realTop, err := filepath.EvalSymlinks(strings.TrimSpace(top))
-	if err != nil {
-		return "", fmt.Errorf("resolve Git top-level %s: %w", top, err)
+		return "", "", fmt.Errorf("resolve Git top-level %s: %w", id.TopLevel, err)
 	}
 	if !sameCanonicalPath(realDir, realTop) {
-		return "", fmt.Errorf("target %s is not the exact Git root (top-level is %s)", realDir, realTop)
+		return "", "", fmt.Errorf("target %s is not the exact Git root (top-level is %s)", realDir, realTop)
 	}
-	return realDir, nil
+	return realDir, id.GitDir, nil
 }
 
 // checkMountParentSafe ensures no intermediate directory segment under root for key
@@ -210,30 +218,39 @@ func checkMountParentSafe(root, key string) error {
 }
 
 func verifyActiveBinding(root string, rule ResolvedRule, cached EntryState) (string, string) {
+	status, reason, _, _ := verifyActiveBindingContext(context.Background(), root, rule, cached)
+	return status, reason
+}
+
+func verifyActiveBindingContext(ctx context.Context, root string, rule ResolvedRule, cached EntryState) (string, string, string, bool) {
 	if cached.RuleFingerprint != rule.RuleFingerprint {
-		return StatusStale, "rule, local override, or resolved path changed; re-run 'agent-repos links apply'"
+		return StatusStale, "rule, local override, or resolved path changed; re-run 'agent-repos links apply'", "", false
 	}
 	if cached.BoundRealPath == "" {
-		return StatusDrifted, "active link binding is missing its target path"
+		return StatusDrifted, "active link binding is missing its target path", "", false
 	}
-	if _, err := verifyExactGitRoot(cached.BoundRealPath); err != nil {
-		return StatusDrifted, fmt.Sprintf("bound target is unavailable: %v", err)
+	_, gitDir, err := verifyExactGitRootContext(ctx, cached.BoundRealPath)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return StatusActive, err.Error(), "", true
+		}
+		return StatusDrifted, fmt.Sprintf("bound target is unavailable: %v", err), "", false
 	}
 	if cached.BoundMount {
 		linkPath := filepath.Join(root, filepath.FromSlash(rule.Key))
 		insp, err := inspectMount(linkPath)
 		if err != nil {
-			return StatusDrifted, fmt.Sprintf("inspect directory link %s: %v", rule.Key, err)
+			return StatusDrifted, fmt.Sprintf("inspect directory link %s: %v", rule.Key, err), gitDir, false
 		}
 		if !insp.Exists {
-			return StatusDrifted, fmt.Sprintf("directory link %s is missing; re-run 'agent-repos links apply'", rule.Key)
+			return StatusDrifted, fmt.Sprintf("directory link %s is missing; re-run 'agent-repos links apply'", rule.Key), gitDir, false
 		}
 		if !insp.IsLink {
-			return StatusDrifted, fmt.Sprintf("workspace path %s is no longer a managed link", rule.Key)
+			return StatusDrifted, fmt.Sprintf("workspace path %s is no longer a managed link", rule.Key), gitDir, false
 		}
 		if insp.TargetBroken || !sameCanonicalPath(insp.RealTarget, cached.BoundRealPath) {
-			return StatusDrifted, fmt.Sprintf("directory link %s target drifted from bound repository", rule.Key)
+			return StatusDrifted, fmt.Sprintf("directory link %s target drifted from bound repository", rule.Key), gitDir, false
 		}
 	}
-	return StatusActive, ""
+	return StatusActive, "", gitDir, false
 }

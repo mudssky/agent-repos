@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -169,11 +170,16 @@ func validateLocalLinkSection(file, key string, value *yaml.Node, requireUntrack
 // LoadLocalLinkOverrides reads validated machine-local linkOverrides from the workspace's
 // untracked agent-repos.local.yaml. Returns nil when agent-repos.local.yaml does not exist.
 func LoadLocalLinkOverrides(root string) ([]LinkOverride, error) {
+	return LoadLocalLinkOverridesContext(context.Background(), root)
+}
+
+// LoadLocalLinkOverridesContext is the context-aware variant of LoadLocalLinkOverrides.
+func LoadLocalLinkOverridesContext(ctx context.Context, root string) ([]LinkOverride, error) {
 	file := filepath.Join(root, LocalName)
 	if !gitx.Exists(file) {
 		return nil, nil
 	}
-	doc, _, err := LocalConfig(root)
+	doc, _, err := readConfigFileContext(ctx, file, root, true)
 	if err != nil {
 		return nil, err
 	}

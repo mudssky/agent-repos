@@ -49,7 +49,7 @@ func RepoPriority(r workspace.Repository) int {
 	if r.IsLazyUncloned() {
 		return priorityLazy
 	}
-	if r.HasLinkProblem() || r.Conflicts > 0 || r.Operation != "" || (r.Ahead > 0 && r.Behind > 0) {
+	if r.HasInspectProblem() || r.HasLinkProblem() || r.Conflicts > 0 || r.Operation != "" || (r.Ahead > 0 && r.Behind > 0) {
 		return priorityBlocked
 	}
 	if r.Staged || r.Changes > 0 {

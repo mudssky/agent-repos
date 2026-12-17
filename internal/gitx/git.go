@@ -43,18 +43,36 @@ func Git(dir string, args ...string) (string, error) {
 
 // GitContext executes a git command in dir honoring ctx cancellation/deadlines.
 func GitContext(ctx context.Context, dir string, args ...string) (string, error) {
+	return runGitContext(ctx, false, dir, args...)
+}
+
+// GitRead executes a read-only git query in dir with GIT_OPTIONAL_LOCKS=0.
+func GitRead(dir string, args ...string) (string, error) {
+	return GitReadContext(context.Background(), dir, args...)
+}
+
+// GitReadContext executes a read-only git query in dir honoring ctx cancellation/deadlines
+// and setting GIT_OPTIONAL_LOCKS=0 so concurrent editors or index locks do not stall inspection.
+func GitReadContext(ctx context.Context, dir string, args ...string) (string, error) {
+	return runGitContext(ctx, true, dir, args...)
+}
+
+func runGitContext(ctx context.Context, readOnly bool, dir string, args ...string) (string, error) {
 	debugEnabled := diag.Enabled(slog.LevelDebug)
 	var started time.Time
 	if debugEnabled {
 		started = time.Now()
 	}
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--literal-pathspecs", "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false"}, args...)...)
+	fullArgs := append([]string{"--literal-pathspecs", "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false"}, args...)
+	cmd := exec.CommandContext(ctx, "git", fullArgs...)
 	cmd.Dir = dir
 	cmd.Env = CleanGitEnv()
-	if _, limited := ctx.Deadline(); limited {
+	if readOnly {
+		cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+	} else if _, limited := ctx.Deadline(); limited {
 		cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
-		cmd.WaitDelay = time.Second
 	}
+	ConfigureProcessGroup(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	b, err := cmd.Output()
@@ -70,7 +88,21 @@ func GitContext(ctx context.Context, dir string, args ...string) (string, error)
 		diag.Logger().LogAttrs(ctx, slog.LevelDebug, "git_command", attrs...)
 	}
 	if err != nil {
-		return "", fmt.Errorf("%s: git %s: %w %s", dir, args[0], err, strings.TrimSpace(stderr.String()))
+		subcmd := ""
+		if len(args) > 0 {
+			subcmd = args[0]
+		}
+		errMsg := strings.TrimSpace(stderr.String())
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if errMsg != "" {
+				return "", fmt.Errorf("%s: git %s: %w (%s)", dir, subcmd, ctxErr, errMsg)
+			}
+			return "", fmt.Errorf("%s: git %s: %w", dir, subcmd, ctxErr)
+		}
+		if errMsg != "" {
+			return "", fmt.Errorf("%s: git %s: %w %s", dir, subcmd, err, errMsg)
+		}
+		return "", fmt.Errorf("%s: git %s: %w", dir, subcmd, err)
 	}
 	return strings.TrimSuffix(string(b), "\n"), nil
 }
@@ -81,36 +113,95 @@ func NoMatch(err error) bool {
 	return errors.As(err, &exit) && exit.ExitCode() == 1
 }
 
-// Checkout verifies that dir is a Git worktree root.
-func Checkout(dir string) error {
-	top, err := Git(dir, "rev-parse", "--show-toplevel")
+// WorktreeIdentity holds canonical worktree root and git-dir paths resolved in a single rev-parse call.
+type WorktreeIdentity struct {
+	TopLevel string
+	GitDir   string
+	IsBare   bool
+}
+
+// InspectWorktreeContext verifies that dir is a non-bare Git worktree root and returns its
+// top-level and absolute git-dir paths in a single Git invocation.
+func InspectWorktreeContext(ctx context.Context, dir string) (WorktreeIdentity, error) {
+	out, err := GitReadContext(ctx, dir, "rev-parse", "--is-bare-repository", "--show-toplevel", "--absolute-git-dir")
 	if err != nil {
-		return err
+		if ctx.Err() == nil && strings.Contains(err.Error(), "must be run in a work tree") {
+			if bare, berr := GitReadContext(ctx, dir, "rev-parse", "--is-bare-repository"); berr == nil && strings.TrimSpace(bare) == "true" {
+				return WorktreeIdentity{IsBare: true}, fmt.Errorf("bare Git repository is not supported: %s", dir)
+			}
+		}
+		return WorktreeIdentity{}, err
 	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) < 3 {
+		return WorktreeIdentity{}, fmt.Errorf("%s: unexpected rev-parse output", dir)
+	}
+	isBare := strings.TrimSpace(lines[0]) == "true"
+	if isBare {
+		return WorktreeIdentity{IsBare: true}, fmt.Errorf("bare Git repository is not supported: %s", dir)
+	}
+	top := strings.TrimSpace(lines[1])
+	gitDir := strings.TrimSpace(lines[2])
 	actual, err := os.Stat(top)
 	if err != nil {
-		return err
+		return WorktreeIdentity{}, err
 	}
 	expected, err := os.Stat(dir)
 	if err != nil || !os.SameFile(actual, expected) {
-		return fmt.Errorf("%s is not a Git worktree root", dir)
+		return WorktreeIdentity{}, fmt.Errorf("%s is not a Git worktree root", dir)
 	}
-	return nil
+	return WorktreeIdentity{
+		TopLevel: top,
+		GitDir:   gitDir,
+		IsBare:   false,
+	}, nil
+}
+
+// Checkout verifies that dir is a Git worktree root.
+func Checkout(dir string) error {
+	return CheckoutContext(context.Background(), dir)
+}
+
+// CheckoutContext verifies that dir is a Git worktree root honoring ctx.
+func CheckoutContext(ctx context.Context, dir string) error {
+	_, err := InspectWorktreeContext(ctx, dir)
+	return err
 }
 
 // CheckOrigin verifies that dir is a Git worktree root and, when url is non-empty,
 // that remote.origin.url matches url (ignoring optional trailing .git).
 func CheckOrigin(dir, url string) error {
-	if err := Checkout(dir); err != nil {
-		return err
+	return CheckOriginContext(context.Background(), dir, url)
+}
+
+// CheckOriginContext verifies that dir is a Git worktree root and optional origin URL honoring ctx.
+func CheckOriginContext(ctx context.Context, dir, url string) error {
+	_, _, err := VerifyWorktreeAndOriginContext(ctx, dir, url)
+	return err
+}
+
+// VerifyWorktreeAndOriginContext checks worktree root identity and origin URL (reading origin once),
+// returning the resolved WorktreeIdentity and local remote.origin.url.
+func VerifyWorktreeAndOriginContext(ctx context.Context, dir, expectedURL string) (WorktreeIdentity, string, error) {
+	id, err := InspectWorktreeContext(ctx, dir)
+	if err != nil {
+		return WorktreeIdentity{}, "", err
 	}
-	if url != "" {
-		origin, err := Git(dir, "config", "--get", "remote.origin.url")
-		if err != nil || strings.TrimSuffix(origin, ".git") != strings.TrimSuffix(url, ".git") {
-			return fmt.Errorf("%s: origin differs from manifest; refusing to use this checkout", dir)
+	origin, err := GitReadContext(ctx, dir, "config", "--get", "remote.origin.url")
+	if err != nil {
+		if ctx.Err() != nil {
+			return id, "", err
 		}
+		if expectedURL != "" {
+			return id, "", fmt.Errorf("%s: origin differs from manifest; refusing to use this checkout", dir)
+		}
+		return id, "", nil
 	}
-	return nil
+	origin = strings.TrimSpace(origin)
+	if expectedURL != "" && strings.TrimSuffix(origin, ".git") != strings.TrimSuffix(expectedURL, ".git") {
+		return id, "", fmt.Errorf("%s: origin differs from manifest; refusing to use this checkout", dir)
+	}
+	return id, origin, nil
 }
 
 // AtomicWriteFile writes data to a temporary file in file's directory and renames it atomically.

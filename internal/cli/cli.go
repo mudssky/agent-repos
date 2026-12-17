@@ -56,6 +56,7 @@ func NewCommand() *cobra.Command {
 	var agent bool
 	var expectState []string
 	var concurrency int
+	var scanTimeout time.Duration
 	var execTimeout time.Duration
 	var failFast, stream, runRecursive, runList, runDryRun, configGlobal, listAbs bool
 	var relocateFrom []string
@@ -93,6 +94,7 @@ func NewCommand() *cobra.Command {
 	flags.Bool("plain", false, "disable the interactive menu and automatic checks")
 	flags.String("lang", "", "interface language: auto, zh-CN, en")
 	flags.IntVarP(&concurrency, "concurrency", "j", 0, "override worker concurrency limit (1-32; 0 uses safe tiered defaults)")
+	flags.DurationVar(&scanTimeout, "scan-timeout", config.DefaultScanTimeout, "per-repository Git scan timeout (e.g. 15s, 30s; 0 disables timeout)")
 	flags.BoolVar(&debugLog, "debug", false, "enable structured CLI diagnostic logs on stderr (or --log-file)")
 	flags.StringVar(&logFile, "log-file", "", "write structured CLI diagnostic logs to file (0600)")
 	cli.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
@@ -112,6 +114,9 @@ func NewCommand() *cobra.Command {
 		}
 		if _, err := gitx.ResolveConcurrency(concurrency, cmd.Flags().Changed("concurrency"), gitx.DefaultLocalConcurrency()); err != nil {
 			return err
+		}
+		if cmd.Flags().Changed("scan-timeout") && scanTimeout < 0 {
+			return fmt.Errorf("--scan-timeout: invalid duration %s (must be >= 0)", scanTimeout)
 		}
 		diag.Logger().Debug("cli_start",
 			slog.String("command", cmd.Name()),
@@ -397,58 +402,37 @@ func NewCommand() *cobra.Command {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		rf.IncludeExplicit = action == cli.Name() || action == viewList || action == "status" || action == treeAction
-		var w *workspace.Workspace
-		doInit := (action == "init" || initMissing) && !runDryRun
-		if doInit {
-			initOpts := workspace.InitOptions{IncludeLazy: includeLazy}
-			if action == "init" && len(selectors) > 0 {
-				pre, err := workspace.DiscoverManifestOnly(ctx, root, localLimit)
-				if err != nil {
-					return err
-				}
-				picked, err := pre.SelectReposWithExcludes(selectors, false)
-				if err != nil {
-					return err
-				}
-				targets := map[string]bool{}
-				for _, r := range picked {
-					targets[r.Path] = true
-				}
-				initOpts.Targets = targets
-			}
-			w, err = workspace.DiscoverWithOptions(ctx, root, true, initOpts, localLimit)
-		} else if action == "catalog" || ((action == "list" || action == "workspace" || action == "search" || action == "run") && !rf.RequiresInspect() && rf.Remote == "") {
-			// Manifest-only discovery skips per-repo Git status calls for instant catalog/list output.
-			w, err = workspace.DiscoverManifestOnly(ctx, root, localLimit)
-			if err == nil && (rf.RequiresInspect() || rf.Remote != "") {
-				cand, perr := w.PreFilterStatic(selectors, rf)
-				if perr != nil {
-					return perr
-				}
-				targets := make(map[string]bool, len(cand))
-				for _, r := range cand {
-					targets[r.Path] = true
-				}
-				err = w.InspectPaths(ctx, root, targets, localLimit)
-			}
-		} else if !locked && action != cli.Name() && action != "menu" && action != "run" && (len(selectors) > 0 || rf.Tag != "" || rf.Kind != "") {
-			// Deferred inspection: resolve static selectors/tags/kinds first, then inspect only matched repos.
-			w, err = workspace.DiscoverManifestOnly(ctx, root, localLimit)
-			if err == nil {
-				cand, perr := w.PreFilterStatic(selectors, rf)
-				if perr != nil {
-					return perr
-				}
-				targets := make(map[string]bool, len(cand))
-				for _, r := range cand {
-					targets[r.Path] = true
-				}
-				err = w.InspectPaths(ctx, root, targets, localLimit)
-			}
-		} else {
-			w, err = workspace.DiscoverWithConcurrency(ctx, root, false, localLimit)
+		effectiveScanTimeout, resolvedSettings, err := resolveEffectiveScanTimeout(root, scanTimeout, cmd.Flags().Changed("scan-timeout"))
+		if err != nil {
+			return err
 		}
+		plainMode, _ := cmd.Flags().GetBool("plain")
+		if action == menuAction && !asJSON {
+			return ui.MenuAsync(cmd, root, verbose, noFetch, workspace.DiscoverConfig{
+				Concurrency: localLimit,
+				Timeout:     effectiveScanTimeout,
+			})
+		}
+		scanProg := ui.NewScanProgress(ui.ScanProgressOptions{
+			Enabled: !plainMode && !asJSON && !debugLog && !noProgress,
+			Writer:  cmd.ErrOrStderr(),
+		})
+		defer scanProg.Finish()
+
+		rf.IncludeExplicit = action == cli.Name() || action == viewList || action == "status" || action == treeAction
+		w, err := discoverForCLI(ctx, root, cliDiscoverRequest{
+			action:      action,
+			rootAction:  cli.Name(),
+			selectors:   selectors,
+			rf:          rf,
+			doInit:      (action == "init" || initMissing) && !runDryRun,
+			includeLazy: includeLazy,
+			locked:      locked,
+			localLimit:  localLimit,
+			scanTimeout: effectiveScanTimeout,
+			observer:    scanProg.Observer(),
+		})
+		scanProg.Finish()
 		if err != nil {
 			return err
 		}
@@ -524,6 +508,9 @@ func NewCommand() *cobra.Command {
 			repos = []workspace.Repository{}
 		}
 		if runDryRun && (action == "sync" || action == "commit" || action == "push") {
+			if err := workspace.CheckOperationalScanHealth(repos); err != nil {
+				return err
+			}
 			whole := workspace.IsWholeWorkspace(selectors, rf)
 			scope := &workspace.Workspace{Repos: repos}
 			if whole {
@@ -595,6 +582,9 @@ func NewCommand() *cobra.Command {
 			return nil
 		}
 		if action == "exec" {
+			if err := workspace.CheckOperationalScanHealth(repos); err != nil {
+				return err
+			}
 			if err := workspace.CheckOperationalLinkHealth(repos); err != nil {
 				return err
 			}
@@ -644,6 +634,9 @@ func NewCommand() *cobra.Command {
 			return nil
 		}
 		if action == "search" {
+			if err := workspace.CheckOperationalScanHealth(repos); err != nil {
+				return err
+			}
 			if err := workspace.CheckOperationalLinkHealth(repos); err != nil {
 				return err
 			}
@@ -729,6 +722,9 @@ func NewCommand() *cobra.Command {
 		}
 		var execReport *workspace.ExecutionReport
 		if action == "auto" || action == "commit" || action == "push" || (action == "sync" && !locked) {
+			if err := workspace.CheckOperationalScanHealth(repos); err != nil {
+				return err
+			}
 			if err := workspace.CheckOperationalLinkHealth(repos); err != nil {
 				return err
 			}
@@ -798,7 +794,6 @@ func NewCommand() *cobra.Command {
 				return err
 			}
 		}
-		plainMode, _ := cmd.Flags().GetBool("plain")
 		normSort, sortErr := ui.ValidateSort(sortOrder)
 		if sortErr != nil {
 			return sortErr
@@ -810,13 +805,16 @@ func NewCommand() *cobra.Command {
 			ShowHint:      action == cli.Name(),
 			ExplicitScope: len(selectors) > 0 || rf.HasDynamic(),
 		}
-		if cfg, cfgErr := config.Settings(root); cfgErr == nil {
-			dispOpts.Columns = cfg["ui.columns"]
-			dispOpts.Icons = cfg["ui.icons"]
-			dispOpts.Theme = cfg["ui.theme"]
+		if resolvedSettings != nil {
+			dispOpts.Columns = resolvedSettings.Value("ui.columns")
+			dispOpts.Icons = resolvedSettings.Value("ui.icons")
+			dispOpts.Theme = resolvedSettings.Value("ui.theme")
 		}
 		if action == cli.Name() && !asJSON {
-			return ui.OverviewWithOptions(l, out, w, verbose, dispOpts)
+			if err := ui.OverviewWithOptions(l, out, w, verbose, dispOpts); err != nil {
+				return err
+			}
+			return workspace.CheckOperationalScanHealth(w.Repos)
 		}
 		if action == "menu" && !asJSON {
 			opW := *w
@@ -824,6 +822,9 @@ func NewCommand() *cobra.Command {
 			return ui.Menu(cmd, root, &opW, verbose, noFetch)
 		}
 		if action == "plan" {
+			if err := workspace.CheckOperationalScanHealth(repos); err != nil {
+				return err
+			}
 			whole := workspace.IsWholeWorkspace(selectors, rf)
 			scope := &workspace.Workspace{Repos: repos}
 			if whole {
@@ -875,15 +876,24 @@ func NewCommand() *cobra.Command {
 			return encoder.Encode(map[string]any{"folders": folders, "settings": map[string]bool{"git.autoRepositoryDetection": false, "git.detectSubmodules": false}})
 		}
 		if asJSON {
-			return encoder.Encode(repos)
+			if err := encoder.Encode(repos); err != nil {
+				return err
+			}
+			return wrapReadOnlyScanError(repos, true)
 		}
 		if resolve {
 			fmt.Fprintln(out, l.T("display.resolutions_staged"))
 		}
 		if action == "prompt" {
+			if err := workspace.CheckOperationalScanHealth(repos); err != nil {
+				return err
+			}
 			return ui.Handoff(l, out, root, repos, d.Note)
 		}
-		return ui.DisplayWithOptions(l, out, repos, action == "tree", verbose, dispOpts)
+		if err := ui.DisplayWithOptions(l, out, repos, action == "tree", verbose, dispOpts); err != nil {
+			return err
+		}
+		return wrapReadOnlyScanError(repos, false)
 	}
 	cli.RunE = run
 	aliases := map[string][]string{

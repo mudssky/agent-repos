@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -19,6 +21,8 @@ import (
 
 	"github.com/mudssky/agent-repos/internal/gitx"
 )
+
+var validatedBranchCache sync.Map
 
 const (
 	// ManifestName is the primary shared workspace manifest filename.
@@ -758,6 +762,12 @@ func CheckPath(dir, rel string) error {
 
 // Submodules parses direct submodule entries from dir/.gitmodules (and local Git overrides).
 func Submodules(dir string) (map[string]Child, error) {
+	return SubmodulesContext(context.Background(), dir)
+}
+
+// SubmodulesContext parses direct submodule entries from dir/.gitmodules and local Git
+// overrides using batched read-only Git queries honoring ctx.
+func SubmodulesContext(ctx context.Context, dir string) (map[string]Child, error) {
 	result := map[string]Child{}
 	file := filepath.Join(dir, ".gitmodules")
 	if !gitx.Exists(file) {
@@ -766,15 +776,47 @@ func Submodules(dir string) (map[string]Child, error) {
 	if stat, err := os.Lstat(file); err != nil || !stat.Mode().IsRegular() {
 		return nil, fmt.Errorf("invalid %s", file)
 	}
-	data, err := gitx.Git(dir, "config", "-z", "--file", ".gitmodules", "--get-regexp", `^submodule\..*\.(path|branch|update)$`)
+	data, err := gitx.GitReadContext(ctx, dir, "config", "-z", "--file", ".gitmodules", "--get-regexp", `^submodule\..*\.(path|branch|update)$`)
 	if gitx.NoMatch(err) {
 		return result, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	byName, err := parseSubmoduleConfigRecords(dir, data)
+	if err != nil {
+		return nil, err
+	}
+	localUpdates, localBranches, err := loadLocalSubmoduleOverrides(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	for key, c := range byName {
+		if c.Path == "" {
+			return nil, fmt.Errorf("%s: missing path", key)
+		}
+		if _, ok := result[c.Path]; ok {
+			return nil, fmt.Errorf("duplicate submodule %q", c.Path)
+		}
+		if override, ok := localUpdates[key]; ok {
+			c.Skip = override == "none"
+		}
+		if !c.Skip {
+			if branch, ok := localBranches[key]; ok {
+				c.Branch = branch
+			}
+		}
+		result[c.Path] = c
+	}
+	return result, nil
+}
+
+func parseSubmoduleConfigRecords(dir, data string) (map[string]Child, error) {
 	byName := map[string]Child{}
 	for record := range strings.SplitSeq(strings.TrimSuffix(data, "\x00"), "\x00") {
+		if record == "" {
+			continue
+		}
 		key, value, ok := strings.Cut(record, "\n")
 		if !ok {
 			return nil, fmt.Errorf("invalid .gitmodules entry in %s", dir)
@@ -793,34 +835,51 @@ func Submodules(dir string) (map[string]Child, error) {
 		}
 		byName[name] = c
 	}
-	for key, c := range byName {
-		if c.Path == "" {
-			return nil, fmt.Errorf("%s: missing path", key)
-		}
-		if _, ok := result[c.Path]; ok {
-			return nil, fmt.Errorf("duplicate submodule %q", c.Path)
-		}
-		override, err := gitx.Git(dir, "config", "--local", "--get", key+".update")
-		if err == nil {
-			c.Skip = override == "none"
-		} else if !gitx.NoMatch(err) {
-			return nil, err
-		}
-		if !c.Skip {
-			if branch, err := gitx.Git(dir, "config", "--local", "--get", key+".branch"); err == nil {
-				c.Branch = branch
-			} else if !gitx.NoMatch(err) {
-				return nil, err
-			}
-		}
-		result[c.Path] = c
+	return byName, nil
+}
+
+func loadLocalSubmoduleOverrides(ctx context.Context, dir string) (map[string]string, map[string]string, error) {
+	updates := map[string]string{}
+	branches := map[string]string{}
+	data, err := gitx.GitReadContext(ctx, dir, "config", "--local", "-z", "--get-regexp", `^submodule\..*\.(branch|update)$`)
+	if gitx.NoMatch(err) {
+		return updates, branches, nil
 	}
-	return result, nil
+	if err != nil {
+		return nil, nil, err
+	}
+	for record := range strings.SplitSeq(strings.TrimSuffix(data, "\x00"), "\x00") {
+		if record == "" {
+			continue
+		}
+		key, value, ok := strings.Cut(record, "\n")
+		if !ok {
+			continue
+		}
+		i := strings.LastIndexByte(key, '.')
+		if i <= 0 {
+			continue
+		}
+		name, attr := key[:i], key[i+1:]
+		switch attr {
+		case "update":
+			updates[name] = value
+		case "branch":
+			branches[name] = value
+		}
+	}
+	return updates, branches, nil
 }
 
 // Children combines .gitmodules, agent-repos.yaml declarations, and discover patterns into a deterministically ordered list.
 func (m Manifest) Children(dir string) ([]Child, error) {
-	subs, err := Submodules(dir)
+	return m.ChildrenContext(context.Background(), dir)
+}
+
+// ChildrenContext combines .gitmodules, agent-repos.yaml declarations, and discover patterns
+// into a deterministically ordered list honoring ctx.
+func (m Manifest) ChildrenContext(ctx context.Context, dir string) ([]Child, error) {
+	subs, err := SubmodulesContext(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -828,49 +887,11 @@ func (m Manifest) Children(dir string) ([]Child, error) {
 		if _, ok := subs[rel]; ok {
 			return nil, fmt.Errorf("%q already belongs to .gitmodules; remove its %s entry", rel, ManifestName)
 		}
-		url := decl.URL
-		remoteAlias := ""
-		if url != "" && (decl.Remote != "" || decl.Repo != "") {
-			return nil, fmt.Errorf("%s: use url or remote/repo, not both", rel)
+		child, err := m.resolveDeclaredChild(rel, decl)
+		if err != nil {
+			return nil, err
 		}
-		if url == "" {
-			alias := decl.Remote
-			if alias == "" {
-				alias = m.Defaults.Remote
-			}
-			base := strings.TrimRight(m.Remotes[alias], "/")
-			if base == "" {
-				return nil, fmt.Errorf("%s: unknown remote %q", rel, alias)
-			}
-			name := decl.Repo
-			if name == "" {
-				name = path.Base(rel)
-			}
-			if !filepath.IsLocal(name) || path.Clean(name) != name || strings.Contains(name, "\\") {
-				return nil, fmt.Errorf("%s: invalid repo name", rel)
-			}
-			url = base + "/" + strings.TrimSuffix(name, ".git") + ".git"
-			remoteAlias = alias
-		} else {
-			remoteAlias = m.MatchRemoteAlias(url)
-		}
-		branch := decl.Branch
-		if branch == "" {
-			branch = m.Defaults.Branch
-		}
-		isLazy := m.IsLazyPath(rel)
-		if decl.Lazy != nil {
-			isLazy = *decl.Lazy
-		}
-		subs[rel] = Child{
-			Path:   rel,
-			Branch: branch,
-			URL:    url,
-			Remote: remoteAlias,
-			Desc:   strings.TrimSpace(decl.Desc),
-			Tags:   MergeTags(decl.Tags),
-			Lazy:   isLazy,
-		}
+		subs[rel] = child
 	}
 	if len(m.Discover) > 0 {
 		existing := make(map[string]bool, len(subs))
@@ -885,8 +906,57 @@ func (m Manifest) Children(dir string) ([]Child, error) {
 			subs[c.Path] = c
 		}
 	}
+	return validateAndSortChildren(ctx, dir, subs)
+}
+
+func (m Manifest) resolveDeclaredChild(rel string, decl Declaration) (Child, error) {
+	url := decl.URL
+	var remoteAlias string
+	if url != "" && (decl.Remote != "" || decl.Repo != "") {
+		return Child{}, fmt.Errorf("%s: use url or remote/repo, not both", rel)
+	}
+	if url == "" {
+		alias := decl.Remote
+		if alias == "" {
+			alias = m.Defaults.Remote
+		}
+		base := strings.TrimRight(m.Remotes[alias], "/")
+		if base == "" {
+			return Child{}, fmt.Errorf("%s: unknown remote %q", rel, alias)
+		}
+		name := decl.Repo
+		if name == "" {
+			name = path.Base(rel)
+		}
+		if !filepath.IsLocal(name) || path.Clean(name) != name || strings.Contains(name, "\\") {
+			return Child{}, fmt.Errorf("%s: invalid repo name", rel)
+		}
+		url = base + "/" + strings.TrimSuffix(name, ".git") + ".git"
+		remoteAlias = alias
+	} else {
+		remoteAlias = m.MatchRemoteAlias(url)
+	}
+	branch := decl.Branch
+	if branch == "" {
+		branch = m.Defaults.Branch
+	}
+	isLazy := m.IsLazyPath(rel)
+	if decl.Lazy != nil {
+		isLazy = *decl.Lazy
+	}
+	return Child{
+		Path:   rel,
+		Branch: branch,
+		URL:    url,
+		Remote: remoteAlias,
+		Desc:   strings.TrimSpace(decl.Desc),
+		Tags:   MergeTags(decl.Tags),
+		Lazy:   isLazy,
+	}, nil
+}
+
+func validateAndSortChildren(ctx context.Context, dir string, subs map[string]Child) ([]Child, error) {
 	list := make([]Child, 0, len(subs))
-	validatedBranches := map[string]bool{}
 	for _, c := range subs {
 		if c.Skip {
 			list = append(list, c)
@@ -904,16 +974,33 @@ func (m Manifest) Children(dir string) ([]Child, error) {
 		if c.Branch == "." && c.Module == "" {
 			return nil, fmt.Errorf("%s: branch=. requires a submodule", c.Path)
 		}
-		if c.Branch != "" && c.Branch != "." && !validatedBranches[c.Branch] {
-			if validated, err := gitx.Git(dir, "check-ref-format", "--branch", c.Branch); err != nil || validated != c.Branch {
-				return nil, fmt.Errorf("%s: invalid branch %q", c.Path, c.Branch)
+		if c.Branch != "" && c.Branch != "." {
+			if err := validateBranchName(ctx, dir, c.Path, c.Branch); err != nil {
+				return nil, err
 			}
-			validatedBranches[c.Branch] = true
 		}
 		list = append(list, c)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Path < list[j].Path })
 	return list, nil
+}
+
+func validateBranchName(ctx context.Context, dir, repoPath, branch string) error {
+	if _, ok := validatedBranchCache.Load(branch); ok {
+		return nil
+	}
+	validated, err := gitx.GitReadContext(ctx, dir, "check-ref-format", "--branch", branch)
+	if err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		return fmt.Errorf("%s: invalid branch %q", repoPath, branch)
+	}
+	if validated != branch {
+		return fmt.Errorf("%s: invalid branch %q", repoPath, branch)
+	}
+	validatedBranchCache.Store(branch, struct{}{})
+	return nil
 }
 
 // FindMappingNode returns the value node for key in a YAML mapping, or nil if absent.

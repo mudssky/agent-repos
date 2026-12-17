@@ -276,7 +276,7 @@ func RunDoctor(ctx context.Context, root string, localLimit int) DoctorReport {
 				}
 			}
 			// Check runtime repository links when linkTemplates or local overrides/bindings exist.
-			if lrep, lerr := links.Doctor(root, nil, links.DefaultRuntimeEnv()); lerr != nil {
+			if lrep, lerr := links.DoctorContext(ctx, root, nil, links.DefaultRuntimeEnv()); lerr != nil {
 				rep.add(DoctorCheck{
 					Category: "links", Status: "error", Path: ".",
 					Summary: lerr.Error(),

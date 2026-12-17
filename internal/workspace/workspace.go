@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/links"
 	"github.com/mudssky/agent-repos/internal/manifest"
@@ -32,6 +30,10 @@ type Repository struct {
 	LinkStatus         string   `json:"linkStatus,omitempty"`
 	LinkError          string   `json:"linkError,omitempty"`
 	LinkMounted        bool     `json:"linkMounted,omitempty"`
+	InspectStatus      string   `json:"inspectStatus,omitempty"`
+	InspectError       string   `json:"inspectError,omitempty"`
+	InspectStep        string   `json:"inspectStep,omitempty"`
+	InspectDurationMs  int64    `json:"inspectDurationMs,omitempty"`
 	Branch             string   `json:"branch,omitempty"`
 	Head               string   `json:"head,omitempty"`
 	Upstream           string   `json:"upstream,omitempty"`
@@ -53,10 +55,18 @@ type Repository struct {
 	untracked          []string
 	parent, rel, index string
 	parentDir          string
+	pin                string
+	preverifiedGitDir  string
+	legacyLink         bool
+	inspectDuration    time.Duration
 	inspected          bool
 }
 
-const kindLinked = "linked"
+const (
+	kindLinked     = "linked"
+	kindSubmodule  = "submodule"
+	branchDetached = "(detached)"
+)
 
 // IsLazyUncloned reports whether r is a lazy/archive repository that has not been cloned locally.
 func (r Repository) IsLazyUncloned() bool {
@@ -148,12 +158,15 @@ func applyManifestMetadata(r *Repository, m manifest.Manifest) {
 	}
 }
 
-// DiscoverConfig controls workspace discovery behavior including initialization and deferred Git inspection.
+// DiscoverConfig controls workspace discovery behavior including initialization, timeouts,
+// progress callbacks, and deferred Git inspection.
 type DiscoverConfig struct {
 	Init        bool
 	InitOpts    InitOptions
 	SkipInspect bool
 	Concurrency int
+	Timeout     time.Duration
+	Observer    ScanObserver
 }
 
 // Workspace holds the discovered repositories, resolved group patterns, and skipped submodule paths.
@@ -177,87 +190,188 @@ func Names(files []string) string {
 
 // Inspect reads Git status, staged entries, conflicts, and in-progress operations for r.
 func (r *Repository) Inspect() error {
-	if err := gitx.CheckOrigin(r.Dir, r.URL); err != nil {
-		return err
+	return r.InspectContext(context.Background())
+}
+
+// InspectContext reads Git status, staged entries, conflicts, and in-progress operations for r
+// while honoring ctx cancellation and deadlines.
+func (r *Repository) InspectContext(ctx context.Context) error {
+	return r.inspectWithSteps(ctx, nil)
+}
+
+func (r *Repository) inspectIdentityAndOrigin(ctx context.Context, notify func(string)) (string, error) {
+	if r.preverifiedGitDir != "" {
+		notify("origin")
+		if err := r.readOrVerifyOrigin(ctx); err != nil {
+			return "", err
+		}
+		return r.preverifiedGitDir, nil
 	}
+	notify("identity")
+	id, err := gitx.InspectWorktreeContext(ctx, r.Dir)
+	if err != nil {
+		return "", err
+	}
+	notify("origin")
+	if err := r.readOrVerifyOrigin(ctx); err != nil {
+		return "", err
+	}
+	return id.GitDir, nil
+}
+
+func (r *Repository) readOrVerifyOrigin(ctx context.Context) error {
+	origin, err := gitx.GitReadContext(ctx, r.Dir, "config", "--get", "remote.origin.url")
+	if err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		if r.URL != "" {
+			return fmt.Errorf("%s: origin differs from manifest; refusing to use this checkout", r.Dir)
+		}
+		return nil
+	}
+	origin = strings.TrimSpace(origin)
+	if r.URL != "" && strings.TrimSuffix(origin, ".git") != strings.TrimSuffix(r.URL, ".git") {
+		return fmt.Errorf("%s: origin differs from manifest; refusing to use this checkout", r.Dir)
+	}
+	r.originURL = origin
 	if r.URL != "" {
 		r.originURL = r.URL
-	} else if origin, err := gitx.Git(r.Dir, "config", "--get", "remote.origin.url"); err == nil {
-		r.originURL = strings.TrimSpace(origin)
 	}
-	data, err := gitx.Git(r.Dir, "status", "--branch", "--ahead-behind", "--porcelain=v2", "--ignore-submodules=all", "-unormal", "-z")
+	return nil
+}
+
+func (r *Repository) inspectWithSteps(ctx context.Context, onStep func(string)) error {
+	notify := func(step string) {
+		if onStep != nil {
+			onStep(step)
+		}
+	}
+
+	gitDir, err := r.inspectIdentityAndOrigin(ctx, notify)
 	if err != nil {
 		return err
 	}
-	if data != "" {
-		records := strings.Split(strings.TrimSuffix(data, "\x00"), "\x00")
-		for i := 0; i < len(records); i++ {
-			line := records[i]
-			switch {
-			case strings.HasPrefix(line, "# branch.head "):
-				r.Branch = strings.TrimPrefix(line, "# branch.head ")
-			case strings.HasPrefix(line, "# branch.oid "):
-				r.Head = strings.TrimPrefix(line, "# branch.oid ")
-			case strings.HasPrefix(line, "# branch.upstream "):
-				r.Upstream = strings.TrimPrefix(line, "# branch.upstream ")
-			case strings.HasPrefix(line, "# branch.ab "):
-				if _, err := fmt.Sscanf(line, "# branch.ab +%d -%d", &r.Ahead, &r.Behind); err != nil {
-					return err
-				}
-			case strings.HasPrefix(line, "u "):
-				// Count below, including unmerged gitlinks hidden by status.
-			case strings.HasPrefix(line, "1 "):
-				r.Changes++
-				if parts := strings.SplitN(line, " ", 9); len(parts) == 9 && len(parts[1]) == 2 && parts[1][1] != '.' {
-					r.unstaged = append(r.unstaged, parts[8])
-				}
-			case strings.HasPrefix(line, "2 "):
-				r.Changes++
-				if parts := strings.SplitN(line, " ", 10); len(parts) == 10 && len(parts[1]) == 2 && parts[1][1] != '.' {
-					r.unstaged = append(r.unstaged, parts[9])
-				}
-				// Porcelain v2 -z follows rename/copy entries with a NUL-terminated origPath.
-				i++
-			case strings.HasPrefix(line, "? "):
-				r.Changes++
-				r.untracked = append(r.untracked, strings.TrimPrefix(line, "? "))
-			case line != "" && !strings.HasPrefix(line, "#"):
-				r.Changes++
-			}
-		}
-	}
-	// A changed gitlink is not a file edit. A staged pointer still blocks sync.
-	staged, err := gitx.Git(r.Dir, "diff", "--cached", "--raw", "--no-abbrev", "-z", "--no-renames", "--ignore-submodules=none")
+
+	notify("status")
+	data, err := gitx.GitReadContext(ctx, r.Dir, "status", "--branch", "--ahead-behind", "--porcelain=v2", "--ignore-submodules=dirty", "-unormal", "-z")
 	if err != nil {
 		return err
 	}
-	if staged != "" {
-		r.index = staged
-		fields := strings.Split(strings.TrimSuffix(staged, "\x00"), "\x00")
-		if len(fields)%2 != 0 {
-			return errors.New("invalid Git index output")
+	hasStagedOrConflict, err := r.parsePorcelainStatus(data)
+	if err != nil {
+		return err
+	}
+
+	// Only query cached raw diff when status reported staged or unmerged entries.
+	// With --ignore-submodules=dirty, staged and conflicted gitlinks also appear in status,
+	// so skipping diff --cached on clean indices preserves exact r.index / fingerprint semantics.
+	if hasStagedOrConflict {
+		notify("diff")
+		if err := r.inspectCachedIndex(ctx); err != nil {
+			return err
 		}
-		for i := 1; i < len(fields); i += 2 {
-			if strings.HasSuffix(fields[i-1], " U") {
-				r.ConflictFiles = append(r.ConflictFiles, fields[i])
-			} else {
-				r.StagedFiles = append(r.StagedFiles, fields[i])
-			}
-		}
+	} else {
+		r.index = ""
+		r.StagedFiles = nil
+		r.ConflictFiles = nil
 	}
 	r.Staged = len(r.StagedFiles) > 0
 	r.Conflicts = len(r.ConflictFiles)
-	dir, err := gitx.Git(r.Dir, "rev-parse", "--absolute-git-dir")
-	if err != nil {
-		return err
-	}
 	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"} {
-		if gitx.Exists(filepath.Join(dir, name)) {
+		if gitx.Exists(filepath.Join(gitDir, name)) {
 			r.Operation = name
 			break
 		}
 	}
 	r.inspected = true
+	return nil
+}
+
+func (r *Repository) parsePorcelainStatus(data string) (bool, error) {
+	if data == "" {
+		return false, nil
+	}
+	hasStagedOrConflict := false
+	records := strings.Split(strings.TrimSuffix(data, "\x00"), "\x00")
+	for i := 0; i < len(records); i++ {
+		line := records[i]
+		switch {
+		case strings.HasPrefix(line, "# branch.head "):
+			r.Branch = strings.TrimPrefix(line, "# branch.head ")
+		case strings.HasPrefix(line, "# branch.oid "):
+			r.Head = strings.TrimPrefix(line, "# branch.oid ")
+		case strings.HasPrefix(line, "# branch.upstream "):
+			r.Upstream = strings.TrimPrefix(line, "# branch.upstream ")
+		case strings.HasPrefix(line, "# branch.ab "):
+			if _, err := fmt.Sscanf(line, "# branch.ab +%d -%d", &r.Ahead, &r.Behind); err != nil {
+				return false, err
+			}
+		case strings.HasPrefix(line, "u "):
+			hasStagedOrConflict = true
+		case strings.HasPrefix(line, "1 "):
+			if parseTrackedStatusEntry(r, line, 9, 8) {
+				hasStagedOrConflict = true
+			}
+		case strings.HasPrefix(line, "2 "):
+			if parseTrackedStatusEntry(r, line, 10, 9) {
+				hasStagedOrConflict = true
+			}
+			// Porcelain v2 -z follows rename/copy entries with a NUL-terminated origPath.
+			i++
+		case strings.HasPrefix(line, "? "):
+			r.Changes++
+			r.untracked = append(r.untracked, strings.TrimPrefix(line, "? "))
+		case line != "" && !strings.HasPrefix(line, "#"):
+			r.Changes++
+		}
+	}
+	return hasStagedOrConflict, nil
+}
+
+func parseTrackedStatusEntry(r *Repository, line string, fieldsN, pathIdx int) bool {
+	parts := strings.SplitN(line, " ", fieldsN)
+	if len(parts) != fieldsN || len(parts[1]) != 2 {
+		r.Changes++
+		return false
+	}
+	x, y := parts[1][0], parts[1][1]
+	staged := x != '.'
+	// A changed gitlink in the working tree is not a file edit; only a staged pointer blocks sync.
+	if !staged && isUnstagedGitlinkEntry(parts[2], parts[4]) {
+		return false
+	}
+	r.Changes++
+	if y != '.' {
+		r.unstaged = append(r.unstaged, parts[pathIdx])
+	}
+	return staged
+}
+
+func isUnstagedGitlinkEntry(subField, indexMode string) bool {
+	return indexMode == "160000" || strings.HasPrefix(subField, "S")
+}
+
+func (r *Repository) inspectCachedIndex(ctx context.Context) error {
+	staged, err := gitx.GitReadContext(ctx, r.Dir, "diff", "--cached", "--raw", "--no-abbrev", "-z", "--no-renames", "--ignore-submodules=none")
+	if err != nil {
+		return err
+	}
+	if staged == "" {
+		return nil
+	}
+	r.index = staged
+	fields := strings.Split(strings.TrimSuffix(staged, "\x00"), "\x00")
+	if len(fields)%2 != 0 {
+		return errors.New("invalid Git index output")
+	}
+	for i := 1; i < len(fields); i += 2 {
+		if strings.HasSuffix(fields[i-1], " U") {
+			r.ConflictFiles = append(r.ConflictFiles, fields[i])
+		} else {
+			r.StagedFiles = append(r.StagedFiles, fields[i])
+		}
+	}
 	return nil
 }
 
@@ -278,7 +392,12 @@ func ResolveRootWithOptions(dir string, explicit, top bool) (string, error) {
 	return ResolveBoundedRoot(dir, explicit, top, false)
 }
 
-func resolveUnboundedRoot(dir string, explicit, top bool) (string, error) {
+// ResolveRootWithContext is the context-aware variant of ResolveRootWithOptions.
+func ResolveRootWithContext(ctx context.Context, dir string, explicit, top bool) (string, error) {
+	return resolveBoundedRootContext(ctx, dir, explicit, top, false)
+}
+
+func resolveUnboundedRootContext(ctx context.Context, dir string, explicit, top bool) (string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
@@ -310,7 +429,7 @@ func resolveUnboundedRoot(dir string, explicit, top bool) (string, error) {
 			if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 				continue
 			}
-			if workspaceOwnsPath(cand, filepath.ToSlash(rel)) {
+			if workspaceOwnsPathContext(ctx, cand, filepath.ToSlash(rel)) {
 				return cand, nil
 			}
 		}
@@ -318,7 +437,7 @@ func resolveUnboundedRoot(dir string, explicit, top bool) (string, error) {
 	}
 	// Default (pnpm-style): if the innermost Git root itself manages children
 	// (repos, discover, or .gitmodules), stay inside this workspace boundary.
-	if isManagingWorkspace(gitRoots[0]) {
+	if isManagingWorkspaceContext(ctx, gitRoots[0]) {
 		return gitRoots[0], nil
 	}
 	// Otherwise walk from nearest enclosing parent upward to find the nearest managing workspace.
@@ -328,19 +447,19 @@ func resolveUnboundedRoot(dir string, explicit, top bool) (string, error) {
 		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 			continue
 		}
-		if workspaceOwnsPath(cand, filepath.ToSlash(rel)) {
+		if workspaceOwnsPathContext(ctx, cand, filepath.ToSlash(rel)) {
 			return cand, nil
 		}
 	}
 	return gitRoots[0], nil
 }
 
-// isManagingWorkspace reports whether root declares child repositories (via manifest
+// isManagingWorkspaceContext reports whether root declares child repositories (via manifest
 // repos/discover or .gitmodules). Leaf repositories carrying only metadata (desc/tags)
 // in .agent-repos.yaml return false so commands inside them still resolve to their parent.
-func isManagingWorkspace(root string) bool {
+func isManagingWorkspaceContext(ctx context.Context, root string) bool {
 	if gitx.Exists(filepath.Join(root, ".gitmodules")) {
-		if subs, err := manifest.Submodules(root); err == nil && len(subs) > 0 {
+		if subs, err := manifest.SubmodulesContext(ctx, root); err == nil && len(subs) > 0 {
 			return true
 		}
 	}
@@ -354,7 +473,7 @@ func isManagingWorkspace(root string) bool {
 	return len(m.Repos) > 0 || len(m.Discover) > 0
 }
 
-func workspaceOwnsPath(root, relSlash string) bool {
+func workspaceOwnsPathContext(ctx context.Context, root, relSlash string) bool {
 	if manifest.ResolvePath(root) == "" && !gitx.Exists(filepath.Join(root, ".gitmodules")) {
 		return false
 	}
@@ -362,7 +481,7 @@ func workspaceOwnsPath(root, relSlash string) bool {
 	if err != nil {
 		return false
 	}
-	children, err := m.Children(root)
+	children, err := m.ChildrenContext(ctx, root)
 	if err != nil {
 		return false
 	}
@@ -410,6 +529,9 @@ func DiscoverManifestOnly(ctx context.Context, root string, limit int) (*Workspa
 
 // DiscoverWithConfig scans the workspace rooted at root according to cfg.
 func DiscoverWithConfig(ctx context.Context, root string, cfg DiscoverConfig) (*Workspace, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	v, err := view.Open(root)
 	if err != nil {
 		return nil, err
@@ -418,23 +540,29 @@ func DiscoverWithConfig(ctx context.Context, root string, cfg DiscoverConfig) (*
 		return discoverView(ctx, v, cfg)
 	}
 	w := &Workspace{Groups: map[string][]string{}}
-	limit := cfg.Concurrency
-	if limit <= 0 {
-		limit = gitx.DefaultLocalConcurrency()
-	}
-	if cfg.Init || limit <= 1 {
-		if err := ctx.Err(); err != nil {
+	if !cfg.Init {
+		if err := w.discoverTwoPhase(ctx, root, cfg); err != nil {
 			return w, err
 		}
-		err = w.visit(Repository{Path: ".", Kind: "root", Dir: root}, cfg.Init, cfg.InitOpts, cfg.SkipInspect, 0)
-	} else {
-		err = w.discoverConcurrent(ctx, root, cfg.SkipInspect, limit)
+		return w, nil
 	}
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return w, err
 	}
-	if err := w.appendLocalLinks(root, cfg.SkipInspect); err != nil {
+	if err := w.visit(ctx, Repository{Path: ".", Kind: "root", Dir: root}, cfg.Init, cfg.InitOpts, cfg.SkipInspect, 0); err != nil {
 		return w, err
+	}
+	if err := w.attachLocalLinksPhase1(ctx, root, cfg.Concurrency, cfg.Timeout); err != nil {
+		return w, err
+	}
+	if !cfg.SkipInspect {
+		if err := w.InspectPathsWithOptions(ctx, root, nil, InspectOptions{
+			Concurrency: cfg.Concurrency,
+			Timeout:     cfg.Timeout,
+			Observer:    cfg.Observer,
+		}); err != nil {
+			return w, err
+		}
 	}
 	if len(w.Repos) > 0 && w.Repos[0].Path == "." {
 		w.RootDesc = w.Repos[0].Desc
@@ -446,217 +574,7 @@ func DiscoverWithConfig(ctx context.Context, root string, cfg DiscoverConfig) (*
 // whose paths appear in targetPaths (or all uninspected repositories when targetPaths is nil).
 // This enables deferred inspection so scoped commands avoid running Git in unselected repos.
 func (w *Workspace) InspectPaths(ctx context.Context, root string, targetPaths map[string]bool, limit int) error {
-	if limit <= 0 {
-		limit = gitx.DefaultLocalConcurrency()
-	}
-	if w.viewParent != nil && !w.viewParent.inspected && (targetPaths == nil || targetPaths["."]) {
-		single := Workspace{Repos: []Repository{*w.viewParent}}
-		if err := single.InspectPaths(ctx, root, targetPaths, limit); err != nil {
-			return err
-		}
-		*w.viewParent = single.Repos[0]
-	}
-	var indices []int
-	for i, r := range w.Repos {
-		if r.Missing || r.inspected || r.LinkStatus == links.StatusDrifted {
-			continue
-		}
-		if targetPaths != nil && !targetPaths[r.Path] {
-			continue
-		}
-		indices = append(indices, i)
-	}
-	if len(indices) == 0 {
-		return nil
-	}
-	rootManifest, _ := manifest.Load(root)
-	parentBranch := map[string]string{}
-	for _, r := range w.Repos {
-		if r.inspected && r.Branch != "" {
-			parentBranch[r.Path] = r.Branch
-		}
-	}
-	_, errs := gitx.RunBounded(ctx, len(indices), limit, func(ctx context.Context, idx int) (struct{}, error) {
-		r := &w.Repos[indices[idx]]
-		if err := r.Inspect(); err != nil {
-			return struct{}{}, err
-		}
-		if r.Kind == "submodule" && r.parentDir != "" && r.rel != "" {
-			pin, err := indexPin(r.parentDir, manifest.Child{Path: r.rel, Module: "submodule"})
-			if err != nil {
-				return struct{}{}, err
-			}
-			r.PointerChanged = pin != r.Head
-			if r.Target == "." {
-				if pb := parentBranch[r.parent]; pb != "" && pb != "(detached)" {
-					r.Target = pb
-				} else if pb, err := gitx.Git(r.parentDir, "branch", "--show-current"); err == nil && strings.TrimSpace(pb) != "" {
-					r.Target = strings.TrimSpace(pb)
-				}
-			}
-		}
-		if r.Remote == "" {
-			if m, err := manifest.Load(r.Dir); err == nil {
-				r.Remote = m.MatchRemoteAlias(r.EffectiveURL())
-			}
-			if r.Remote == "" {
-				r.Remote = rootManifest.MatchRemoteAlias(r.EffectiveURL())
-			}
-		}
-		return struct{}{}, nil
-	})
-	for _, err := range errs {
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// appendLocalLinks attaches both activated template-backed runtime links and legacy local-only
-// links declared in untracked agent-repos.local.yaml. Linked repositories never trigger parent
-// init cloning or tracked .gitignore writes.
-func (w *Workspace) appendLocalLinks(root string, skipInspect bool) error {
-	activeBindings, err := links.LoadActiveBindings(root)
-	if err != nil {
-		return err
-	}
-	legacyLinks, err := config.LoadLocalLinks(root)
-	if err != nil {
-		return err
-	}
-	if len(activeBindings) == 0 && len(legacyLinks) == 0 {
-		return nil
-	}
-	existing := map[string]bool{}
-	seenReals := map[string]string{}
-	for _, r := range w.Repos {
-		existing[r.Path] = true
-		if r.Dir != "" && !r.Missing {
-			if realDir, rerr := filepath.EvalSymlinks(r.Dir); rerr == nil {
-				seenReals[filepath.Clean(realDir)] = r.Path
-			}
-		}
-	}
-	rootManifest, _ := manifest.Load(root)
-
-	if err := w.appendActiveLinkBindings(activeBindings, rootManifest, existing, seenReals, skipInspect); err != nil {
-		return err
-	}
-	return w.appendLegacyLocalLinks(legacyLinks, rootManifest, existing, seenReals, skipInspect)
-}
-
-func (w *Workspace) appendActiveLinkBindings(
-	bindings []links.ActiveBinding,
-	rootManifest manifest.Manifest,
-	existing map[string]bool,
-	seenReals map[string]string,
-	skipInspect bool,
-) error {
-	for _, b := range bindings {
-		if existing[b.Key] {
-			return fmt.Errorf("link %q conflicts with workspace repository path", b.Key)
-		}
-		if len(w.Repos) >= 1024 {
-			return errors.New("workspace exceeds 1024 repositories")
-		}
-		canonReal := filepath.Clean(b.RealPath)
-		if canonReal != "" {
-			if _, dup := seenReals[canonReal]; dup {
-				continue
-			}
-		}
-		r := Repository{
-			Path:        b.Key,
-			Dir:         b.Dir,
-			Kind:        kindLinked,
-			Remote:      b.Remote,
-			Desc:        b.Desc,
-			Tags:        manifest.MergeTags(b.Tags),
-			Target:      b.Branch,
-			LinkPolicy:  b.Policy,
-			LinkStatus:  b.LinkStatus,
-			LinkError:   b.LinkError,
-			LinkMounted: b.Mounted,
-		}
-		hasGit := b.Dir != "" && gitx.Exists(filepath.Join(b.Dir, ".git"))
-		if !hasGit {
-			r.Missing = true
-		}
-		if b.LinkStatus != links.StatusDrifted && hasGit {
-			if m, merr := manifest.Load(b.Dir); merr == nil {
-				applyManifestMetadata(&r, m)
-			}
-			if !skipInspect {
-				if err := r.Inspect(); err != nil {
-					// Surface drifted/stale inspect failures per-row so read-only commands stay usable.
-					r.LinkStatus = links.StatusDrifted
-					r.LinkError = err.Error()
-				} else if r.Remote == "" {
-					r.Remote = rootManifest.MatchRemoteAlias(r.EffectiveURL())
-				}
-			}
-		}
-		w.Repos = append(w.Repos, r)
-		existing[b.Key] = true
-		if canonReal != "" {
-			seenReals[canonReal] = b.Key
-		}
-	}
-	return nil
-}
-
-func (w *Workspace) appendLegacyLocalLinks(
-	legacyLinks []config.LocalLink,
-	rootManifest manifest.Manifest,
-	existing map[string]bool,
-	seenReals map[string]string,
-	skipInspect bool,
-) error {
-	for _, lk := range legacyLinks {
-		if existing[lk.Key] {
-			return fmt.Errorf("%s: link %q conflicts with workspace repository path", config.LocalName, lk.Key)
-		}
-		if len(w.Repos) >= 1024 {
-			return errors.New("workspace exceeds 1024 repositories")
-		}
-		r := Repository{
-			Path:   lk.Key,
-			Dir:    lk.Dir,
-			Kind:   kindLinked,
-			Remote: lk.Remote,
-			Desc:   lk.Desc,
-			Tags:   manifest.MergeTags(lk.Tags),
-			Target: lk.Branch,
-		}
-		if !gitx.Exists(filepath.Join(lk.Dir, ".git")) {
-			r.Missing = true
-			w.Repos = append(w.Repos, r)
-			existing[lk.Key] = true
-			continue
-		}
-		if realDir, rerr := filepath.EvalSymlinks(lk.Dir); rerr == nil {
-			canon := filepath.Clean(realDir)
-			if _, dup := seenReals[canon]; dup {
-				continue
-			}
-			seenReals[canon] = lk.Key
-		}
-		if m, err := manifest.Load(lk.Dir); err == nil {
-			applyManifestMetadata(&r, m)
-		}
-		if !skipInspect {
-			if err := r.Inspect(); err != nil {
-				return fmt.Errorf("%s (%s): %w", lk.Key, lk.Dir, err)
-			}
-			if r.Remote == "" {
-				r.Remote = rootManifest.MatchRemoteAlias(r.EffectiveURL())
-			}
-		}
-		w.Repos = append(w.Repos, r)
-		existing[lk.Key] = true
-	}
-	return nil
+	return w.InspectPathsWithOptions(ctx, root, targetPaths, InspectOptions{Concurrency: limit})
 }
 
 type scanEntry struct {
@@ -673,170 +591,45 @@ type scanNode struct {
 	entries  []scanEntry
 }
 
-func (w *Workspace) discoverConcurrent(ctx context.Context, root string, skipInspect bool, limit int) error {
-	rootNode := &scanNode{
-		repo:  Repository{Path: ".", Kind: "root", Dir: root},
-		depth: 0,
+func (w *Workspace) visit(ctx context.Context, r Repository, init bool, opts InitOptions, skipInspect bool, depth int) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	frontier := []*scanNode{rootNode}
-	total := 1
-
-	rootManifest, _ := manifest.Load(root)
-	for len(frontier) > 0 {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		_, errs := gitx.RunBounded(ctx, len(frontier), limit, func(ctx context.Context, idx int) (struct{}, error) {
-			node := frontier[idx]
-			if node.depth > 16 {
-				return struct{}{}, errors.New("workspace exceeds recursion limit (16 levels, 1024 repositories)")
-			}
-			if !skipInspect {
-				if err := node.repo.Inspect(); err != nil {
-					return struct{}{}, err
-				}
-				if node.isSubmod {
-					node.repo.PointerChanged = node.pin != node.repo.Head
-				}
-			}
-			m, err := manifest.Load(node.repo.Dir)
-			if err != nil {
-				return struct{}{}, err
-			}
-			applyManifestMetadata(&node.repo, m)
-			if !skipInspect && node.repo.Remote == "" {
-				node.repo.Remote = m.MatchRemoteAlias(node.repo.EffectiveURL())
-				if node.repo.Remote == "" {
-					node.repo.Remote = rootManifest.MatchRemoteAlias(node.repo.EffectiveURL())
-				}
-			}
-			children, err := m.Children(node.repo.Dir)
-			if err != nil {
-				return struct{}{}, fmt.Errorf("%s: %w", node.repo.Path, err)
-			}
-			groups := map[string][]string{}
-			for name, patterns := range m.Groups {
-				group := path.Join(node.repo.Path, name)
-				if name == "" || path.Base(name) != name || name == ".." || name == "." {
-					return struct{}{}, fmt.Errorf("invalid group name %q", name)
-				}
-				for _, pattern := range patterns {
-					if _, err := path.Match(pattern, ""); err != nil || !filepath.IsLocal(pattern) || path.Clean(pattern) != pattern {
-						return struct{}{}, fmt.Errorf("invalid group pattern %q", pattern)
-					}
-					groups[group] = append(groups[group], path.Join(node.repo.Path, pattern))
-				}
-			}
-			node.groups = groups
-			for _, c := range children {
-				kind := "clone"
-				if c.Discovered {
-					kind = "discovered"
-				}
-				sub := Repository{
-					Path:   path.Join(node.repo.Path, c.Path),
-					Dir:    filepath.Join(node.repo.Dir, c.Path),
-					Kind:   kind,
-					Remote: c.Remote,
-					Desc:   c.Desc,
-					Tags:   manifest.MergeTags(c.Tags),
-					Lazy:   c.Lazy,
-					Target: c.Branch,
-					URL:    c.URL,
-				}
-				if c.Skip {
-					node.entries = append(node.entries, scanEntry{skippedPath: sub.Path})
-					continue
-				}
-				if !skipInspect && slices.Contains(node.repo.ConflictFiles, c.Path) {
-					continue
-				}
-				var pin string
-				if !skipInspect {
-					pin, err = indexPin(node.repo.Dir, c)
-					if err != nil {
-						return struct{}{}, err
-					}
-				}
-				if c.Module != "" {
-					sub.Kind = "submodule"
-					sub.parent, sub.rel, sub.parentDir = node.repo.Path, c.Path, node.repo.Dir
-					if c.Branch == "." && !skipInspect && node.repo.Branch != "(detached)" {
-						sub.Target = node.repo.Branch
-					}
-				}
-				if !gitx.Exists(filepath.Join(sub.Dir, ".git")) {
-					sub.Missing = true
-					node.entries = append(node.entries, scanEntry{node: &scanNode{repo: sub, depth: node.depth + 1}})
-					continue
-				}
-				node.entries = append(node.entries, scanEntry{node: &scanNode{
-					repo:     sub,
-					pin:      pin,
-					isSubmod: c.Module != "",
-					depth:    node.depth + 1,
-				}})
-			}
-			return struct{}{}, nil
-		})
-		for _, err := range errs {
-			if err != nil {
-				return err
-			}
-		}
-		var next []*scanNode
-		for _, node := range frontier {
-			for _, entry := range node.entries {
-				if entry.node == nil {
-					continue
-				}
-				total++
-				if total > 1024 {
-					return errors.New("workspace exceeds 1024 repositories")
-				}
-				if !entry.node.repo.Missing {
-					next = append(next, entry.node)
-				}
-			}
-		}
-		frontier = next
-	}
-
-	// Flatten in strict DFS pre-order so repos, groups, and skipped match serial discovery identically.
-	var flatten func(node *scanNode)
-	flatten = func(node *scanNode) {
-		for k, v := range node.groups {
-			w.Groups[k] = append(w.Groups[k], v...)
-		}
-		w.Repos = append(w.Repos, node.repo)
-		for _, entry := range node.entries {
-			if entry.skippedPath != "" {
-				w.Skipped = append(w.Skipped, entry.skippedPath)
-				continue
-			}
-			if entry.node != nil {
-				flatten(entry.node)
-			}
-		}
-	}
-	flatten(rootNode)
-	return nil
-}
-
-func (w *Workspace) visit(r Repository, init bool, opts InitOptions, skipInspect bool, depth int) error {
 	if depth > 16 || len(w.Repos) >= 1024 {
 		return errors.New("workspace exceeds recursion limit (16 levels, 1024 repositories)")
 	}
 	if !skipInspect {
-		if err := r.Inspect(); err != nil {
+		if err := r.InspectContext(ctx); err != nil {
 			return err
 		}
 	}
-	m, err := manifest.Load(r.Dir)
+	m, children, err := w.loadVisitNode(ctx, &r, skipInspect)
 	if err != nil {
 		return err
 	}
-	applyManifestMetadata(&r, m)
+	index := len(w.Repos)
+	w.Repos = append(w.Repos, r)
+	if err := w.visitChildren(ctx, r, children, init, opts, skipInspect, depth); err != nil {
+		return err
+	}
+	if init {
+		// Initializing children can change this repository's ignore file.
+		current := Repository{Dir: r.Dir, Path: r.Path, Kind: r.Kind, Remote: r.Remote, Desc: r.Desc, Tags: r.Tags, Lazy: r.Lazy, Target: r.Target, URL: r.URL, parent: r.parent, rel: r.rel, parentDir: r.parentDir}
+		if err := current.InspectContext(ctx); err != nil {
+			return err
+		}
+		applyManifestMetadata(&current, m)
+		w.Repos[index] = current
+	}
+	return nil
+}
+
+func (w *Workspace) loadVisitNode(ctx context.Context, r *Repository, skipInspect bool) (manifest.Manifest, []manifest.Child, error) {
+	m, err := manifest.Load(r.Dir)
+	if err != nil {
+		return manifest.Manifest{}, nil, err
+	}
+	applyManifestMetadata(r, m)
 	if !skipInspect && r.Remote == "" {
 		r.Remote = m.MatchRemoteAlias(r.EffectiveURL())
 		if r.Remote == "" && len(w.Repos) > 0 {
@@ -845,96 +638,80 @@ func (w *Workspace) visit(r Repository, init bool, opts InitOptions, skipInspect
 			}
 		}
 	}
-	children, err := m.Children(r.Dir)
+	children, err := m.ChildrenContext(ctx, r.Dir)
 	if err != nil {
-		return fmt.Errorf("%s: %w", r.Path, err)
+		return manifest.Manifest{}, nil, fmt.Errorf("%s: %w", r.Path, err)
 	}
-	for name, patterns := range m.Groups {
-		group := path.Join(r.Path, name)
-		if name == "" || path.Base(name) != name || name == ".." || name == "." {
-			return fmt.Errorf("invalid group name %q", name)
-		}
-		for _, pattern := range patterns {
-			if _, err := path.Match(pattern, ""); err != nil || !filepath.IsLocal(pattern) || path.Clean(pattern) != pattern {
-				return fmt.Errorf("invalid group pattern %q", pattern)
-			}
-			w.Groups[group] = append(w.Groups[group], path.Join(r.Path, pattern))
+	groups, err := collectNodeGroups(r.Path, m.Groups)
+	if err != nil {
+		return manifest.Manifest{}, nil, err
+	}
+	for k, v := range groups {
+		w.Groups[k] = append(w.Groups[k], v...)
+	}
+	return m, children, nil
+}
+
+func (w *Workspace) visitChildren(ctx context.Context, r Repository, children []manifest.Child, init bool, opts InitOptions, skipInspect bool, depth int) error {
+	var pins map[string]indexPinEntry
+	var err error
+	if !skipInspect && len(children) > 0 {
+		pins, err = indexPinsContext(ctx, r.Dir, children)
+		if err != nil {
+			return err
 		}
 	}
-	index := len(w.Repos)
-	w.Repos = append(w.Repos, r)
 	for _, c := range children {
-		kind := "clone"
-		if c.Discovered {
-			kind = "discovered"
-		}
-		sub := Repository{
-			Path:   path.Join(r.Path, c.Path),
-			Dir:    filepath.Join(r.Dir, c.Path),
-			Kind:   kind,
-			Remote: c.Remote,
-			Desc:   c.Desc,
-			Tags:   manifest.MergeTags(c.Tags),
-			Lazy:   c.Lazy,
-			Target: c.Branch,
-			URL:    c.URL,
-		}
-		if c.Skip {
-			w.Skipped = append(w.Skipped, sub.Path)
-			continue
-		}
-		if len(w.Repos) >= 1024 {
-			return errors.New("workspace exceeds 1024 repositories")
-		}
-		if !init && !skipInspect && slices.Contains(r.ConflictFiles, c.Path) {
-			continue
-		}
-		var pin string
-		if !skipInspect {
-			pin, err = indexPin(r.Dir, c)
-			if err != nil {
-				return err
-			}
-		}
-		if c.Module != "" {
-			sub.Kind = "submodule"
-			sub.parent, sub.rel, sub.parentDir = r.Path, c.Path, r.Dir
-			// Keep "." unresolved for status and locked restores on a detached parent.
-			if c.Branch == "." && !skipInspect && r.Branch != "(detached)" {
-				sub.Target = r.Branch
-			}
-		}
-		if init && !c.Discovered && opts.shouldInit(sub.Path, c.Lazy) {
-			if err := Initialize(r.Dir, c); err != nil {
-				return fmt.Errorf("%s: %w", sub.Path, err)
-			}
-		}
-		if !gitx.Exists(filepath.Join(sub.Dir, ".git")) {
-			sub.Missing = true
-			w.Repos = append(w.Repos, sub)
-			continue
-		}
-		at := len(w.Repos)
-		if err := w.visit(sub, init, opts, skipInspect, depth+1); err != nil {
+		if err := w.visitChild(ctx, r, c, pins, init, opts, skipInspect, depth); err != nil {
 			return err
 		}
-		if c.Module != "" && !skipInspect {
-			w.Repos[at].PointerChanged = pin != w.Repos[at].Head
-		}
-	}
-	if init {
-		// Initializing children can change this repository's ignore file.
-		current := Repository{Dir: r.Dir, Path: r.Path, Kind: r.Kind, Remote: r.Remote, Desc: r.Desc, Tags: r.Tags, Lazy: r.Lazy, Target: r.Target, URL: r.URL, parent: r.parent, rel: r.rel, parentDir: r.parentDir}
-		if err := current.Inspect(); err != nil {
-			return err
-		}
-		w.Repos[index] = current
 	}
 	return nil
 }
 
-func indexPin(parent string, c manifest.Child) (string, error) {
-	entry, err := gitx.Git(parent, "ls-files", "--stage", "-z", "--", c.Path)
+func (w *Workspace) visitChild(ctx context.Context, r Repository, c manifest.Child, pins map[string]indexPinEntry, init bool, opts InitOptions, skipInspect bool, depth int) error {
+	sub := buildChildRepository(r, c)
+	if c.Skip {
+		w.Skipped = append(w.Skipped, sub.Path)
+		return nil
+	}
+	if len(w.Repos) >= 1024 {
+		return errors.New("workspace exceeds 1024 repositories")
+	}
+	if !init && !skipInspect && isParentConflictedChild(r.ConflictFiles, c.Path) {
+		return nil
+	}
+	pin := pins[c.Path].pin
+	if c.Module != "" {
+		sub.Kind = kindSubmodule
+		sub.parent, sub.rel, sub.parentDir = r.Path, c.Path, r.Dir
+		sub.pin = pin
+		if c.Branch == "." && !skipInspect && r.Branch != branchDetached {
+			sub.Target = r.Branch
+		}
+	}
+	if init && !c.Discovered && opts.shouldInit(sub.Path, c.Lazy) {
+		if err := InitializeContext(ctx, r.Dir, c); err != nil {
+			return fmt.Errorf("%s: %w", sub.Path, err)
+		}
+	}
+	if !gitx.Exists(filepath.Join(sub.Dir, ".git")) {
+		sub.Missing = true
+		w.Repos = append(w.Repos, sub)
+		return nil
+	}
+	at := len(w.Repos)
+	if err := w.visit(ctx, sub, init, opts, skipInspect, depth+1); err != nil {
+		return err
+	}
+	if c.Module != "" && !skipInspect {
+		w.Repos[at].PointerChanged = pin != w.Repos[at].Head
+	}
+	return nil
+}
+
+func indexPinContext(ctx context.Context, parent string, c manifest.Child) (string, error) {
+	entry, err := gitx.GitReadContext(ctx, parent, "ls-files", "--stage", "-z", "--", c.Path)
 	if err != nil {
 		return "", err
 	}
@@ -953,13 +730,18 @@ func indexPin(parent string, c manifest.Child) (string, error) {
 // Initialize clones a missing manifest child or initializes a submodule, then verifies
 // origin identity and ensures the direct parent's .gitignore has an anchored rule.
 func Initialize(parent string, c manifest.Child) error {
+	return InitializeContext(context.Background(), parent, c)
+}
+
+// InitializeContext is the context-aware variant of Initialize.
+func InitializeContext(ctx context.Context, parent string, c manifest.Child) error {
 	dir := filepath.Join(parent, c.Path)
 	if !gitx.Exists(filepath.Join(dir, ".git")) {
 		if contents, err := os.ReadDir(dir); !errors.Is(err, os.ErrNotExist) && (err != nil || len(contents) != 0) {
 			return errors.New("refusing to overwrite existing directory")
 		}
 		if c.Module != "" {
-			_, err := gitx.Git(parent, "submodule", "update", "--init", "--checkout", "--", c.Path)
+			_, err := gitx.GitContext(ctx, parent, "submodule", "update", "--init", "--checkout", "--", c.Path)
 			return err
 		}
 		if !strings.HasPrefix(c.URL, "https://") && !strings.HasPrefix(c.URL, "ssh://") && !strings.HasPrefix(c.URL, "git@") && !filepath.IsAbs(c.URL) {
@@ -969,7 +751,7 @@ func Initialize(parent string, c manifest.Child) error {
 		if c.Branch != "" {
 			args = append(args, "--branch", c.Branch)
 		}
-		if _, err := gitx.Git(parent, append(args, "--", c.URL, c.Path)...); err != nil {
+		if _, err := gitx.GitContext(ctx, parent, append(args, "--", c.URL, c.Path)...); err != nil {
 			return err
 		}
 	}
@@ -977,7 +759,7 @@ func Initialize(parent string, c manifest.Child) error {
 		return nil
 	}
 	// Only ignore a checkout after verifying its root and identity.
-	if err := gitx.CheckOrigin(dir, c.URL); err != nil {
+	if err := gitx.CheckOriginContext(ctx, dir, c.URL); err != nil {
 		return err
 	}
 	return IgnoreClone(parent, c.Path)

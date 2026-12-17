@@ -1,6 +1,7 @@
 package links
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -16,7 +17,11 @@ const (
 )
 
 func resolveInfoExcludePath(root string) (string, error) {
-	file, err := gitx.Git(root, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+	return resolveInfoExcludePathContext(context.Background(), root)
+}
+
+func resolveInfoExcludePathContext(ctx context.Context, root string) (string, error) {
+	file, err := gitx.GitReadContext(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
 	if err != nil {
 		return "", err
 	}
@@ -47,8 +52,8 @@ func syncManagedExcludes(root string, mountedKeys []string) error {
 	return os.WriteFile(file, []byte(next), 0o600)
 }
 
-func readManagedExcludes(root string) ([]string, error) {
-	file, err := resolveInfoExcludePath(root)
+func readManagedExcludesContext(ctx context.Context, root string) ([]string, error) {
+	file, err := resolveInfoExcludePathContext(ctx, root)
 	if err != nil {
 		return nil, err
 	}

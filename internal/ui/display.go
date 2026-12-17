@@ -7,6 +7,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -70,8 +71,27 @@ type repoSummaryCounts struct {
 	behind    int
 }
 
+func formatInspectProblemLabel(r workspace.Repository) string {
+	if r.IsTimedOut() {
+		if r.InspectStep != "" && r.InspectDurationMs > 0 {
+			return fmt.Sprintf("scan timed out (%s, %s)", r.InspectStep, formatScanDuration(time.Duration(r.InspectDurationMs)*time.Millisecond))
+		}
+		if r.InspectError != "" {
+			return r.InspectError
+		}
+		return "scan timed out"
+	}
+	if r.InspectError != "" {
+		return "scan error (" + r.InspectError + ")"
+	}
+	return "scan incomplete"
+}
+
 func summarizeRepoParts(l i18n.Language, r workspace.Repository, filenames, upstreams bool, counts *repoSummaryCounts) []string {
 	var state []string
+	if r.HasInspectProblem() {
+		return []string{formatInspectProblemLabel(r)}
+	}
 	if r.HasLinkProblem() {
 		label := "link " + r.LinkStatus
 		if r.LinkError != "" {
@@ -193,6 +213,9 @@ type displayTableRow struct {
 }
 
 func formatRepoStatusText(l i18n.Language, r workspace.Repository, verbose bool) string {
+	if r.HasInspectProblem() {
+		return formatInspectProblemLabel(r)
+	}
 	if r.HasLinkProblem() {
 		label := "link " + r.LinkStatus
 		if r.LinkError != "" {

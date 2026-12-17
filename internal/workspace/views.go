@@ -14,6 +14,10 @@ import (
 // ResolveBoundedRoot applies a registered view boundary before any manifest
 // recursion, including when an explicit -C is used from inside a view.
 func ResolveBoundedRoot(dir string, explicit, top, noParent bool) (string, error) {
+	return resolveBoundedRootContext(context.Background(), dir, explicit, top, noParent)
+}
+
+func resolveBoundedRootContext(ctx context.Context, dir string, explicit, top, noParent bool) (string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
@@ -58,7 +62,7 @@ func ResolveBoundedRoot(dir string, explicit, top, noParent bool) (string, error
 	if noParent && !explicit {
 		return nearestGit(abs), nil
 	}
-	return resolveUnboundedRoot(dir, explicit, top)
+	return resolveUnboundedRootContext(ctx, dir, explicit, top)
 }
 
 func nearestGit(abs string) string {
@@ -86,7 +90,11 @@ func discoverView(ctx context.Context, v *view.View, cfg DiscoverConfig) (*Works
 		w.Repos = append(w.Repos, r)
 	}
 	if !cfg.SkipInspect {
-		if err := w.InspectPaths(ctx, v.Root, nil, cfg.Concurrency); err != nil {
+		if err := w.InspectPathsWithOptions(ctx, v.Root, nil, InspectOptions{
+			Concurrency: cfg.Concurrency,
+			Timeout:     cfg.Timeout,
+			Observer:    cfg.Observer,
+		}); err != nil {
 			return nil, err
 		}
 	}
@@ -122,7 +130,7 @@ func ViewMembers(ctx context.Context, root string, selectors []string, filter Fi
 	}
 	var members []view.Member
 	for _, r := range repos {
-		if r.Path == "." || r.Missing || !view.Independent(r.Kind) || isManagingWorkspace(r.Dir) {
+		if r.Path == "." || r.Missing || !view.Independent(r.Kind) || isManagingWorkspaceContext(ctx, r.Dir) {
 			return nil, fmt.Errorf("%s: select checked-out independent leaf repositories only", r.Path)
 		}
 		members = append(members, view.Member{Path: r.Path, Kind: r.Kind, Tags: r.Tags, Desc: r.Desc, Remote: r.Remote})

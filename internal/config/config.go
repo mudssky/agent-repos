@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"go.yaml.in/yaml/v3"
@@ -29,9 +31,14 @@ const (
 	keyViewBranch  = "view.branchTemplate"
 	keyConcurrency = "exec.concurrency"
 	// LocalName is the untracked workspace-local configuration filename.
-	LocalName     = "agent-repos.local.yaml"
-	keyLogsKeep   = "logs.keep"
-	keyLogsMaxAge = "logs.maxAge"
+	LocalName      = "agent-repos.local.yaml"
+	keyLogsKeep    = "logs.keep"
+	keyLogsMaxAge  = "logs.maxAge"
+	keyScanTimeout = "scan.timeout"
+	// DefaultScanTimeout is the default per-repository Git inspection timeout.
+	DefaultScanTimeout = 15 * time.Second
+	// EnvScanTimeout is the environment variable overriding scan.timeout.
+	EnvScanTimeout = "AGENT_REPOS_SCAN_TIMEOUT"
 )
 
 //go:embed agent-repos.local.example.yaml
@@ -40,9 +47,26 @@ var localTemplate []byte
 // Keys lists all supported configuration keys for config get/set/unset.
 var Keys = []string{
 	"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt",
-	"sync.fetchOnStart", keyConcurrency, keyLogsKeep, keyLogsMaxAge,
+	"sync.fetchOnStart", keyScanTimeout, keyConcurrency, keyLogsKeep, keyLogsMaxAge,
 	"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns",
 	keyViewBase, keyViewMode, keyViewBranch,
+}
+
+// ParseScanTimeout parses a per-repository scan timeout value (Go duration such as "15s",
+// "500ms", or "0" to disable timeouts). Empty string resolves to DefaultScanTimeout.
+func ParseScanTimeout(raw string) (time.Duration, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return DefaultScanTimeout, nil
+	}
+	if v == "0" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("invalid duration %q (expected non-negative duration like 15s, 500ms, or 0 to disable)", raw)
+	}
+	return d, nil
 }
 
 // Preferences lists enum choices used by the settings UI.
@@ -52,6 +76,12 @@ var Preferences = manifest.Preferences
 func ValidatePref(key, value string) error {
 	if strings.HasPrefix(key, "view.") || strings.HasPrefix(key, "ui.") || strings.HasPrefix(key, "exec.") {
 		return manifest.ValidateSharedPreference(key, value)
+	}
+	if key == keyScanTimeout {
+		if _, err := ParseScanTimeout(value); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		return nil
 	}
 	if key == keyLogsKeep {
 		v := strings.TrimSpace(value)
@@ -240,11 +270,16 @@ func parseLinksNode(file string, node *yaml.Node) ([]LocalLink, error) {
 // LoadLocalLinks reads validated cross-directory external links from the workspace's
 // untracked repos.local.yaml. Returns nil when repos.local.yaml does not exist.
 func LoadLocalLinks(root string) ([]LocalLink, error) {
+	return LoadLocalLinksContext(context.Background(), root)
+}
+
+// LoadLocalLinksContext is the context-aware variant of LoadLocalLinks.
+func LoadLocalLinksContext(ctx context.Context, root string) ([]LocalLink, error) {
 	file := filepath.Join(root, LocalName)
 	if !gitx.Exists(file) {
 		return nil, nil
 	}
-	doc, _, err := LocalConfig(root)
+	doc, _, err := readConfigFileContext(ctx, file, root, true)
 	if err != nil {
 		return nil, err
 	}
@@ -256,6 +291,10 @@ func LoadLocalLinks(root string) ([]LocalLink, error) {
 }
 
 func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, map[string]string, error) {
+	return readConfigFileContext(context.Background(), file, gitRoot, requireUntracked)
+}
+
+func readConfigFileContext(ctx context.Context, file, gitRoot string, requireUntracked bool) (*yaml.Node, map[string]string, error) {
 	data := []byte("{}")
 	info, err := os.Lstat(file)
 	if err == nil {
@@ -263,7 +302,7 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 			return nil, nil, fmt.Errorf("unsafe %s", file)
 		}
 		if requireUntracked && gitRoot != "" {
-			tracked, err := gitx.Git(gitRoot, "ls-files", "--stage", "--", LocalName)
+			tracked, err := gitx.GitReadContext(ctx, gitRoot, "ls-files", "--stage", "--", LocalName)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -286,62 +325,85 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 	if !errors.Is(dec.Decode(new(any)), io.EOF) || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, nil, fmt.Errorf("%s: expected one mapping", file)
 	}
+	values, err := parseConfigMapping(file, doc.Content[0], requireUntracked)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &doc, values, nil
+}
+
+func parseConfigMapping(file string, mapping *yaml.Node, requireUntracked bool) (map[string]string, error) {
 	values := map[string]string{}
-	fields := doc.Content[0].Content
+	fields := mapping.Content
 	sections := map[string]bool{}
 	for i := 0; i < len(fields); i += 2 {
 		key, value := fields[i].Value, fields[i+1]
-		if key == "sync" || key == "exec" || key == "logs" || key == "ui" || key == "view" {
-			if sections[key] || value.Kind != yaml.MappingNode {
-				return nil, nil, fmt.Errorf("%s: expected one %s mapping", file, key)
+		switch key {
+		case "sync", "scan", "exec", "logs", "ui", "view":
+			if err := parseConfigSection(file, key, value, sections, values); err != nil {
+				return nil, err
 			}
-			sections[key] = true
-			for j := 0; j < len(value.Content); j += 2 {
-				k, v := key+"."+value.Content[j].Value, value.Content[j+1]
-				known := slices.Contains(Keys, k)
-				if _, seen := values[k]; seen || !known || v.Kind != yaml.ScalarNode {
-					return nil, nil, fmt.Errorf("%s: unknown or duplicate preference %q", file, k)
-				}
-				if v.Tag == "!!null" {
-					values[k] = ""
-					continue
-				}
-				if err := ValidatePref(k, v.Value); err != nil {
-					return nil, nil, err
-				}
-				values[k] = v.Value
-			}
-			continue
-		}
-		if key == "links" || key == "linkOverrides" {
+		case "links", "linkOverrides":
 			if err := validateLocalLinkSection(file, key, value, requireUntracked, sections); err != nil {
-				return nil, nil, err
+				return nil, err
 			}
-			continue
-		}
-		if _, seen := values[key]; seen || strings.Contains(key, ".") || !slices.Contains(Keys, key) {
-			return nil, nil, fmt.Errorf("%s: unknown or duplicate key %q", file, key)
-		}
-		switch {
-		case value.Kind == yaml.ScalarNode && value.Tag == "!!null":
-			values[key] = ""
-		case value.Kind == yaml.ScalarNode && value.Tag == "!!str":
-			values[key] = value.Value
-		case value.Kind == yaml.SequenceNode && strings.HasSuffix(key, "Command"):
-			var args []string
-			for _, arg := range value.Content {
-				if arg.Kind != yaml.ScalarNode || arg.Tag != "!!str" {
-					return nil, nil, fmt.Errorf("%s: expected string arguments", key)
-				}
-				args = append(args, arg.Value)
-			}
-			b, _ := json.Marshal(args)
-			values[key] = string(b)
 		default:
-			return nil, nil, fmt.Errorf("%s: invalid value for %s", file, key)
+			if err := parseConfigTopLevelKey(file, key, value, values); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return &doc, values, nil
+	return values, nil
+}
+
+func parseConfigSection(file, key string, value *yaml.Node, sections map[string]bool, values map[string]string) error {
+	if sections[key] || value.Kind != yaml.MappingNode {
+		return fmt.Errorf("%s: expected one %s mapping", file, key)
+	}
+	sections[key] = true
+	for j := 0; j < len(value.Content); j += 2 {
+		k, v := key+"."+value.Content[j].Value, value.Content[j+1]
+		if _, seen := values[k]; seen || !slices.Contains(Keys, k) || v.Kind != yaml.ScalarNode {
+			return fmt.Errorf("%s: unknown or duplicate preference %q", file, k)
+		}
+		if v.Tag == yamlTagNull {
+			values[k] = ""
+			continue
+		}
+		if err := ValidatePref(k, v.Value); err != nil {
+			return err
+		}
+		values[k] = v.Value
+	}
+	return nil
+}
+
+func parseConfigTopLevelKey(file, key string, value *yaml.Node, values map[string]string) error {
+	if _, seen := values[key]; seen || strings.Contains(key, ".") || !slices.Contains(Keys, key) {
+		return fmt.Errorf("%s: unknown or duplicate key %q", file, key)
+	}
+	switch {
+	case value.Kind == yaml.ScalarNode && value.Tag == yamlTagNull:
+		values[key] = ""
+	case value.Kind == yaml.ScalarNode && value.Tag == yamlTagStr:
+		values[key] = value.Value
+	case value.Kind == yaml.SequenceNode && strings.HasSuffix(key, "Command"):
+		var args []string
+		for _, arg := range value.Content {
+			if arg.Kind != yaml.ScalarNode || arg.Tag != yamlTagStr {
+				return fmt.Errorf("%s: expected string arguments", key)
+			}
+			args = append(args, arg.Value)
+		}
+		b, err := json.Marshal(args)
+		if err != nil {
+			return err
+		}
+		values[key] = string(b)
+	default:
+		return fmt.Errorf("%s: invalid value for %s", file, key)
+	}
+	return nil
 }
 
 // Settings returns effective values for legacy string-based consumers.

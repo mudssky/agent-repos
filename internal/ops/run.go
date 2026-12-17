@@ -314,6 +314,9 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 		if err != nil {
 			return err
 		}
+		if err := workspace.CheckOperationalScanHealth(repos); err != nil {
+			return err
+		}
 		if err := workspace.CheckOperationalLinkHealth(repos); err != nil {
 			return err
 		}

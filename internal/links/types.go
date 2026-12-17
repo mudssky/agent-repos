@@ -93,6 +93,8 @@ type ActiveBinding struct {
 	Mounted    bool
 	LinkStatus string // "active", "drifted", or "stale"
 	LinkError  string
+	GitDir     string // Pre-verified absolute git-dir when available
+	TimedOut   bool   // True when binding verification hit the per-repo timeout
 }
 
 // ListEntry describes one link entry returned by `agent-repos links list`.

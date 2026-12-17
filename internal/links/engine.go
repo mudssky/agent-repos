@@ -1,6 +1,7 @@
 package links
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mudssky/agent-repos/internal/config"
+	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/manifest"
 )
 
@@ -73,13 +75,23 @@ func LoadActiveBindings(root string) ([]ActiveBinding, error) {
 	return LoadActiveBindingsWithEnv(root, DefaultRuntimeEnv())
 }
 
+// LoadActiveBindingsContext is the context-, concurrency-, and timeout-aware variant of
+// LoadActiveBindings used during workspace discovery.
+func LoadActiveBindingsContext(ctx context.Context, root string, concurrency int, timeout time.Duration) ([]ActiveBinding, error) {
+	return loadActiveBindingsContextWithEnv(ctx, root, DefaultRuntimeEnv(), concurrency, timeout)
+}
+
 // LoadActiveBindingsWithEnv is the RuntimeEnv-injectable variant of LoadActiveBindings.
 func LoadActiveBindingsWithEnv(root string, env RuntimeEnv) ([]ActiveBinding, error) {
-	ctx, err := loadWorkspaceContext(root)
+	return loadActiveBindingsContextWithEnv(context.Background(), root, env, gitx.DefaultLocalConcurrency(), 0)
+}
+
+func loadActiveBindingsContextWithEnv(ctx context.Context, root string, env RuntimeEnv, concurrency int, timeout time.Duration) ([]ActiveBinding, error) {
+	wctx, err := loadWorkspaceContextWithContext(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	if len(ctx.manifest.LinkTemplates) == 0 {
+	if len(wctx.manifest.LinkTemplates) == 0 {
 		return nil, nil
 	}
 	st, err := LoadState(root)
@@ -87,46 +99,80 @@ func LoadActiveBindingsWithEnv(root string, env RuntimeEnv) ([]ActiveBinding, er
 		return nil, err
 	}
 
-	keys := sortedTemplateKeys(ctx.manifest)
-	var bindings []ActiveBinding
+	keys := sortedTemplateKeys(wctx.manifest)
+	type activeCandidate struct {
+		key    string
+		cached EntryState
+		rule   ResolvedRule
+	}
+	var candidates []activeCandidate
 	for _, key := range keys {
 		cached, ok := st.Entries[key]
 		if !ok || !cached.Active {
 			continue
 		}
-		rule := resolveRuleForKey(ctx, key, env)
-		status, reason := verifyActiveBinding(root, rule, cached)
+		candidates = append(candidates, activeCandidate{
+			key:    key,
+			cached: cached,
+			rule:   resolveRuleForKey(wctx, key, env),
+		})
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	limit := concurrency
+	if limit <= 0 {
+		limit = gitx.DefaultLocalConcurrency()
+	}
+	bindings, errs := gitx.RunBounded(ctx, len(candidates), limit, func(workerCtx context.Context, idx int) (ActiveBinding, error) {
+		cand := candidates[idx]
+		verifyCtx := workerCtx
+		var cancel context.CancelFunc
+		if timeout > 0 {
+			verifyCtx, cancel = context.WithTimeout(workerCtx, timeout)
+			defer cancel()
+		}
+		status, reason, gitDir, timedOut := verifyActiveBindingContext(verifyCtx, root, cand.rule, cand.cached)
+		if workerCtx.Err() != nil {
+			return ActiveBinding{}, workerCtx.Err()
+		}
 		if status == StatusStale {
 			// Stale rule/override changes must not authorize a new path.
 			// Surface as drifted/stale on the old binding so commands refuse writes until re-applied.
-			bindings = append(bindings, ActiveBinding{
-				Key:        key,
-				Dir:        cached.BoundRealPath,
-				RealPath:   cached.BoundRealPath,
-				Branch:     rule.Branch,
-				Remote:     rule.Remote,
-				Desc:       rule.Desc,
-				Tags:       rule.Tags,
-				Policy:     cached.Policy,
-				Mounted:    cached.BoundMount,
+			return ActiveBinding{
+				Key:        cand.key,
+				Dir:        cand.cached.BoundRealPath,
+				RealPath:   cand.cached.BoundRealPath,
+				Branch:     cand.rule.Branch,
+				Remote:     cand.rule.Remote,
+				Desc:       cand.rule.Desc,
+				Tags:       cand.rule.Tags,
+				Policy:     cand.cached.Policy,
+				Mounted:    cand.cached.BoundMount,
 				LinkStatus: StatusStale,
 				LinkError:  reason,
-			})
-			continue
+			}, nil
 		}
-		bindings = append(bindings, ActiveBinding{
-			Key:        key,
-			Dir:        cached.BoundRealPath,
-			RealPath:   cached.BoundRealPath,
-			Branch:     rule.Branch,
-			Remote:     rule.Remote,
-			Desc:       rule.Desc,
-			Tags:       rule.Tags,
-			Policy:     rule.Policy,
-			Mounted:    cached.BoundMount,
+		return ActiveBinding{
+			Key:        cand.key,
+			Dir:        cand.cached.BoundRealPath,
+			RealPath:   cand.cached.BoundRealPath,
+			Branch:     cand.rule.Branch,
+			Remote:     cand.rule.Remote,
+			Desc:       cand.rule.Desc,
+			Tags:       cand.rule.Tags,
+			Policy:     cand.rule.Policy,
+			Mounted:    cand.cached.BoundMount,
 			LinkStatus: status,
 			LinkError:  reason,
-		})
+			GitDir:     gitDir,
+			TimedOut:   timedOut,
+		}, nil
+	})
+	for _, berr := range errs {
+		if berr != nil {
+			return nil, berr
+		}
 	}
 	return bindings, nil
 }
@@ -234,6 +280,10 @@ func List(root string, keys []string, showAll bool, env RuntimeEnv) ([]ListEntry
 }
 
 func buildCachedListEntry(root string, rule ResolvedRule, cached EntryState, hasCached bool) ListEntry {
+	return buildCachedListEntryContext(context.Background(), root, rule, cached, hasCached)
+}
+
+func buildCachedListEntryContext(reqCtx context.Context, root string, rule ResolvedRule, cached EntryState, hasCached bool) ListEntry {
 	entry := ListEntry{
 		Key:          rule.Key,
 		Source:       "template",
@@ -284,7 +334,7 @@ func buildCachedListEntry(root string, rule ResolvedRule, cached EntryState, has
 			t := cached.ActivatedAt
 			entry.ActivatedAt = &t
 		}
-		liveStatus, liveReason := verifyActiveBinding(root, rule, cached)
+		liveStatus, liveReason, _, _ := verifyActiveBindingContext(reqCtx, root, rule, cached)
 		entry.Status = liveStatus
 		entry.Reason = liveReason
 		return entry
@@ -832,7 +882,12 @@ func Remove(root string, keys []string, removeAll, dryRun bool, env RuntimeEnv) 
 // Doctor performs a read-only diagnostic check across templates, local overrides,
 // active bindings, on-disk mounts, and .git/info/exclude consistency.
 func Doctor(root string, keys []string, env RuntimeEnv) (DoctorReport, error) {
-	ctx, err := loadWorkspaceContext(root)
+	return DoctorContext(context.Background(), root, keys, env)
+}
+
+// DoctorContext is the context-aware variant of Doctor.
+func DoctorContext(reqCtx context.Context, root string, keys []string, env RuntimeEnv) (DoctorReport, error) {
+	ctx, err := loadWorkspaceContextWithContext(reqCtx, root)
 	if err != nil {
 		return DoctorReport{}, err
 	}
@@ -853,12 +908,12 @@ func Doctor(root string, keys []string, env RuntimeEnv) (DoctorReport, error) {
 	for _, key := range targetKeys {
 		rule := resolveRuleForKey(ctx, key, env)
 		cached, hasCached := st.Entries[key]
-		entry := diagnoseTemplateKey(ctx, rule, cached, hasCached, &report)
+		entry := diagnoseTemplateKey(reqCtx, ctx, rule, cached, hasCached, &report)
 		report.Entries = append(report.Entries, entry)
 	}
 
 	if len(keys) == 0 {
-		diagnoseExtras(ctx, st, &report)
+		diagnoseExtras(reqCtx, ctx, st, &report)
 	}
 
 	for _, iss := range report.Issues {
@@ -870,9 +925,9 @@ func Doctor(root string, keys []string, env RuntimeEnv) (DoctorReport, error) {
 	return report, nil
 }
 
-func diagnoseTemplateKey(ctx *workspaceContext, rule ResolvedRule, cached EntryState, hasCached bool, report *DoctorReport) ListEntry {
-	probed := probeTarget(ctx, rule)
-	entry := buildCachedListEntry(ctx.root, rule, cached, hasCached)
+func diagnoseTemplateKey(reqCtx context.Context, ctx *workspaceContext, rule ResolvedRule, cached EntryState, hasCached bool, report *DoctorReport) ListEntry {
+	probed := probeTargetContext(reqCtx, ctx, rule)
+	entry := buildCachedListEntryContext(reqCtx, ctx.root, rule, cached, hasCached)
 	if !hasCached || !cached.Active {
 		entry.Status = probed.Status
 		entry.RealPath = probed.RealPath
@@ -923,7 +978,7 @@ func diagnoseTemplateKey(ctx *workspaceContext, rule ResolvedRule, cached EntryS
 	return entry
 }
 
-func diagnoseExtras(ctx *workspaceContext, st *StateFile, report *DoctorReport) {
+func diagnoseExtras(reqCtx context.Context, ctx *workspaceContext, st *StateFile, report *DoctorReport) {
 	for _, ovEntry := range buildOrphanOverrideEntries(ctx) {
 		report.Entries = append(report.Entries, ovEntry)
 		report.Issues = append(report.Issues, DoctorIssue{
@@ -949,7 +1004,7 @@ func diagnoseExtras(ctx *workspaceContext, st *StateFile, report *DoctorReport) 
 		}
 	}
 	expectedExcludes := activeMountedKeys(st)
-	actualExcludes, err := readManagedExcludes(ctx.root)
+	actualExcludes, err := readManagedExcludesContext(reqCtx, ctx.root)
 	if err == nil && !slices.Equal(uniqueSorted(expectedExcludes), uniqueSorted(actualExcludes)) {
 		report.Issues = append(report.Issues, DoctorIssue{
 			Severity: "warn",

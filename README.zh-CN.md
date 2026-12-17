@@ -52,7 +52,7 @@ AGENT_REPOS_EXEC_CONCURRENCY=4 repos config explain exec.concurrency -j 6 --json
 repos config unset ui.theme
 ```
 
-`AGENT_REPOS_LANG`, `AGENT_REPOS_ICONS`, `AGENT_REPOS_UI_STYLE`, `AGENT_REPOS_UI_THEME`, `AGENT_REPOS_UI_COLUMNS`, `AGENT_REPOS_EXEC_CONCURRENCY`, `AGENT_REPOS_SYNC_FETCH_ON_START`, `AGENT_REPOS_LOGS_KEEP`, `AGENT_REPOS_LOGS_MAX_AGE`.
+`AGENT_REPOS_LANG`, `AGENT_REPOS_ICONS`, `AGENT_REPOS_UI_STYLE`, `AGENT_REPOS_UI_THEME`, `AGENT_REPOS_UI_COLUMNS`, `AGENT_REPOS_SCAN_TIMEOUT`, `AGENT_REPOS_EXEC_CONCURRENCY`, `AGENT_REPOS_SYNC_FETCH_ON_START`, `AGENT_REPOS_LOGS_KEEP`, `AGENT_REPOS_LOGS_MAX_AGE`.
 
 ## 多仓 Worktree 视图
 
@@ -177,7 +177,7 @@ repos links rm live/example-config  # 安全解绑并清理验证过的入口，
 
 `status` 与 `menu` TUI 支持按需定制展示列（`agent-repos config set ui.columns path,remote,branch,status,desc`）以及远端平台图标模式（`ui.icons`: `auto`、`nerdfont`、`unicode`、`ascii`，也支持 `AGENT_REPOS_ICONS` / `NERD_FONT=0|1` / `NO_COLOR` 降级）。`desc` 列按终端宽字符显示宽度自动截断并在窄屏自动折叠；在 `menu` TUI 中按 `Tab` 或 `b` 可切入全量仓库浏览视图（支持 `/` 即时搜索及底部完整换行详情区）。
 
-子模块未配置分支时默认固定版本，`update=none` 会跳过。“快照差异”表示子模块当前提交与父仓索引中的指针不同，日常开发可以保留这种差异。本地只读扫描（默认上限 `min(NumCPU, 6)`）与远端拉取/同步预检（默认上限 `4`）均使用受控并发池并保持确定性顺序，实际写操作严格按先子后父串行执行；可用 `-j` / `--concurrency N`（1–32）显式覆盖（如 `--concurrency 1` 退回串行排错）。
+子模块未配置分支时默认固定版本，`update=none` 会跳过。“快照差异”表示子模块当前提交与父仓索引中的指针不同，日常开发可以保留这种差异。本地只读扫描（默认上限 `min(NumCPU, 6)`）与远端拉取/同步预检（默认上限 `4`）均使用受控并发池并保持确定性顺序，实际写操作严格按先子后父串行执行；可用 `-j` / `--concurrency N`（1–32）显式覆盖（如 `--concurrency 1` 退回串行排错）。只读 Git 探测默认隔离 `GIT_OPTIONAL_LOCKS=0`，并在交互 TTY 的 `stderr` 上实时展示扫描进度与当前最慢仓库（`--plain`/`--json`/管道零输出）；单仓扫描超时默认 `15s`（`0` 禁用，支持 `--scan-timeout`、`AGENT_REPOS_SCAN_TIMEOUT` 与本机/全局 `scan.timeout`）。超时仓绝不视为干净：其余仓照常完成且只读命令以非 0 退出，`menu` 锁定写操作并以横幅提示，写/规划/执行命令拒绝继续。
 
 ## 交互快捷菜单（`menu`）
 

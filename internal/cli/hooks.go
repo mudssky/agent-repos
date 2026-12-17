@@ -76,7 +76,7 @@ func runHookStageCLI(ctx context.Context, l i18n.Language, cmd *cobra.Command, r
 }
 
 func runHooksWorkspaceCLI(ctx context.Context, l i18n.Language, cmd *cobra.Command, sub string, selectors []string, cfg hooksCLIConfig) error {
-	root, err := workspace.ResolveRootWithOptions(cfg.dir, cfg.dirSet, cfg.top)
+	root, err := workspace.ResolveRootWithContext(ctx, cfg.dir, cfg.dirSet, cfg.top)
 	if err != nil {
 		return err
 	}
@@ -107,6 +107,9 @@ func runHooksWorkspaceCLI(ctx context.Context, l i18n.Language, cmd *cobra.Comma
 	}
 	if sub == hooksActionStatus {
 		return ops.RenderHooksStatusReport(l, cmd.OutOrStdout(), ops.RunHooksStatusWithPolicies(ctx, repos, policyCtx), cfg.asJSON)
+	}
+	if err := workspace.CheckOperationalScanHealth(repos); err != nil {
+		return err
 	}
 	if err := workspace.CheckOperationalLinkHealth(repos); err != nil {
 		return err
@@ -155,7 +158,7 @@ func runHooksExportCLI(ctx context.Context, l i18n.Language, cmd *cobra.Command,
 	if len(rest) > 1 {
 		return errors.New("usage: agent-repos hooks export [repo] [--write] [--force] [--dry-run]")
 	}
-	root, err := workspace.ResolveRootWithOptions(cfg.dir, cfg.dirSet, cfg.top)
+	root, err := workspace.ResolveRootWithContext(ctx, cfg.dir, cfg.dirSet, cfg.top)
 	if err != nil {
 		return err
 	}

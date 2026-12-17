@@ -119,6 +119,13 @@ const (
 
 // Options computes the ordered menu/plan choices for repos.
 func Options(l i18n.Language, repos []Repository) []Choice {
+	if len(IncompleteRepos(repos)) > 0 {
+		// Partial scan results must not expose write, sync, or delivery actions.
+		return []Choice{
+			{"details", l.T("menu.opt.details")},
+			{"quit", l.T("menu.opt.quit")},
+		}
+	}
 	var conflict, missing, dirty, blocked, tracked, lag, lagBlocked, pins bool
 	for _, r := range repos {
 		if r.IsLazyUncloned() {

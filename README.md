@@ -157,7 +157,7 @@ AGENT_REPOS_EXEC_CONCURRENCY=4 repos config explain exec.concurrency -j 6 --json
 repos config unset ui.theme
 ```
 
-`AGENT_REPOS_LANG`, `AGENT_REPOS_ICONS`, `AGENT_REPOS_UI_STYLE`, `AGENT_REPOS_UI_THEME`, `AGENT_REPOS_UI_COLUMNS`, `AGENT_REPOS_EXEC_CONCURRENCY`, `AGENT_REPOS_SYNC_FETCH_ON_START`, `AGENT_REPOS_LOGS_KEEP`, `AGENT_REPOS_LOGS_MAX_AGE`.
+`AGENT_REPOS_LANG`, `AGENT_REPOS_ICONS`, `AGENT_REPOS_UI_STYLE`, `AGENT_REPOS_UI_THEME`, `AGENT_REPOS_UI_COLUMNS`, `AGENT_REPOS_SCAN_TIMEOUT`, `AGENT_REPOS_EXEC_CONCURRENCY`, `AGENT_REPOS_SYNC_FETCH_ON_START`, `AGENT_REPOS_LOGS_KEEP`, `AGENT_REPOS_LOGS_MAX_AGE`.
 
 ## Multi-repository worktree views
 
@@ -378,6 +378,14 @@ automatic Git discovery in VS Code.
   inspection and `4` for remote fetches), while keeping deterministic output
   order and strict children-first write execution. Use `-j`/`--concurrency N`
   (1–32) to override (e.g. `--concurrency 1` for serial troubleshooting).
+- Local scan queries pass `GIT_OPTIONAL_LOCKS=0` on read-only Git checks, show
+  transient progress (completed count, slowest active repo, step, and elapsed
+  time) on interactive TTY `stderr` (never on `--plain`, `--json`, or pipes),
+  and enforce a per-repository `--scan-timeout` (default `15s`, `0` to disable;
+  also configurable via `AGENT_REPOS_SCAN_TIMEOUT` or `scan.timeout`). A timed-out
+  repository is never treated as clean: read-only views finish inspecting other
+  repositories and exit non-zero, `menu` opens in read-only mode with a warning
+  banner, and write/plan/exec commands refuse to proceed until resolved.
 
 ## Deliver staged changes
 

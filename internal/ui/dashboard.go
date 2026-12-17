@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
@@ -33,6 +34,9 @@ type Dashboard struct {
 	NoFetch                       bool
 	cancel                        context.CancelFunc
 	spin                          spinner.Model
+	scanTracker                   *ScanProgressTracker
+	ScanConcurrency               int
+	ScanTimeout                   time.Duration
 	Notice, Problem               string
 	Root                          string
 	W                             *workspace.Workspace
@@ -53,9 +57,55 @@ type Dashboard struct {
 	Err                           error
 }
 
-// Init kicks off an asynchronous remote refresh when sync.fetchOnStart is enabled.
+type scanTickMsg time.Time
+
+type scanResultMsg struct {
+	w   *workspace.Workspace
+	err error
+}
+
+func scanProgressTick() tea.Cmd {
+	return tea.Tick(defaultScanRefreshInterval, func(t time.Time) tea.Msg {
+		return scanTickMsg(t)
+	})
+}
+
+const (
+	pageScan = "scan"
+	keyEsc   = "esc"
+)
+
+// StartScan starts a cancellable background workspace discovery with live progress tracking.
+func (m *Dashboard) StartScan() tea.Cmd {
+	m.Page = pageScan
+	m.scanTracker = NewScanProgressTracker()
+	m.spin = spinner.New()
+	parentCtx := context.Background()
+	if m.Cmd != nil && m.Cmd.Context() != nil {
+		parentCtx = m.Cmd.Context()
+	}
+	ctx, cancel := context.WithCancel(parentCtx)
+	m.cancel = cancel
+	root := m.Root
+	tracker := m.scanTracker
+	cfg := workspace.DiscoverConfig{
+		Concurrency: m.ScanConcurrency,
+		Timeout:     m.ScanTimeout,
+		Observer:    tracker.Observe,
+	}
+	return tea.Batch(m.spin.Tick, scanProgressTick(), func() tea.Msg {
+		defer cancel()
+		w, err := workspace.DiscoverWithConfig(ctx, root, cfg)
+		return scanResultMsg{w: w, err: err}
+	})
+}
+
+// Init starts asynchronous workspace scanning when opened in scan mode, or remote refresh when enabled.
 func (m *Dashboard) Init() tea.Cmd {
-	if !m.NoFetch && m.Prefs["sync.fetchOnStart"] == "true" {
+	if m.Page == pageScan {
+		return m.StartScan()
+	}
+	if !m.NoFetch && m.Prefs["sync.fetchOnStart"] == "true" && (m.W == nil || len(m.W.IncompleteRepos()) == 0) {
 		return m.StartRefresh()
 	}
 	return nil
@@ -76,8 +126,12 @@ type refreshResult struct {
 }
 type updateTag string
 
-// StartRefresh starts a cancellable background fetch across refreshable repositories.
+// StartRefresh starts a cancellable background fetch across refreshable repositories,
+// or re-runs a local workspace scan when the current view has incomplete/timed-out entries.
 func (m *Dashboard) StartRefresh() tea.Cmd {
+	if m.W == nil || len(m.W.IncompleteRepos()) > 0 {
+		return m.StartScan()
+	}
 	if !slices.ContainsFunc(m.W.Repos, workspace.CanRefresh) {
 		return nil
 	}
@@ -86,6 +140,7 @@ func (m *Dashboard) StartRefresh() tea.Cmd {
 	m.cancel = cancel
 	m.spin = spinner.New()
 	repos, root := m.W.Repos, m.Root
+	concurrency, timeout := m.ScanConcurrency, m.ScanTimeout
 	return tea.Batch(m.spin.Tick, func() tea.Msg {
 		defer cancel()
 		err := workspace.RefreshContext(ctx, repos)
@@ -93,7 +148,13 @@ func (m *Dashboard) StartRefresh() tea.Cmd {
 			err = ctx.Err()
 		}
 		// A failed or cancelled batch can still have updated some tracking refs.
-		next, scanErr := workspace.Discover(root, false)
+		next, scanErr := workspace.DiscoverWithConfig(context.WithoutCancel(ctx), root, workspace.DiscoverConfig{
+			Concurrency: concurrency,
+			Timeout:     timeout,
+		})
+		if scanErr == nil && next != nil {
+			next.Repos = workspace.FilterOperationalRepos(next.Repos)
+		}
 		return refreshResult{next, err, scanErr}
 	})
 }
@@ -167,11 +228,32 @@ func (m *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case updateTag:
 		m.Notice = string(v)
 	case spinner.TickMsg:
-		if m.Page == "refresh" {
+		if m.Page == "refresh" || m.Page == pageScan {
 			var cmd tea.Cmd
 			m.spin, cmd = m.spin.Update(v)
 			return m, cmd
 		}
+	case scanTickMsg:
+		if m.Page == pageScan {
+			return m, scanProgressTick()
+		}
+	case scanResultMsg:
+		m.cancel = nil
+		if v.err != nil {
+			m.Err = v.err
+			return m, tea.Quit
+		}
+		opW := *v.w
+		opW.Repos = workspace.FilterOperationalRepos(v.w.Repos)
+		m.W = &opW
+		if cmd := m.resetChoices(); cmd != nil {
+			return m, cmd
+		}
+		if !m.NoFetch && m.Prefs["sync.fetchOnStart"] == "true" && len(m.W.IncompleteRepos()) == 0 {
+			cmd := m.StartRefresh()
+			return m, cmd
+		}
+		return m, nil
 	case refreshResult:
 		m.cancel = nil
 		if v.scanErr != nil {
@@ -202,10 +284,23 @@ func (m *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.cancel != nil {
 				m.cancel()
 			}
+			if m.Page == pageScan {
+				m.Err = context.Canceled
+			}
 			return m, tea.Quit
 		}
+		if m.Page == pageScan {
+			if key == keyEsc || key == "q" {
+				if m.cancel != nil {
+					m.cancel()
+				}
+				m.Err = context.Canceled
+				return m, tea.Quit
+			}
+			return m, nil
+		}
 		if m.Page == "refresh" {
-			if key == "esc" {
+			if key == keyEsc {
 				m.cancel()
 			}
 			return m, nil
@@ -296,6 +391,12 @@ func (m *Dashboard) View() string {
 		return wrap(m.SettingsView())
 	case "repos":
 		return m.ReposView()
+	case pageScan:
+		line := l.T("dashboard.refreshing")
+		if m.scanTracker != nil {
+			line = FormatScanProgressLine(m.scanTracker.Snapshot(time.Now()))
+		}
+		return m.spin.View() + " " + fit(line) + "\n\n" + m.palette().render(m.palette().dim, fit(l.T("dashboard.scanning_hint")))
 	case "refresh":
 		return m.spin.View() + " " + wrap(l.T("dashboard.refreshing"))
 	case "problem":
@@ -331,6 +432,9 @@ func (m *Dashboard) View() string {
 	title := filepath.Base(m.Root) + "  /  " + s.Title
 	rows := renderDashboardRepoRows(l, s, m.W.Skipped, width, compact, m.Verbose, showRemote, showBranch, showStatus, showDesc, iconMode, pal)
 	top := []string{m.accent(fit(title)), pal.render(pal.dim, ansi.Wrap(s.Counts, width, ""))}
+	if incomplete := m.W.IncompleteRepos(); len(incomplete) > 0 {
+		top = append(top, pal.render(pal.danger, fit(l.Tf("dashboard.partial_scan_banner", len(incomplete)))))
+	}
 	footer := l.T("dashboard.footer")
 	if m.Notice != "" {
 		footer = m.Notice + " → agent-repos update  ·  " + footer
@@ -1020,28 +1124,98 @@ func Menu(cmd *cobra.Command, root string, w *workspace.Workspace, verbose, noFe
 		}
 	}
 	if !interactive(cmd) || m.appearance("style") == "plain" {
-		return Preview(l, out, w, choices, verbose, false)
+		if err := Preview(l, out, w, choices, verbose, false); err != nil {
+			return err
+		}
+		return workspace.CheckOperationalScanHealth(w.Repos)
 	}
-	if _, err = tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+	return runMenuDashboard(m, root, verbose)
+}
+
+// MenuAsync opens the interactive Bubble Tea menu immediately in a live scan progress view,
+// falling back to a synchronous scan and read-only preview for non-interactive or --plain runs.
+func MenuAsync(cmd *cobra.Command, root string, verbose, noFetch bool, discoverCfg workspace.DiscoverConfig) error {
+	l := CommandLanguage(cmd)
+	out := cmd.OutOrStdout()
+	prefs, err := config.Settings(root)
+	if err != nil {
+		return err
+	}
+	m := &Dashboard{
+		Cmd:             cmd,
+		Root:            root,
+		L:               l,
+		Verbose:         verbose,
+		NoFetch:         noFetch,
+		Prefs:           prefs,
+		ScanConcurrency: discoverCfg.Concurrency,
+		ScanTimeout:     discoverCfg.Timeout,
+		Page:            pageScan,
+		Width:           80,
+		Height:          24,
+	}
+	for _, name := range []string{"style", "theme"} {
+		if err := config.ValidatePref("ui."+name, m.appearance(name)); err != nil {
+			return err
+		}
+	}
+	if !interactive(cmd) || m.appearance("style") == "plain" {
+		ctx := context.Background()
+		if cmd != nil && cmd.Context() != nil {
+			ctx = cmd.Context()
+		}
+		w, err := workspace.DiscoverWithConfig(ctx, root, discoverCfg)
+		if err != nil {
+			return err
+		}
+		opW := *w
+		opW.Repos = workspace.FilterOperationalRepos(w.Repos)
+		choices, err := workspace.Recommend(l, root, &opW, true)
+		if err != nil {
+			return err
+		}
+		if err := Preview(l, out, &opW, choices, verbose, false); err != nil {
+			return err
+		}
+		return workspace.CheckOperationalScanHealth(opW.Repos)
+	}
+	return runMenuDashboard(m, root, verbose)
+}
+
+func runMenuDashboard(m *Dashboard, root string, verbose bool) error {
+	out := m.Cmd.OutOrStdout()
+	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
 		return err
 	}
 	if m.Err != nil {
 		return m.Err
 	}
 	action := m.Action
-	w, l = m.W, m.L
+	w, l := m.W, m.L
 	switch action {
 	case "plain":
-		return Preview(l, out, w, m.Choices, verbose, false)
+		if err := Preview(l, out, w, m.Choices, verbose, false); err != nil {
+			return err
+		}
+		return workspace.CheckOperationalScanHealth(w.Repos)
 	case "", "quit":
 		return nil
 	case "details":
-		return OverviewWithOptions(l, out, w, true, DisplayOptions{
+		if err := OverviewWithOptions(l, out, w, true, DisplayOptions{
 			Columns: m.Prefs["ui.columns"],
 			Icons:   m.Prefs["ui.icons"],
-		})
+		}); err != nil {
+			return err
+		}
+		return workspace.CheckOperationalScanHealth(w.Repos)
 	case "prompt":
 		return Handoff(l, out, root, w.Repos, m.Delivery.Note)
+	}
+	if err := workspace.CheckOperationalScanHealth(w.Repos); err != nil {
+		return err
+	}
+	var err error
+	switch action {
 	case "resolve":
 		err = workspace.ResolveConflicts(root, w.Repos, m.Delivery.Note)
 		if err == nil {
