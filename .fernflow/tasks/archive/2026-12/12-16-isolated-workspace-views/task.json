@@ -1,0 +1,39 @@
+{
+  "id": "isolated-workspace-views",
+  "name": "isolated-workspace-views",
+  "title": "多仓 Worktree 隔离视图与可配置父目录",
+  "description": "以 Git worktree 组合选中仓，支持自定义视图存放目录和普通目录或父仓 worktree 两种根模式；限制自动发现范围，提供预演、启动与安全清理，不提供操作系统级沙箱。",
+  "status": "completed",
+  "dev_type": "feature",
+  "scope": "workspace-isolation",
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-16",
+  "completedAt": "2026-12-17",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "internal/workspace/workspace.go",
+    "internal/manifest/manifest.go",
+    "internal/workspace/filter.go",
+    "internal/config/config.go",
+    "internal/cli/cli.go",
+    "internal/cli/completion.go"
+  ],
+  "notes": "来自 dev-workspace 多仓治理讨论，优先级排在 lazy/mv/列定制与 adopt 之后。",
+  "meta": {
+    "fernflow": {
+      "depends_on": [
+        "12-17-unified-config"
+      ]
+    }
+  }
+}
