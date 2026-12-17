@@ -16,17 +16,18 @@ import (
 
 // Filter holds dynamic repository selection flags shared across commands.
 type Filter struct {
-	Exact  bool   `json:"exact,omitempty"`
-	Since  string `json:"since,omitempty"`
-	Dirty  bool   `json:"dirty,omitempty"`
-	Clean  bool   `json:"clean,omitempty"`
-	Staged bool   `json:"staged,omitempty"`
-	Behind bool   `json:"behind,omitempty"`
-	Ahead  bool   `json:"ahead,omitempty"`
-	Branch string `json:"branch,omitempty"`
-	Kind   string `json:"kind,omitempty"`
-	Remote string `json:"remote,omitempty"`
-	Tag    string `json:"tag,omitempty"`
+	Exact           bool   `json:"exact,omitempty"`
+	Since           string `json:"since,omitempty"`
+	Dirty           bool   `json:"dirty,omitempty"`
+	Clean           bool   `json:"clean,omitempty"`
+	Staged          bool   `json:"staged,omitempty"`
+	Behind          bool   `json:"behind,omitempty"`
+	Ahead           bool   `json:"ahead,omitempty"`
+	Branch          string `json:"branch,omitempty"`
+	Kind            string `json:"kind,omitempty"`
+	Remote          string `json:"remote,omitempty"`
+	Tag             string `json:"tag,omitempty"`
+	IncludeExplicit bool   `json:"-"`
 }
 
 // HasDynamic reports whether any dynamic filter flag is set.
@@ -160,7 +161,8 @@ func (w *Workspace) PreFilterStatic(selectors []string, rf Filter) ([]Repository
 	if err := rf.Validate(); err != nil {
 		return nil, err
 	}
-	repos, err := w.SelectReposWithExcludes(selectors, rf.Exact)
+	includeExplicit := rf.IncludeExplicit || rf.Kind == kindLinked
+	repos, err := w.SelectReposWithPolicy(selectors, rf.Exact, includeExplicit)
 	if err != nil {
 		return nil, err
 	}
@@ -193,38 +195,50 @@ func MatchesRemoteFilter(r Repository, pattern string) bool {
 	return false
 }
 
-func (w *Workspace) matchSelector(raw string, exact bool, isExclude bool) (map[string]bool, error) {
-	filter := NormalizeSelector(raw)
+func (w *Workspace) matchRootSelector(exact, isExclude, includeExplicit bool) map[string]bool {
 	matched := map[string]bool{}
+	if exact || isExclude {
+		for _, r := range w.Repos {
+			if r.Path == "." {
+				matched[r.Path] = true
+			}
+		}
+		return matched
+	}
+	for _, r := range w.Repos {
+		if !includeExplicit && r.IsExplicitOnly() {
+			continue
+		}
+		matched[r.Path] = true
+	}
+	return matched
+}
+
+func (w *Workspace) selectorPatterns(filter string) ([]string, error) {
+	if !strings.HasPrefix(filter, "@") {
+		return []string{filter}, nil
+	}
+	patterns, ok := w.Groups[filter[1:]]
+	if !ok || len(patterns) == 0 {
+		return nil, fmt.Errorf("unknown group %q", filter)
+	}
+	return patterns, nil
+}
+
+func (w *Workspace) matchSelector(raw string, exact, isExclude, includeExplicit bool) (map[string]bool, error) {
+	filter := NormalizeSelector(raw)
 	if filter == "" {
 		return nil, fmt.Errorf("empty selector %q", raw)
 	}
 	// Excluding "." removes only the root repository, never the entire workspace.
 	if filter == "." {
-		if exact || isExclude {
-			for _, r := range w.Repos {
-				if r.Path == "." {
-					matched[r.Path] = true
-				}
-			}
-			return matched, nil
-		}
-		for _, r := range w.Repos {
-			matched[r.Path] = true
-		}
-		return matched, nil
+		return w.matchRootSelector(exact, isExclude, includeExplicit), nil
 	}
-	var patterns []string
-	if strings.HasPrefix(filter, "@") {
-		groupName := filter[1:]
-		var ok bool
-		patterns, ok = w.Groups[groupName]
-		if !ok || len(patterns) == 0 {
-			return nil, fmt.Errorf("unknown group %q", filter)
-		}
-	} else {
-		patterns = []string{filter}
+	patterns, err := w.selectorPatterns(filter)
+	if err != nil {
+		return nil, err
 	}
+	matched := map[string]bool{}
 	for _, r := range w.Repos {
 		for _, p := range patterns {
 			hit, err := path.Match(p, r.Path)
@@ -240,6 +254,46 @@ func (w *Workspace) matchSelector(raw string, exact bool, isExclude bool) (map[s
 	return matched, nil
 }
 
+func splitSelectorFilters(filters []string) (includes, excludes []string, err error) {
+	for _, raw := range filters {
+		if after, ok := strings.CutPrefix(raw, "!"); ok {
+			if after == "" {
+				return nil, nil, fmt.Errorf("invalid exclude selector %q", raw)
+			}
+			excludes = append(excludes, after)
+		} else {
+			includes = append(includes, raw)
+		}
+	}
+	return includes, excludes, nil
+}
+
+func (w *Workspace) resolveIncludedPaths(includes []string, exact, includeExplicit bool) (map[string]bool, error) {
+	selected := map[string]bool{}
+	if len(includes) == 0 {
+		for _, r := range w.Repos {
+			if !includeExplicit && r.IsExplicitOnly() {
+				continue
+			}
+			selected[r.Path] = true
+		}
+		return selected, nil
+	}
+	for _, raw := range includes {
+		m, err := w.matchSelector(raw, exact, false, includeExplicit)
+		if err != nil {
+			return nil, err
+		}
+		if len(m) == 0 {
+			return nil, fmt.Errorf("no repositories match %q", raw)
+		}
+		for p := range m {
+			selected[p] = true
+		}
+	}
+	return selected, nil
+}
+
 // SelectRepos resolves include/exclude selectors on w.
 func (w *Workspace) SelectRepos(filters []string, exact bool) ([]Repository, error) {
 	return w.SelectReposWithExcludes(filters, exact)
@@ -250,7 +304,8 @@ func (w *Workspace) SelectAndFilter(ctx context.Context, selectors []string, rf 
 	if err := rf.Validate(); err != nil {
 		return nil, err
 	}
-	repos, err := w.SelectReposWithExcludes(selectors, rf.Exact)
+	includeExplicit := rf.IncludeExplicit || rf.Kind == kindLinked
+	repos, err := w.SelectReposWithPolicy(selectors, rf.Exact, includeExplicit)
 	if err != nil {
 		return nil, err
 	}
@@ -261,52 +316,35 @@ func (w *Workspace) SelectAndFilter(ctx context.Context, selectors []string, rf 
 }
 
 // SelectReposWithExcludes resolves positive selectors and `!` exclusions while keeping workspace order.
+// Unscoped calls exclude explicit-only runtime links by default.
 func (w *Workspace) SelectReposWithExcludes(filters []string, exact bool) ([]Repository, error) {
+	return w.SelectReposWithPolicy(filters, exact, false)
+}
+
+// SelectReposWithPolicy resolves positive selectors and `!` exclusions while controlling whether
+// unscoped calls (no positive selectors or non-exact ".") include explicit-only runtime links.
+func (w *Workspace) SelectReposWithPolicy(filters []string, exact, includeExplicit bool) ([]Repository, error) {
 	// Never include the parent in bulk operations, even via a wildcard.
 	if w.viewParent != nil && exact && slices.Contains(filters, ".") {
 		parent := *w.viewParent
 		scoped := *w
 		scoped.viewParent = nil
 		scoped.Repos = append([]Repository{parent}, w.Repos...)
-		return scoped.SelectReposWithExcludes(filters, true)
+		return scoped.SelectReposWithPolicy(filters, true, includeExplicit)
 	}
-	var includes, excludes []string
-	for _, raw := range filters {
-		if after, ok := strings.CutPrefix(raw, "!"); ok {
-			expr := after
-			if expr == "" {
-				return nil, fmt.Errorf("invalid exclude selector %q", raw)
-			}
-			excludes = append(excludes, expr)
-		} else {
-			includes = append(includes, raw)
-		}
+	includes, excludes, err := splitSelectorFilters(filters)
+	if err != nil {
+		return nil, err
 	}
 	if exact && len(includes) == 0 && len(excludes) == 0 {
 		return nil, errors.New("--exact requires at least one selector")
 	}
-
-	selected := map[string]bool{}
-	if len(includes) == 0 {
-		for _, r := range w.Repos {
-			selected[r.Path] = true
-		}
-	} else {
-		for _, raw := range includes {
-			m, err := w.matchSelector(raw, exact, false)
-			if err != nil {
-				return nil, err
-			}
-			if len(m) == 0 {
-				return nil, fmt.Errorf("no repositories match %q", raw)
-			}
-			for p := range m {
-				selected[p] = true
-			}
-		}
+	selected, err := w.resolveIncludedPaths(includes, exact, includeExplicit)
+	if err != nil {
+		return nil, err
 	}
 	for _, raw := range excludes {
-		m, err := w.matchSelector(raw, exact, true)
+		m, err := w.matchSelector(raw, exact, true, true)
 		if err != nil {
 			return nil, err
 		}
@@ -314,7 +352,6 @@ func (w *Workspace) SelectReposWithExcludes(filters []string, exact bool) ([]Rep
 			delete(selected, p)
 		}
 	}
-
 	var out []Repository
 	for _, r := range w.Repos {
 		if selected[r.Path] {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/gitx"
+	"github.com/mudssky/agent-repos/internal/links"
 	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/view"
 )
@@ -27,6 +28,10 @@ type Repository struct {
 	Tags               []string `json:"tags,omitempty"`
 	Lazy               bool     `json:"lazy,omitempty"`
 	Missing            bool     `json:"missing,omitempty"`
+	LinkPolicy         string   `json:"linkPolicy,omitempty"`
+	LinkStatus         string   `json:"linkStatus,omitempty"`
+	LinkError          string   `json:"linkError,omitempty"`
+	LinkMounted        bool     `json:"linkMounted,omitempty"`
 	Branch             string   `json:"branch,omitempty"`
 	Head               string   `json:"head,omitempty"`
 	Upstream           string   `json:"upstream,omitempty"`
@@ -51,9 +56,51 @@ type Repository struct {
 	inspected          bool
 }
 
+const kindLinked = "linked"
+
 // IsLazyUncloned reports whether r is a lazy/archive repository that has not been cloned locally.
 func (r Repository) IsLazyUncloned() bool {
 	return r.Lazy && r.Missing
+}
+
+// IsExplicitOnly reports whether r is a linked runtime repository excluded from unscoped
+// operational commands unless explicitly selected.
+func (r Repository) IsExplicitOnly() bool {
+	return r.Kind == kindLinked && r.LinkPolicy == manifest.LinkPolicyExplicit
+}
+
+// HasLinkProblem reports whether r is a managed linked repository whose active binding
+// has drifted or gone stale and requires re-applying before write/exec operations.
+func (r Repository) HasLinkProblem() bool {
+	return r.Kind == kindLinked && (r.LinkStatus == links.StatusDrifted || r.LinkStatus == links.StatusStale)
+}
+
+// CheckOperationalLinkHealth returns an error if any selected repository has a drifted
+// or stale runtime link binding, blocking write or execution commands until fixed.
+func CheckOperationalLinkHealth(repos []Repository) error {
+	for _, r := range repos {
+		if !r.HasLinkProblem() {
+			continue
+		}
+		detail := r.LinkError
+		if detail == "" {
+			detail = "active link binding is " + r.LinkStatus
+		}
+		return fmt.Errorf("%s: %s (run 'agent-repos links apply' or 'agent-repos links remove %s')", r.Path, detail, r.Path)
+	}
+	return nil
+}
+
+// FilterOperationalRepos returns a shallow copy of repos excluding explicit-only runtime links.
+func FilterOperationalRepos(repos []Repository) []Repository {
+	out := make([]Repository, 0, len(repos))
+	for _, r := range repos {
+		if r.IsExplicitOnly() {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // EffectiveURL returns the manifest-declared URL or falls back to the repository's local origin URL.
@@ -411,7 +458,7 @@ func (w *Workspace) InspectPaths(ctx context.Context, root string, targetPaths m
 	}
 	var indices []int
 	for i, r := range w.Repos {
-		if r.Missing || r.inspected {
+		if r.Missing || r.inspected || r.LinkStatus == links.StatusDrifted {
 			continue
 		}
 		if targetPaths != nil && !targetPaths[r.Path] {
@@ -466,23 +513,107 @@ func (w *Workspace) InspectPaths(ctx context.Context, root string, targetPaths m
 	return nil
 }
 
-// appendLocalLinks attaches cross-directory external repositories declared in untracked
-// agent-repos.local.yaml. Linked repositories participate in status/sync/commit/push/exec/run
-// but never trigger parent init cloning or .gitignore writes.
+// appendLocalLinks attaches both activated template-backed runtime links and legacy local-only
+// links declared in untracked agent-repos.local.yaml. Linked repositories never trigger parent
+// init cloning or tracked .gitignore writes.
 func (w *Workspace) appendLocalLinks(root string, skipInspect bool) error {
-	links, err := config.LoadLocalLinks(root)
+	activeBindings, err := links.LoadActiveBindings(root)
 	if err != nil {
 		return err
 	}
-	if len(links) == 0 {
+	legacyLinks, err := config.LoadLocalLinks(root)
+	if err != nil {
+		return err
+	}
+	if len(activeBindings) == 0 && len(legacyLinks) == 0 {
 		return nil
 	}
 	existing := map[string]bool{}
+	seenReals := map[string]string{}
 	for _, r := range w.Repos {
 		existing[r.Path] = true
+		if r.Dir != "" && !r.Missing {
+			if realDir, rerr := filepath.EvalSymlinks(r.Dir); rerr == nil {
+				seenReals[filepath.Clean(realDir)] = r.Path
+			}
+		}
 	}
 	rootManifest, _ := manifest.Load(root)
-	for _, lk := range links {
+
+	if err := w.appendActiveLinkBindings(activeBindings, rootManifest, existing, seenReals, skipInspect); err != nil {
+		return err
+	}
+	return w.appendLegacyLocalLinks(legacyLinks, rootManifest, existing, seenReals, skipInspect)
+}
+
+func (w *Workspace) appendActiveLinkBindings(
+	bindings []links.ActiveBinding,
+	rootManifest manifest.Manifest,
+	existing map[string]bool,
+	seenReals map[string]string,
+	skipInspect bool,
+) error {
+	for _, b := range bindings {
+		if existing[b.Key] {
+			return fmt.Errorf("link %q conflicts with workspace repository path", b.Key)
+		}
+		if len(w.Repos) >= 1024 {
+			return errors.New("workspace exceeds 1024 repositories")
+		}
+		canonReal := filepath.Clean(b.RealPath)
+		if canonReal != "" {
+			if _, dup := seenReals[canonReal]; dup {
+				continue
+			}
+		}
+		r := Repository{
+			Path:        b.Key,
+			Dir:         b.Dir,
+			Kind:        kindLinked,
+			Remote:      b.Remote,
+			Desc:        b.Desc,
+			Tags:        manifest.MergeTags(b.Tags),
+			Target:      b.Branch,
+			LinkPolicy:  b.Policy,
+			LinkStatus:  b.LinkStatus,
+			LinkError:   b.LinkError,
+			LinkMounted: b.Mounted,
+		}
+		hasGit := b.Dir != "" && gitx.Exists(filepath.Join(b.Dir, ".git"))
+		if !hasGit {
+			r.Missing = true
+		}
+		if b.LinkStatus != links.StatusDrifted && hasGit {
+			if m, merr := manifest.Load(b.Dir); merr == nil {
+				applyManifestMetadata(&r, m)
+			}
+			if !skipInspect {
+				if err := r.Inspect(); err != nil {
+					// Surface drifted/stale inspect failures per-row so read-only commands stay usable.
+					r.LinkStatus = links.StatusDrifted
+					r.LinkError = err.Error()
+				} else if r.Remote == "" {
+					r.Remote = rootManifest.MatchRemoteAlias(r.EffectiveURL())
+				}
+			}
+		}
+		w.Repos = append(w.Repos, r)
+		existing[b.Key] = true
+		if canonReal != "" {
+			seenReals[canonReal] = b.Key
+		}
+	}
+	return nil
+}
+
+func (w *Workspace) appendLegacyLocalLinks(
+	legacyLinks []config.LocalLink,
+	rootManifest manifest.Manifest,
+	existing map[string]bool,
+	seenReals map[string]string,
+	skipInspect bool,
+) error {
+	for _, lk := range legacyLinks {
 		if existing[lk.Key] {
 			return fmt.Errorf("%s: link %q conflicts with workspace repository path", config.LocalName, lk.Key)
 		}
@@ -492,7 +623,7 @@ func (w *Workspace) appendLocalLinks(root string, skipInspect bool) error {
 		r := Repository{
 			Path:   lk.Key,
 			Dir:    lk.Dir,
-			Kind:   "linked",
+			Kind:   kindLinked,
 			Remote: lk.Remote,
 			Desc:   lk.Desc,
 			Tags:   manifest.MergeTags(lk.Tags),
@@ -503,6 +634,13 @@ func (w *Workspace) appendLocalLinks(root string, skipInspect bool) error {
 			w.Repos = append(w.Repos, r)
 			existing[lk.Key] = true
 			continue
+		}
+		if realDir, rerr := filepath.EvalSymlinks(lk.Dir); rerr == nil {
+			canon := filepath.Clean(realDir)
+			if _, dup := seenReals[canon]; dup {
+				continue
+			}
+			seenReals[canon] = lk.Key
 		}
 		if m, err := manifest.Load(lk.Dir); err == nil {
 			applyManifestMetadata(&r, m)

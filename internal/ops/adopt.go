@@ -89,6 +89,9 @@ func ScanUnmanagedRepos(root string) ([]UnmanagedRepo, error) {
 	for rel := range m.Repos {
 		managed[rel] = true
 	}
+	for rel := range m.LinkTemplates {
+		managed[rel] = true
+	}
 	for rel := range subs {
 		managed[rel] = true
 	}

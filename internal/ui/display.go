@@ -72,6 +72,13 @@ type repoSummaryCounts struct {
 
 func summarizeRepoParts(l i18n.Language, r workspace.Repository, filenames, upstreams bool, counts *repoSummaryCounts) []string {
 	var state []string
+	if r.HasLinkProblem() {
+		label := "link " + r.LinkStatus
+		if r.LinkError != "" {
+			label += " (" + r.LinkError + ")"
+		}
+		return []string{label}
+	}
 	if r.Missing {
 		state = append(state, l.T("common.missing"))
 	}
@@ -186,6 +193,13 @@ type displayTableRow struct {
 }
 
 func formatRepoStatusText(l i18n.Language, r workspace.Repository, verbose bool) string {
+	if r.HasLinkProblem() {
+		label := "link " + r.LinkStatus
+		if r.LinkError != "" {
+			label += ": " + r.LinkError
+		}
+		return label
+	}
 	var states []string
 	if r.Operation != "" {
 		states = append(states, r.Operation)

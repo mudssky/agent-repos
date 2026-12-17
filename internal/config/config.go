@@ -313,15 +313,8 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 			}
 			continue
 		}
-		if key == "links" {
-			if !requireUntracked {
-				return nil, nil, fmt.Errorf("%s: links is only supported in workspace %s", file, LocalName)
-			}
-			if sections[key] {
-				return nil, nil, fmt.Errorf("%s: duplicate key %q", file, key)
-			}
-			sections[key] = true
-			if _, err := parseLinksNode(file, value); err != nil {
+		if key == "links" || key == "linkOverrides" {
+			if err := validateLocalLinkSection(file, key, value, requireUntracked, sections); err != nil {
 				return nil, nil, err
 			}
 			continue

@@ -26,6 +26,12 @@ syncPrompt:
 #   baseDir: ~/.local/share/agent-repos/views
 #   parentMode: directory # directory or worktree
 #   branchTemplate: "view/{name}"
+# Optional local overrides for shared linkTemplates in agent-repos.yaml (never commit):
+# linkOverrides:
+#   live/example-config:
+#     path: ~/.config/example
+#     # enabled: false
+#     # mount: true
 # Optional local-only cross-directory links (workspace agent-repos.local.yaml only; never commit):
 # links:
 #   external/demo: /absolute/path/to/demo

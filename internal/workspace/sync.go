@@ -20,6 +20,11 @@ func (r Repository) DetachedModule() bool {
 // Blocker returns a canonical English reason why r cannot be fast-forward synced, or empty if ready.
 func (r Repository) Blocker() string {
 	switch {
+	case r.HasLinkProblem():
+		if r.LinkError != "" {
+			return r.LinkError
+		}
+		return "linked repository is " + r.LinkStatus + "; run 'agent-repos links apply'"
 	case r.IsLazyUncloned():
 		return ""
 	case r.Missing && r.Kind == "linked":

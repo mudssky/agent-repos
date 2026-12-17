@@ -124,3 +124,31 @@ func completeMoveArgs(cmd *cobra.Command, args []string, toComplete string) ([]s
 	sort.Strings(cands)
 	return cands, cobra.ShellCompDirectiveNoFileComp
 }
+
+func completeLinksArgs(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if len(args) == 0 {
+		var subs []string
+		for _, sub := range []string{"apply", doctorAction, viewList, "remove", "scan"} {
+			if strings.HasPrefix(sub, toComplete) {
+				subs = append(subs, sub)
+			}
+		}
+		return subs, cobra.ShellCompDirectiveNoFileComp
+	}
+	root, err := completionRoot(cmd)
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	m, err := manifest.Load(root)
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	var cands []string
+	for key := range m.LinkTemplates {
+		if strings.HasPrefix(key, toComplete) {
+			cands = append(cands, key)
+		}
+	}
+	sort.Strings(cands)
+	return cands, cobra.ShellCompDirectiveNoFileComp
+}

@@ -213,7 +213,7 @@ func repoMatchesPolicy(match manifest.HookPolicyMatch, groups map[string][]strin
 		return false
 	}
 	if match.All {
-		return true
+		return !r.IsExplicitOnly()
 	}
 	if len(match.Tags) > 0 && !repoMatchesAnyTag(match.Tags, r.Tags) {
 		return false

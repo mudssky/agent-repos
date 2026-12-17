@@ -70,10 +70,12 @@ agent-repos adopt --dry-run                               # Discover & register 
 agent-repos catalog --write README.md                     # Refresh Markdown catalog block
 agent-repos doctor --json                                 # Full read-only health check
 agent-repos hooks status / install / export <repo>        # Manage worktree-safe hooks (.githooks, workspace hookPolicies via LEFTHOOK_CONFIG, or export standalone lefthook.yml)
+agent-repos links list --all / scan / apply --dry-run     # Inspect, probe on demand, and preview cross-platform runtime linkTemplates
+agent-repos links apply / doctor / rm <key>               # Explicitly activate mounts (.git/info/exclude), diagnose drift, or safely unbind without touching target files
 agent-repos run -r qa --resume                            # Resume an interrupted/failed multi-repo run (auto re-runs changed repos)
 agent-repos logs last --failed                            # Inspect complete untruncated logs for failed repositories
 agent-repos skill install --global --lang en              # Install or update this skill (en / zh-CN)
 ```
 
 - Leaf repositories can declare `desc`, `tags`, and `scripts` in `.agent-repos.yaml`, `package.json` (`"agentRepos"` + native `"scripts"`), or `pyproject.toml` (`[tool.agent-repos]` + `[project].description` + `[tool.poe.tasks]`). Child `desc` overrides parent; `tags` merge and deduplicate.
-- Local-only preferences and external cross-directory `links` live in untracked `agent-repos.local.yaml`.
+- Shared runtime repository candidates live in `agent-repos.yaml` under `linkTemplates` (default `policy: explicit`), with per-machine overrides/disables in untracked `agent-repos.local.yaml` under `linkOverrides` (and legacy local-only `links`). `explicit` runtime links stay visible in `list`/`status` but require explicit selectors (`@runtime`, `live/...`, or `--kind linked`) for `sync`/`commit`/`push`/`exec`/`run`/`search`/`hooks`/`plan`. Directory mounts do not expand OS sandbox permissions or control editor indexing.

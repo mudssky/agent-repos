@@ -326,22 +326,23 @@ func (s *ScriptSpec) UnmarshalYAML(value *yaml.Node) error {
 
 // Manifest represents a parsed agent-repos.yaml or .agent-repos.yaml file.
 type Manifest struct {
-	View         map[string]string      `yaml:"view,omitempty"`
-	UI           map[string]string      `yaml:"ui,omitempty"`
-	Exec         map[string]string      `yaml:"exec,omitempty"`
-	Agent        map[string]string      `yaml:"agent"`
-	Version      int                    `yaml:"version"`
-	Desc         string                 `yaml:"desc,omitempty"`
-	Tags         []string               `yaml:"tags,omitempty"`
-	Defaults     Defaults               `yaml:"defaults"`
-	Remotes      map[string]string      `yaml:"remotes"`
-	Lazy         []string               `yaml:"lazy"`
-	Discover     []string               `yaml:"discover,omitempty"`
-	Repos        map[string]Declaration `yaml:"repos"`
-	Groups       map[string][]string    `yaml:"groups"`
-	Scripts      map[string]ScriptSpec  `yaml:"scripts"`
-	Hooks        map[string][]HookStep  `yaml:"hooks,omitempty"`
-	HookPolicies []HookPolicy           `yaml:"hookPolicies,omitempty"`
+	View          map[string]string       `yaml:"view,omitempty"`
+	UI            map[string]string       `yaml:"ui,omitempty"`
+	Exec          map[string]string       `yaml:"exec,omitempty"`
+	Agent         map[string]string       `yaml:"agent"`
+	Version       int                     `yaml:"version"`
+	Desc          string                  `yaml:"desc,omitempty"`
+	Tags          []string                `yaml:"tags,omitempty"`
+	Defaults      Defaults                `yaml:"defaults"`
+	Remotes       map[string]string       `yaml:"remotes"`
+	Lazy          []string                `yaml:"lazy"`
+	Discover      []string                `yaml:"discover,omitempty"`
+	Repos         map[string]Declaration  `yaml:"repos"`
+	LinkTemplates map[string]LinkTemplate `yaml:"linkTemplates,omitempty"`
+	Groups        map[string][]string     `yaml:"groups"`
+	Scripts       map[string]ScriptSpec   `yaml:"scripts"`
+	Hooks         map[string][]HookStep   `yaml:"hooks,omitempty"`
+	HookPolicies  []HookPolicy            `yaml:"hookPolicies,omitempty"`
 }
 
 // Child represents a resolved direct child repository (from manifest repos, .gitmodules, or discover).
@@ -468,6 +469,9 @@ func (m Manifest) DiscoverChildren(dir string, existing map[string]bool) ([]Chil
 				childRel = relDir + "/" + name
 			}
 			if existing[childRel] {
+				continue
+			}
+			if _, isLinkTpl := m.LinkTemplates[childRel]; isLinkTpl {
 				continue
 			}
 			childAbs := filepath.Join(absDir, name)
@@ -628,6 +632,9 @@ func Load(dir string) (Manifest, error) {
 		}
 	}
 	if err := validateHookPolicies(m.HookPolicies); err != nil {
+		return m, fmt.Errorf("%s: %w", file, err)
+	}
+	if err := validateLinkTemplates(m.LinkTemplates, m.Repos); err != nil {
 		return m, fmt.Errorf("%s: %w", file, err)
 	}
 	return m, nil

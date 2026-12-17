@@ -12,6 +12,7 @@ import (
 	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/i18n"
+	"github.com/mudssky/agent-repos/internal/links"
 	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
@@ -240,7 +241,7 @@ func RunDoctor(ctx context.Context, root string, localLimit int) DoctorReport {
 			policyCtx, _ := LoadHookPolicyContext(root, w.Groups)
 			usesLefthook := len(policyCtx.Policies) > 0
 			for _, r := range w.Repos {
-				if r.Missing {
+				if r.Missing || r.HasLinkProblem() {
 					continue
 				}
 				hst := InspectRepoHooksWithPoliciesContext(ctx, r, policyCtx)
@@ -271,6 +272,26 @@ func RunDoctor(ctx context.Context, root string, localLimit int) DoctorReport {
 						Category: "unmanaged", Status: "warn", Path: u.Path,
 						Summary: "unmanaged local Git repository not declared in " + manifest.ManifestName + " or .gitmodules",
 						Hint:    "run 'agent-repos adopt --dry-run' to adopt it, or remove temporary checkouts",
+					})
+				}
+			}
+			// Check runtime repository links when linkTemplates or local overrides/bindings exist.
+			if lrep, lerr := links.Doctor(root, nil, links.DefaultRuntimeEnv()); lerr != nil {
+				rep.add(DoctorCheck{
+					Category: "links", Status: "error", Path: ".",
+					Summary: lerr.Error(),
+					Hint:    "run 'agent-repos links doctor' to inspect runtime repository link configuration",
+				})
+			} else {
+				for _, iss := range lrep.Issues {
+					status := "warn"
+					if iss.Severity == "error" {
+						status = "error"
+					}
+					rep.add(DoctorCheck{
+						Category: "links", Status: status, Path: iss.Key,
+						Summary: iss.Message,
+						Hint:    iss.Hint,
 					})
 				}
 			}

@@ -59,7 +59,7 @@ type SearchReport struct {
 func directChildExcludes(repoPath string, allRepos []workspace.Repository) []string {
 	var rels []string
 	for _, other := range allRepos {
-		if other.Path == repoPath || other.Path == "." || other.Kind == "linked" {
+		if other.Path == repoPath || other.Path == "." || (other.Kind == "linked" && !other.LinkMounted) {
 			continue
 		}
 		var rel string

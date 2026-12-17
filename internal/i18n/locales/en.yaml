@@ -1,5 +1,6 @@
 commands:
   view: "Manage isolated multi-repository Git worktrees"
+  links: "Manage cross-platform runtime repository links, overrides, and local mounts"
   agent-repos: "Inspect and safely deliver changes across a multi-repo Git workspace"
   plan: "Preview recommended actions and sync blockers without fetching"
   menu: "Open the interactive quick-action menu for sync, commit, push, and conflicts"

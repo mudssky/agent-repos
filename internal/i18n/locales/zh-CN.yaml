@@ -1,5 +1,6 @@
 commands:
   view: "管理多仓 Git Worktree 隔离视图"
+  links: "管理跨平台运行仓目录映射、本机覆盖与显式绑定"
   agent-repos: "面向人与编程 Agent 的多仓 Git 工作区控制面，默认只读输出工作区概览"
   plan: "只读查看推荐操作及同步受阻原因，支持 --json"
   menu: "打开交互式快捷操作菜单（同步、提交、推送与冲突辅助）"

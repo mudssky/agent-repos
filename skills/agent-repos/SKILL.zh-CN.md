@@ -73,10 +73,12 @@ agent-repos adopt --dry-run                               # 扫描并纳管未�
 agent-repos catalog --write README.md                     # 自动刷新 README.md 仓库目录区块
 agent-repos doctor --json                                 # 只读体检工作区、清单与配置
 agent-repos hooks status / install / export <repo>        # 管理 worktree 友好的 Git Hook（.githooks、父仓 hookPolicies 零污染 LEFTHOOK_CONFIG 编排，或导出独立 lefthook.yml）
+agent-repos links list --all / scan / apply --dry-run     # 按需探测并预演跨平台运行仓 linkTemplates 与本机 linkOverrides
+agent-repos links apply / doctor / rm <key>               # 显式激活目录映射（写 .git/info/exclude）、体检漂移或安全解绑（不动目标仓文件）
 agent-repos run -r qa --resume                            # 从上次中断/失败的批处理任务断点续跑（改过代码的仓自动重跑）
 agent-repos logs last --failed                            # 回查上次失败仓库的完整不截断日志（也支持 logs last <repo> / prune）
 agent-repos skill install --global --lang zh-CN           # 安装或更新本 Skill（支持 zh-CN / en）
 ```
 
 - 叶子仓可通过 `.agent-repos.yaml`、`package.json`（`"agentRepos"` 与原生 `"scripts"`）或 `pyproject.toml`（`[tool.agent-repos]`、`[project].description`、`[tool.poe.tasks]`）声明自身的 `desc`、`tags` 与 `scripts`（子仓 `desc` 覆盖父仓，`tags` 父子合并去重）。
-- 本机偏好与跨目录外挂仓 `links` 写在未跟踪的 `agent-repos.local.yaml`。
+- 共享运行仓候选声明写在 `agent-repos.yaml` 的 `linkTemplates`（默认 `policy: explicit`），本机路径覆盖/禁用与旧版 `links` 写在未跟踪的 `agent-repos.local.yaml`（`linkOverrides` / `links`）。`explicit` 运行仓在 `list`/`status` 可见，但 `sync`/`commit`/`push`/`exec`/`run`/`search`/`hooks`/`plan` 须通过 `@runtime`、`live/...` 或 `--kind linked` 显式选中；目录链接不控制编辑器索引或沙箱权限。

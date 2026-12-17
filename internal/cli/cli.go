@@ -152,6 +152,9 @@ func NewCommand() *cobra.Command {
 		if action == viewAction {
 			return viewCommand(cmd, root, args, rf, runDryRun, asJSON)
 		}
+		if action == linksAction {
+			return runLinksCLI(cmd, root, args, runDryRun, showAll, asJSON)
+		}
 		if action == "logs" {
 			return executeLogsCommand(l, cmd, args, logsCLIConfig{
 				dir:        root,
@@ -394,6 +397,7 @@ func NewCommand() *cobra.Command {
 		if ctx == nil {
 			ctx = context.Background()
 		}
+		rf.IncludeExplicit = action == cli.Name() || action == viewList || action == "status" || action == treeAction
 		var w *workspace.Workspace
 		doInit := (action == "init" || initMissing) && !runDryRun
 		if doInit {
@@ -591,6 +595,9 @@ func NewCommand() *cobra.Command {
 			return nil
 		}
 		if action == "exec" {
+			if err := workspace.CheckOperationalLinkHealth(repos); err != nil {
+				return err
+			}
 			if stream && asJSON {
 				return errors.New("--stream and --json cannot be combined")
 			}
@@ -637,6 +644,9 @@ func NewCommand() *cobra.Command {
 			return nil
 		}
 		if action == "search" {
+			if err := workspace.CheckOperationalLinkHealth(repos); err != nil {
+				return err
+			}
 			rep, searchErr := ops.RunSearchInRepos(ctx, repos, ops.SearchOptions{
 				Args:        execCmdArgs,
 				AllRepos:    w.Repos,
@@ -719,6 +729,9 @@ func NewCommand() *cobra.Command {
 		}
 		var execReport *workspace.ExecutionReport
 		if action == "auto" || action == "commit" || action == "push" || (action == "sync" && !locked) {
+			if err := workspace.CheckOperationalLinkHealth(repos); err != nil {
+				return err
+			}
 			if resolve {
 				err = workspace.ResolveConflicts(root, repos, d.Note)
 			} else if action == "sync" {
@@ -806,7 +819,9 @@ func NewCommand() *cobra.Command {
 			return ui.OverviewWithOptions(l, out, w, verbose, dispOpts)
 		}
 		if action == "menu" && !asJSON {
-			return ui.Menu(cmd, root, w, verbose, noFetch)
+			opW := *w
+			opW.Repos = workspace.FilterOperationalRepos(w.Repos)
+			return ui.Menu(cmd, root, &opW, verbose, noFetch)
 		}
 		if action == "plan" {
 			whole := workspace.IsWholeWorkspace(selectors, rf)
@@ -882,6 +897,7 @@ func NewCommand() *cobra.Command {
 	}
 	for _, item := range []struct{ name, desc string }{
 		{viewAction, "Manage isolated multi-repository Git worktrees"},
+		{linksAction, "Manage cross-platform runtime repository links, overrides, and local mounts"},
 		{"status", "Show local Git status without fetching"},
 		{"list", "Print matching repository paths, one per line"},
 		{"plan", "Preview recommended actions and sync blockers without fetching"},
@@ -912,6 +928,9 @@ func NewCommand() *cobra.Command {
 		sub := &cobra.Command{Use: item.name + " [path|@group ...]", Aliases: aliases[item.name], Short: item.desc, Args: cobra.ArbitraryArgs, RunE: run}
 		if item.name == viewAction {
 			bindView(sub, &runDryRun)
+		}
+		if item.name == linksAction {
+			bindLinks(sub, &runDryRun, &showAll)
 		}
 		if item.name == "list" {
 			sub.Flags().BoolVar(&listAbs, "abs", false, "print absolute repository paths")
@@ -1029,7 +1048,7 @@ func NewCommand() *cobra.Command {
 			sub.Use = item.name
 			sub.Args = cobra.NoArgs
 		}
-		if item.name != "config" && item.name != "init" && item.name != "adopt" && item.name != "add" && item.name != "mv" && item.name != "relocate" && item.name != "menu" && item.name != "doctor" && item.name != "root" && item.name != "skill" && item.name != "logs" {
+		if item.name != "config" && item.name != "init" && item.name != "adopt" && item.name != "add" && item.name != "mv" && item.name != "relocate" && item.name != "menu" && item.name != "doctor" && item.name != "root" && item.name != "skill" && item.name != "logs" && item.name != linksAction {
 			if item.name == "run" {
 				sub.ValidArgsFunction = completeRunArgs
 			} else {

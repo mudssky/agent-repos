@@ -85,6 +85,53 @@ view:
 
 清理前检查全部成员；有未提交改动、未跟踪或忽略文件、未推送提交、分支切换或身份不符时停止。未推送判断使用本地上游记录。先子后父移除，保留分支，不自动合并、推送或强删。中断后先查看 `view list` 和 `view rm NAME --dry-run`，核对剩余路径后重试。
 
+## 运行仓跨平台映射（`links`）
+
+将工作区外正在运行的本机 Git 仓库（如工具配置仓）以统一相对路径键（如 `live/example-config`）接入工作区，不复制文件、不提交本机绝对路径或软链接。
+
+在共享 `agent-repos.yaml` 中通过 `linkTemplates` 声明跨平台候选路径，在未跟踪的 `agent-repos.local.yaml` 中通过 `linkOverrides` 覆盖本机路径或禁用（旧版仅本机 `links:` 保持兼容；与 `linkTemplates`/`linkOverrides` 同键冲突时直接报错，不静默接管）：
+
+```yaml
+# agent-repos.yaml（共享）
+linkTemplates:
+  live/example-config:
+    path:
+      default: "${XDG_CONFIG_HOME}/example"
+      linux: "~/.example"
+      darwin: "~/Library/Application Support/example"
+      windows: "${APPDATA}/example"
+    desc: 本机运行配置仓
+    tags: [runtime]
+    mount: true        # 默认 true；设为 false 可仅做 CLI 虚拟挂载
+    policy: explicit   # 默认 explicit；设为 default 则参与普通无范围命令
+groups:
+  runtime: [live/*]
+```
+
+```yaml
+# agent-repos.local.yaml（未跟踪，按机器隔离）
+linkOverrides:
+  live/example-config:
+    path: /custom/path/to/example
+    # enabled: false
+```
+
+- **路径优先级与安全展开**：本机禁用（`enabled: false`）→ 本机 `linkOverrides.path` → 当前平台（`linux`/`darwin`/`windows`，WSL 的 Linux CLI 按 `linux`）→ `default`。仅对最终命中的路径展开 `~` 与白名单 `${VAR}`（`HOME`、`XDG_CONFIG_HOME`、`XDG_DATA_HOME`、`XDG_STATE_HOME`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA`），不执行 shell；未设置的 `XDG_*` 回退至标准默认目录。失效覆盖、未授权变量、UNC 网络路径、非精确 Git 根或重复真实路径都会报错，绝不回退到另一份仓库。
+- **按需探测与零污染本机忽略**：共享声明不会自动授予外部目录访问权；探测结果与已激活绑定按工作区缓存在 `<stateDir>/links/<digest>.json`。Linux/macOS 使用目录软链接，Windows 使用 NTFS 目录 Junction，并通过本机 `.git/info/exclude` 托管块自动忽略（不改动受跟踪 `.gitignore`）。
+- **`explicit` 批量操作边界**：已激活的 `explicit` 运行仓在 `list`/`status`/`tree`/概览中可见；无范围 `sync`/`commit`/`push`/`auto`/`exec`/`run`/`search`/`plan`/`menu`/`hooks`/`catalog`/`workspace`/`view`、纯 `!` 排除、纯状态筛选（`--dirty`/`--behind`）及 `hookPolicies` 的 `match: { all: true }` 默认跳过它们。需显式传入 `@runtime`、`live/...` 或 `--kind linked` 选择；空分组直接报错，不退回全工作区。无范围 `search` 不会穿透已挂载目录，显式选中后遵守目标仓 `.gitignore`。
+- **寻根与权限边界**：进入运行仓目录链接后寻根停留在当前运行仓边界，不向上冒泡至总工作区。目录链接**不控制**编辑器索引或系统沙箱权限；`links apply` 不运行安装器、配置生成脚本，也不修改目标仓内容；`links remove` 校验归属和目标一致后才移除入口，不影响目标仓及未提交改动。
+
+```sh
+repos links list --all              # 读取缓存状态，不重新探测已知缺失路径
+repos links scan                    # 按需探测候选路径，不自动激活
+repos links apply --dry-run --json  # 预演命中层、真实 Git 根、挂载方式与冲突
+repos links apply                   # 显式激活绑定、目录链接与 .git/info/exclude
+repos links scan live/example-config && repos links apply live/example-config # 后装工具定向刷新并激活
+repos links doctor --json           # 体检绑定、目录链接、本机覆盖与 exclude 一致性
+repos links remove live/example-config --dry-run
+repos links rm live/example-config  # 安全解绑并清理验证过的入口，不动目标仓文件
+```
+
 ## 检查与同步
 
 无参数运行 `agent-repos` 直接输出本地只读工作区概览并退出，不抢占全屏、不联网、不触发写操作。需要交互快捷操作菜单时显式运行 `agent-repos menu`。

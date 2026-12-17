@@ -314,6 +314,9 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 		if err != nil {
 			return err
 		}
+		if err := workspace.CheckOperationalLinkHealth(repos); err != nil {
+			return err
+		}
 		scriptMaps, errs := gitx.RunBounded(ctx, len(repos), req.LocalLimit, func(_ context.Context, idx int) (map[string]manifest.ScriptSpec, error) {
 			if repos[idx].Missing {
 				return nil, nil

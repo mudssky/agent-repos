@@ -190,6 +190,53 @@ Inside a view, discovery, completion and selection are limited to registered mem
 
 Removal checks all members first. Dirty, untracked or ignored files, unpublished commits (based on local upstream refs), changed branches or identity mismatches block removal. Children are removed before the parent; branches are retained. No automatic merge, push or force removal. After interruption, inspect `view list` and `view rm NAME --dry-run` before retrying.
 
+## Runtime repository links
+
+Map active host-local Git repositories (such as tool configuration repos outside the workspace) into stable workspace-relative keys (for example `live/example-config`) without duplicating files or committing machine-specific paths.
+
+Declare shared cross-platform candidates under `linkTemplates` in `agent-repos.yaml`, and keep machine-local overrides or disables in untracked `agent-repos.local.yaml` under `linkOverrides` (legacy local-only `links:` remains supported; conflicting keys between `links` and `linkTemplates`/`linkOverrides` report an error instead of shadowing):
+
+```yaml
+# agent-repos.yaml (shared)
+linkTemplates:
+  live/example-config:
+    path:
+      default: "${XDG_CONFIG_HOME}/example"
+      linux: "~/.example"
+      darwin: "~/Library/Application Support/example"
+      windows: "${APPDATA}/example"
+    desc: Live tool configuration repository
+    tags: [runtime]
+    mount: true        # default true; set false for CLI-only virtual link
+    policy: explicit   # default explicit; set default to join unscoped commands
+groups:
+  runtime: [live/*]
+```
+
+```yaml
+# agent-repos.local.yaml (untracked, per-machine)
+linkOverrides:
+  live/example-config:
+    path: /custom/path/to/example
+    # enabled: false
+```
+
+- **Priority & safe variable expansion**: `enabled: false` → `linkOverrides.path` → current platform (`linux`, `darwin`, `windows`; WSL Linux CLI follows `linux`) → `default`. Only the winning path expands `~` and allowlisted `${VAR}` tokens (`HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`); no shell execution. Missing `XDG_*` variables fall back to standard defaults (`~/.config`, `~/.local/share`, `~/.local/state`). Invalid overrides, disallowed variables, UNC network paths, non-Git-root directories, or duplicate real paths fail without falling back to another repository.
+- **Explicit opt-in & on-demand caching**: Shared templates never auto-activate. Discovery probes and active bindings are cached per workspace under `<stateDir>/links/<digest>.json` without modifying Git state. Active mounts use directory symlinks on Linux/macOS and NTFS directory junctions on Windows, and are ignored via a managed block in local `.git/info/exclude` (never modifying tracked `.gitignore`).
+- **`explicit` isolation boundary**: Activated `explicit` links appear in read-only inventory (`list`, `status`, `tree`, default overview), while unscoped operational commands (`sync`, `commit`, `push`, `auto`, `exec`, `run`, `search`, `plan`, `menu`, `hooks`, `catalog`, `workspace`, `view`), pure `!` exclusions, pure dynamic flags (`--dirty`, `--behind`), and `hookPolicies` with `match: { all: true }` skip them. Target them explicitly via `@runtime`, `live/...`, or `--kind linked`. Empty runtime groups fail instead of falling back to the whole workspace. Unscoped `search` excludes mounted link directories; explicit runtime searches honor the target repo's `.gitignore`.
+- **Upward root & security note**: Running `agent-repos` inside a mounted runtime link stays at that repository's root rather than bubbling up to the parent workspace. Directory links do **not** control IDE indexing or OS sandbox permissions, and `links apply` never runs installers, config generators, or target-repo mutations.
+
+```sh
+repos links list --all              # Inspect cached statuses without probing missing paths
+repos links scan                    # Probe declared paths on demand (does not activate)
+repos links apply --dry-run --json  # Preview resolved targets, layers, mounts, and conflicts
+repos links apply                   # Explicitly activate bindings, mounts, and .git/info/exclude
+repos links scan live/example-config && repos links apply live/example-config # Refresh one key after installing
+repos links doctor --json           # Verify active bindings, mounts, overrides, and exclude sync
+repos links remove live/example-config --dry-run
+repos links rm live/example-config  # Safely remove verified mount & binding without touching target files
+```
+
 ## Workspace layout
 
 ```text

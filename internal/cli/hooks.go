@@ -108,6 +108,9 @@ func runHooksWorkspaceCLI(ctx context.Context, l i18n.Language, cmd *cobra.Comma
 	if sub == hooksActionStatus {
 		return ops.RenderHooksStatusReport(l, cmd.OutOrStdout(), ops.RunHooksStatusWithPolicies(ctx, repos, policyCtx), cfg.asJSON)
 	}
+	if err := workspace.CheckOperationalLinkHealth(repos); err != nil {
+		return err
+	}
 	rep, instErr := ops.RunHooksInstallWithPolicies(ctx, repos, policyCtx, ops.HooksInstallOptions{
 		Force:  cfg.force,
 		DryRun: cfg.dryRun,
