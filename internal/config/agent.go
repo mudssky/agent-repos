@@ -140,6 +140,11 @@ func Configure(l i18n.Language, out io.Writer, root string, args []string, asJSO
 	if values["model"] == "" && usesPi {
 		values["model"] = DefaultModel
 	}
+	for _, key := range []string{"commitPrompt", "resolvePrompt", "syncPrompt"} {
+		if values[key] != "" {
+			values[key] = "[redacted]"
+		}
+	}
 	values["file"] = file
 	if asJSON {
 		return json.NewEncoder(out).Encode(values)

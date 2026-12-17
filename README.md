@@ -137,6 +137,25 @@ The flag overrides `AGENT_REPOS_LANG`, then the workspace preference
 uses the system locale. JSON data and Git diagnostics keep their original
 format. UI language does not override the agent's commit instructions.
 
+## Layered preferences
+
+From low to high, per key: defaults → global `~/.config/agent-repos/config.yaml` (XDG or `AGENT_REPOS_CONFIG`) → shared `agent-repos.yaml` → untracked `agent-repos.local.yaml` → environment → explicit flags. A partial local file no longer masks unrelated global preferences. Empty/unset inherits; explicit false and auto count, including defaults written by older templates.
+
+Share `ui: {theme: dark}` or `exec: {concurrency: 3}`, not automatic fetching, log retention or executables. Agent fields retain their legacy order: shared prompts → global → Git-local `repos.*` → workspace-local. Repository declarations, hooks, groups and local links are not merged as preferences.
+
+`config set/unset` edits workspace-local settings by default. Use `--global` for global settings and built-in defaults only, even outside Git. Queries are read-only and redact command arguments and custom prompts. The last layer wins in explain.
+
+```sh
+repos config --global set exec.concurrency 2
+repos config set ui.theme dark
+repos config list --json
+repos config get exec.concurrency
+AGENT_REPOS_EXEC_CONCURRENCY=4 repos config explain exec.concurrency -j 6 --json
+repos config unset ui.theme
+```
+
+`AGENT_REPOS_LANG`, `AGENT_REPOS_ICONS`, `AGENT_REPOS_UI_STYLE`, `AGENT_REPOS_UI_THEME`, `AGENT_REPOS_UI_COLUMNS`, `AGENT_REPOS_EXEC_CONCURRENCY`, `AGENT_REPOS_SYNC_FETCH_ON_START`, `AGENT_REPOS_LOGS_KEEP`, `AGENT_REPOS_LOGS_MAX_AGE`.
+
 ## Workspace layout
 
 ```text

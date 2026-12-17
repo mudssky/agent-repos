@@ -92,7 +92,11 @@ func executeLogsPrune(l i18n.Language, cmd *cobra.Command, runsDir, root string,
 		MaxAge: runstate.DefaultMaxAge,
 	}
 	if root != "" {
-		policy = config.LogRetention(root)
+		settings, err := config.Resolve(root, nil)
+		if err != nil {
+			return err
+		}
+		policy = settings.Retention
 	}
 	if cfg.keepSet {
 		if cfg.keep < 0 {

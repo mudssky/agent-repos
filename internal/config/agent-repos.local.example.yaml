@@ -7,19 +7,21 @@ resolveCommand: # manual, pi, or a separate CLI argument array
 commitPrompt:
 resolvePrompt:
 syncPrompt:
-sync:
-  fetchOnStart: false
-exec:
-  concurrency: auto # auto or 1-32 (default concurrency for exec / run -r)
-logs:
-  keep: 20 # number of recent exec/run histories kept (1-500)
-  maxAge: 14d # max retention age (e.g. 14d, 2w, 24h, or 0 to disable)
-ui:
-  language: auto # auto, zh-CN, en
-  style: dashboard # dashboard, compact, plain
-  theme: auto # auto, light, dark, mono
-  icons: auto # auto, nerdfont, unicode, ascii
-  columns: auto # auto or comma-separated subset of path,remote,source,branch,status,desc
+# Uncomment only the preferences you want to override. Missing keys inherit
+# shared and global values; explicit false and auto are real overrides.
+# sync:
+#   fetchOnStart: false
+# exec:
+#   concurrency: auto # auto or 1-32 (default concurrency for exec / run -r)
+# logs:
+#   keep: 20 # number of recent exec/run histories kept (1-500)
+#   maxAge: 14d # max retention age (e.g. 14d, 2w, 24h, or 0 to disable)
+# ui:
+#   language: auto # auto, zh-CN, en
+#   style: dashboard # dashboard, compact, plain
+#   theme: auto # auto, light, dark, mono
+#   icons: auto # auto, nerdfont, unicode, ascii
+#   columns: auto # auto or comma-separated subset of path,remote,source,branch,status,desc
 # Optional local-only cross-directory links (workspace agent-repos.local.yaml only; never commit):
 # links:
 #   external/demo: /absolute/path/to/demo

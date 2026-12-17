@@ -1,0 +1,182 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/mudssky/agent-repos/internal/gitx"
+	"github.com/mudssky/agent-repos/internal/manifest"
+	"github.com/mudssky/agent-repos/internal/runstate"
+)
+
+// Resolved holds validated runtime settings. Raw command arguments stay private.
+type Resolved struct {
+	Concurrency int
+	Retention   runstate.RetentionPolicy
+	values      map[string]string
+	history     map[string][]layer
+}
+
+type layer struct {
+	Source string `json:"source"`
+	Value  string `json:"value"`
+}
+
+var envKeys = map[string]string{
+	"ui.language": "AGENT_REPOS_LANG", "ui.style": "AGENT_REPOS_UI_STYLE",
+	"ui.theme": "AGENT_REPOS_UI_THEME", "ui.icons": "AGENT_REPOS_ICONS",
+	"ui.columns": "AGENT_REPOS_UI_COLUMNS", keyConcurrency: "AGENT_REPOS_EXEC_CONCURRENCY",
+	keyLogsKeep: "AGENT_REPOS_LOGS_KEEP", keyLogsMaxAge: "AGENT_REPOS_LOGS_MAX_AGE",
+	"sync.fetchOnStart": "AGENT_REPOS_SYNC_FETCH_ON_START",
+}
+
+func defaults() map[string]string {
+	values := map[string]string{"ui.columns": "auto", keyConcurrency: "auto", keyLogsKeep: strconv.Itoa(runstate.DefaultKeepRuns), keyLogsMaxAge: "14d"}
+	for key, choices := range Preferences {
+		values[key] = choices[0]
+	}
+	return values
+}
+
+func (r *Resolved) add(key, source, value string) {
+	if key == keyConcurrency || key == keyLogsKeep {
+		value = strings.TrimSpace(value)
+	}
+	if value == "" && source != "default" {
+		return
+	}
+	r.values[key] = value
+	// Redact before collecting history, including values that lose precedence.
+	if !strings.Contains(key, ".") && value != "" && value != "manual" && value != "pi" {
+		value = "[redacted]"
+	}
+	r.history[key] = append(r.history[key], layer{source, value})
+}
+
+func (r *Resolved) loadFiles(root string) error {
+	_, global, _, err := GlobalConfig()
+	if err != nil {
+		return err
+	}
+	var m manifest.Manifest
+	var local map[string]string
+	if root != "" {
+		m, err = manifest.Load(root)
+		if err != nil {
+			return err
+		}
+		_, local, err = LocalConfig(root)
+		if err != nil {
+			return err
+		}
+	}
+	shared := m.SharedPreferences()
+	hasGit := root != "" && gitx.Exists(filepath.Join(root, ".git"))
+	for _, key := range Keys {
+		// Keep the historical Agent order: shared prompt < global < Git < local.
+		r.add(key, "project", m.Agent[key])
+		r.add(key, "global", global[key])
+		r.add(key, "project", shared[key])
+		if hasGit && !strings.Contains(key, ".") {
+			old, err := gitx.Git(root, "config", "--local", "--no-includes", "--default", "", "--get", "repos."+key)
+			if err != nil {
+				return err
+			}
+			r.add(key, "git", old)
+		}
+		r.add(key, "local", local[key])
+	}
+	return nil
+}
+
+// Resolve merges configured keys, not whole files. Empty root selects global
+// defaults only; only flags explicitly supplied by the caller belong in flags.
+func Resolve(root string, flags map[string]string) (Resolved, error) {
+	r := Resolved{values: map[string]string{}, history: map[string][]layer{}}
+	base := defaults()
+	for _, key := range Keys {
+		r.add(key, "default", base[key])
+	}
+	if err := r.loadFiles(root); err != nil {
+		return Resolved{}, err
+	}
+	if root != "" {
+		for key, name := range envKeys {
+			value := os.Getenv(name)
+			if err := ValidatePref(key, value); err != nil {
+				return Resolved{}, fmt.Errorf("%s: %w", name, err)
+			}
+			r.add(key, "env", value)
+		}
+		for key, value := range flags {
+			if _, ok := envKeys[key]; !ok {
+				return Resolved{}, fmt.Errorf("unknown preference: %s", key)
+			}
+			if err := ValidatePref(key, value); err != nil {
+				return Resolved{}, err
+			}
+			r.add(key, "flag", value)
+		}
+	}
+	r.Concurrency = gitx.DefaultExecConcurrency()
+	if v := r.values[keyConcurrency]; v != "auto" {
+		r.Concurrency, _ = strconv.Atoi(v)
+	}
+	r.Retention.Keep, _ = strconv.Atoi(r.values[keyLogsKeep])
+	r.Retention.MaxAge, _ = runstate.ParseMaxAge(r.values[keyLogsMaxAge])
+	return r, nil
+}
+
+type explanation struct {
+	Key string `json:"key"`
+	layer
+	Layers []layer `json:"layers,omitempty"`
+}
+
+// Query prints safe, low-to-high precedence traces without executing Agent commands.
+func Query(out io.Writer, root string, args []string, flags map[string]string, asJSON bool) error {
+	keys := Keys
+	switch {
+	case args[0] == "list" && len(args) == 1:
+	case (args[0] == "get" || args[0] == "explain") && len(args) == 2 && slices.Contains(Keys, args[1]):
+		keys = args[1:]
+	default:
+		return fmt.Errorf("expected config list, get KEY or explain KEY (known keys: %s)", strings.Join(Keys, ", "))
+	}
+	r, err := Resolve(root, flags)
+	if err != nil {
+		return err
+	}
+	entries := make([]explanation, 0, len(keys))
+	for _, key := range keys {
+		trace := r.history[key]
+		e := explanation{Key: key, layer: trace[len(trace)-1]}
+		if args[0] == "explain" {
+			e.Layers = trace
+		}
+		entries = append(entries, e)
+	}
+	if asJSON {
+		if args[0] == "list" {
+			return json.NewEncoder(out).Encode(entries)
+		}
+		return json.NewEncoder(out).Encode(entries[0])
+	}
+	for _, e := range entries {
+		if args[0] == "get" {
+			fmt.Fprintln(out, e.Value)
+			continue
+		}
+		fmt.Fprintf(out, "%s = %s (%s)\n", e.Key, e.Value, e.Source)
+		for _, item := range e.Layers {
+			fmt.Fprintf(out, "  %-10s %s\n", item.Source, item.Value)
+		}
+	}
+	return nil
+}

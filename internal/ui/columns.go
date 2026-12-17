@@ -3,7 +3,6 @@ package ui
 import (
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -20,7 +19,7 @@ import (
 )
 
 // CommandLanguage resolves the active UI language from CLI flag, env var,
-// workspace local config, global config, and system locale.
+// workspace preferences, global config, and system locale.
 // Help runs before Cobra's pre-run hooks and must also work outside a repository.
 func CommandLanguage(cmd *cobra.Command) i18n.Language {
 	if cmd == nil {
@@ -34,9 +33,14 @@ func CommandLanguage(cmd *cobra.Command) i18n.Language {
 	if value == "" {
 		dir, _ := flags.GetString("directory")
 		top, _ := flags.GetBool("top")
-		if root, err := workspace.ResolveRootWithOptions(dir, flags.Changed("directory"), top); err == nil && gitx.Exists(filepath.Join(root, config.LocalName)) {
+		if root, err := workspace.ResolveRootWithOptions(dir, flags.Changed("directory"), top); err == nil {
 			if _, cfg, err := config.LocalConfig(root); err == nil {
 				value = cfg["ui.language"]
+			}
+			if value == "" {
+				if m, err := manifest.Load(root); err == nil {
+					value = m.UI["language"]
+				}
 			}
 		}
 	}

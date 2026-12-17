@@ -326,6 +326,8 @@ func (s *ScriptSpec) UnmarshalYAML(value *yaml.Node) error {
 
 // Manifest represents a parsed agent-repos.yaml or .agent-repos.yaml file.
 type Manifest struct {
+	UI           map[string]string      `yaml:"ui,omitempty"`
+	Exec         map[string]string      `yaml:"exec,omitempty"`
 	Agent        map[string]string      `yaml:"agent"`
 	Version      int                    `yaml:"version"`
 	Desc         string                 `yaml:"desc,omitempty"`
@@ -580,6 +582,11 @@ func Load(dir string) (Manifest, error) {
 	}
 	if m.Version != 1 || !errors.Is(dec.Decode(new(any)), io.EOF) {
 		return m, fmt.Errorf("%s: expected one version: 1 manifest", file)
+	}
+	for key, value := range m.SharedPreferences() {
+		if err := ValidateSharedPreference(key, value); err != nil {
+			return m, fmt.Errorf("%s: %w", file, err)
+		}
 	}
 	for key := range m.Agent {
 		if key != "commitPrompt" && key != "resolvePrompt" && key != "syncPrompt" {

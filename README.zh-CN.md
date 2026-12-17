@@ -33,7 +33,26 @@ agent-repos tree -v
 agent-repos sync --help
 ```
 
-`--lang` 优先于环境变量 `AGENT_REPOS_LANG`，其次是工作区 `agent-repos.local.yaml` 和用户级全局配置 `~/.config/agent-repos/config.yaml`（可用 `agent-repos config --global set ui.language zh-CN` 在任意目录设置）。在受管子仓目录内不传 `-C` 运行时，默认像 `pnpm` 一样向上定位最近一层工作区父仓（加 `--top` 跳至最外层总工作区；显式 `-C` 始终严格以指定目录为准；可用 `agent-repos root` 输出当前工作区根、`agent-repos exec -w -- <命令>` 或 `agent-repos run -w <脚本>` 直接在父仓根执行）。高频命令支持短别名：`st`（`status`）、`ls`（`list`）、`p`（`plan`）、`x`（`exec`）、`r`（`run`）、`ci`（`commit`）。可选 `zh-CN`、`en` 和 `auto`。自动模式依次检查 LC_ALL、LC_MESSAGES、LANG，中文区域使用中文，其他区域使用英文。底层 Git 报错保留原文，便于排错。切换界面语言不会重写已有提示词或提交规范。
+`--lang` 优先于环境变量 `AGENT_REPOS_LANG`，其次是工作区 `agent-repos.local.yaml`、项目共享偏好和用户级全局配置 `~/.config/agent-repos/config.yaml`（可用 `agent-repos config --global set ui.language zh-CN` 在任意目录设置）。在受管子仓目录内不传 `-C` 运行时，默认像 `pnpm` 一样向上定位最近一层工作区父仓（加 `--top` 跳至最外层总工作区；显式 `-C` 始终严格以指定目录为准；可用 `agent-repos root` 输出当前工作区根、`agent-repos exec -w -- <命令>` 或 `agent-repos run -w <脚本>` 直接在父仓根执行）。高频命令支持短别名：`st`（`status`）、`ls`（`list`）、`p`（`plan`）、`x`（`exec`）、`r`（`run`）、`ci`（`commit`）。可选 `zh-CN`、`en` 和 `auto`。自动模式依次检查 LC_ALL、LC_MESSAGES、LANG，中文区域使用中文，其他区域使用英文。底层 Git 报错保留原文，便于排错。切换界面语言不会重写已有提示词或提交规范。
+
+## 分层配置
+
+普通偏好逐键覆盖（后者优先）：内置默认 → 全局 `~/.config/agent-repos/config.yaml`（支持 XDG 和 `AGENT_REPOS_CONFIG`）→ 项目 `agent-repos.yaml` → 未跟踪的 `agent-repos.local.yaml` → 环境变量 → 显式参数。现在只有本地文件、不含对应键时也会继承上层值。空值或 unset 恢复继承；显式 false 和 auto 保留。旧模板已写入的默认值仍算显式设置。
+
+共享清单可声明 `ui: {theme: dark}` 和 `exec: {concurrency: 3}`；自动拉取、日志保留和外部命令不能由共享偏好开启。Agent 字段沿用共享提示词 → 全局 → Git 本地 `repos.*` → 项目本地的例外顺序。仓库、钩子、分组和本机 links 不参与偏好合并。
+
+`config set/unset` 默认只编辑本机项目文件；`--global` 仅针对全局层及内置默认，可在仓外使用。下列查询不写文件，命令参数和自定义提示词会脱敏，explain 最后一项生效。
+
+```sh
+repos config --global set exec.concurrency 2
+repos config set ui.theme dark
+repos config list --json
+repos config get exec.concurrency
+AGENT_REPOS_EXEC_CONCURRENCY=4 repos config explain exec.concurrency -j 6 --json
+repos config unset ui.theme
+```
+
+`AGENT_REPOS_LANG`, `AGENT_REPOS_ICONS`, `AGENT_REPOS_UI_STYLE`, `AGENT_REPOS_UI_THEME`, `AGENT_REPOS_UI_COLUMNS`, `AGENT_REPOS_EXEC_CONCURRENCY`, `AGENT_REPOS_SYNC_FETCH_ON_START`, `AGENT_REPOS_LOGS_KEEP`, `AGENT_REPOS_LOGS_MAX_AGE`.
 
 ## 检查与同步
 

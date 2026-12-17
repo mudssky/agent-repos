@@ -19,6 +19,7 @@ import (
 	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/diag"
 	"github.com/mudssky/agent-repos/internal/gitx"
+	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/ops"
 	"github.com/mudssky/agent-repos/internal/ui"
@@ -131,7 +132,7 @@ func NewCommand() *cobra.Command {
 		l := ui.CommandLanguage(cmd)
 		action := cmd.Name()
 		if action == "config" && configGlobal {
-			return config.Configure(l, cmd.OutOrStdout(), "", args, asJSON, true)
+			return configure(cmd, l, "", args, asJSON)
 		}
 		if action == "logs" {
 			return executeLogsCommand(l, cmd, args, logsCLIConfig{
@@ -229,7 +230,7 @@ func NewCommand() *cobra.Command {
 			return nil
 		}
 		if action == "config" {
-			return config.Configure(l, cmd.OutOrStdout(), root, args, asJSON, false)
+			return configure(cmd, l, root, args, asJSON)
 		}
 		if action == "mv" {
 			rep, err := ops.RunMoveRepo(root, args[0], args[1], ops.MoveOptions{DryRun: runDryRun, Drop: mvDrop})
@@ -445,7 +446,11 @@ func NewCommand() *cobra.Command {
 			return ops.RenderCatalogOutput(l, out, doc, catalogWrite, asJSON)
 		}
 		if action == "run" {
-			execLimit, err := gitx.ResolveConcurrency(concurrency, concurrencyChanged, config.ExecConcurrency(root))
+			settings, err := config.Resolve(root, nil)
+			if err != nil {
+				return err
+			}
+			execLimit, err := gitx.ResolveConcurrency(concurrency, concurrencyChanged, settings.Concurrency)
 			if err != nil {
 				return err
 			}
@@ -492,7 +497,7 @@ func NewCommand() *cobra.Command {
 				RetryFailedRef:    retryFailedRef,
 				NoVerifyDirty:     noVerifyDirty,
 				Progress:          !noProgress,
-				Retention:         config.LogRetention(root),
+				Retention:         settings.Retention,
 			})
 		}
 		repos, err := w.SelectAndFilter(ctx, selectors, rf, localLimit)
@@ -581,7 +586,11 @@ func NewCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			execLimit, err := gitx.ResolveConcurrency(concurrency, concurrencyChanged, config.ExecConcurrency(root))
+			settings, err := config.Resolve(root, nil)
+			if err != nil {
+				return err
+			}
+			execLimit, err := gitx.ResolveConcurrency(concurrency, concurrencyChanged, settings.Concurrency)
 			if err != nil {
 				return err
 			}
@@ -602,7 +611,7 @@ func NewCommand() *cobra.Command {
 				NoVerifyDirty:  noVerifyDirty,
 				Progress:       !noProgress && !asJSON && !stream,
 				ProgressOut:    cmd.ErrOrStderr(),
-				Retention:      config.LogRetention(root),
+				Retention:      settings.Retention,
 			})
 			if renderErr := ops.RenderExecReport(l, out, rep, asJSON, stream); renderErr != nil {
 				return renderErr
@@ -931,7 +940,7 @@ func NewCommand() *cobra.Command {
 			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview runs to remove in logs prune without deleting")
 		}
 		if item.name == "config" {
-			sub.Use = "config [init | set KEY VALUE | unset KEY]"
+			sub.Use = "config [list | get KEY | explain KEY | init | set KEY VALUE | unset KEY]"
 			sub.Example = "  agent-repos config init\n  agent-repos config --global set ui.language zh-CN\n  agent-repos config set commitCommand '[\"claude\",\"-p\"]'"
 			sub.Args = cobra.MaximumNArgs(3)
 			sub.Flags().BoolVar(&configGlobal, "global", false, "inspect or edit user-level global defaults (~/.config/agent-repos/config.yaml)")
@@ -1065,4 +1074,18 @@ func NewCommand() *cobra.Command {
 	}
 	cli.InitDefaultCompletionCmd()
 	return cli
+}
+
+// configure keeps global queries usable outside a Git checkout.
+func configure(cmd *cobra.Command, l i18n.Language, root string, args []string, asJSON bool) error {
+	if len(args) > 0 && (args[0] == "list" || args[0] == "get" || args[0] == "explain") {
+		flags := map[string]string{}
+		for flag, key := range map[string]string{"lang": "ui.language", "concurrency": "exec.concurrency"} {
+			if f := cmd.Flags().Lookup(flag); f != nil && f.Changed {
+				flags[key] = f.Value.String()
+			}
+		}
+		return config.Query(cmd.OutOrStdout(), root, args, flags, asJSON)
+	}
+	return config.Configure(l, cmd.OutOrStdout(), root, args, asJSON, root == "")
 }

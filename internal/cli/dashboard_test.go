@@ -89,7 +89,7 @@ func TestMenuPreferences(t *testing.T) {
 	key("j")
 	key("l")
 	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	_, cfg, err := config.LocalConfig(root)
+	cfg, err := config.Settings(root)
 	if err != nil || cfg["model"] != "my/model" || cfg["ui.language"] != "zh-CN" || cfg["ui.style"] != "dashboard" {
 		t.Fatal(cfg, err)
 	}

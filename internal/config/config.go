@@ -25,41 +25,25 @@ import (
 
 // LocalName is the untracked workspace-local configuration filename.
 const (
-	LocalName     = "agent-repos.local.yaml"
-	keyLogsKeep   = "logs.keep"
-	keyLogsMaxAge = "logs.maxAge"
+	keyConcurrency = "exec.concurrency"
+	LocalName      = "agent-repos.local.yaml"
+	keyLogsKeep    = "logs.keep"
+	keyLogsMaxAge  = "logs.maxAge"
 )
 
 //go:embed agent-repos.local.example.yaml
 var localTemplate []byte
 
 // Keys lists all supported configuration keys for config get/set/unset.
-var Keys = []string{"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt", "sync.fetchOnStart", "exec.concurrency", keyLogsKeep, keyLogsMaxAge, "ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns"}
+var Keys = []string{"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt", "sync.fetchOnStart", keyConcurrency, keyLogsKeep, keyLogsMaxAge, "ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns"}
 
-// Preferences maps enum preference keys to their allowed values (first value is default).
-var Preferences = map[string][]string{
-	"ui.style":          {"dashboard", "compact", "plain"},
-	"ui.theme":          {"auto", "light", "dark", "mono"},
-	"ui.language":       {"auto", "zh-CN", "en"},
-	"ui.icons":          {"auto", "nerdfont", "unicode", "ascii"},
-	"sync.fetchOnStart": {"false", "true"},
-}
+// Preferences lists enum choices used by the settings UI.
+var Preferences = manifest.Preferences
 
-// ValidatePref checks whether value is valid for key.
+// ValidatePref checks both shared and trusted-only preferences.
 func ValidatePref(key, value string) error {
-	if key == "ui.columns" {
-		return manifest.ValidateColumns(value)
-	}
-	if key == "exec.concurrency" {
-		v := strings.TrimSpace(value)
-		if v == "" || v == "auto" {
-			return nil
-		}
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > 32 {
-			return fmt.Errorf("%s: expected auto or integer between 1 and 32", key)
-		}
-		return nil
+	if strings.HasPrefix(key, "ui.") || strings.HasPrefix(key, "exec.") {
+		return manifest.ValidateSharedPreference(key, value)
 	}
 	if key == keyLogsKeep {
 		v := strings.TrimSpace(value)
@@ -82,42 +66,6 @@ func ValidatePref(key, value string) error {
 		return fmt.Errorf("%s: expected %s", key, strings.Join(allowed, ", "))
 	}
 	return nil
-}
-
-// ExecConcurrency returns the configured default concurrency for `exec` and `run -r`,
-// falling back to gitx.DefaultExecConcurrency() when unset or set to "auto".
-func ExecConcurrency(root string) int {
-	if values, err := Settings(root); err == nil {
-		if raw := strings.TrimSpace(values["exec.concurrency"]); raw != "" && raw != "auto" {
-			if n, err := strconv.Atoi(raw); err == nil && n >= 1 && n <= 32 {
-				return n
-			}
-		}
-	}
-	return gitx.DefaultExecConcurrency()
-}
-
-// LogRetention returns the configured retention policy for exec/run checkpoints and job logs.
-func LogRetention(root string) runstate.RetentionPolicy {
-	policy := runstate.RetentionPolicy{
-		Keep:   runstate.DefaultKeepRuns,
-		MaxAge: runstate.DefaultMaxAge,
-	}
-	values, err := Settings(root)
-	if err != nil {
-		return policy
-	}
-	if raw := strings.TrimSpace(values[keyLogsKeep]); raw != "" {
-		if n, perr := strconv.Atoi(raw); perr == nil && n >= 1 && n <= 500 {
-			policy.Keep = n
-		}
-	}
-	if raw := strings.TrimSpace(values[keyLogsMaxAge]); raw != "" {
-		if d, perr := runstate.ParseMaxAge(raw); perr == nil {
-			policy.MaxAge = d
-		}
-	}
-	return policy
 }
 
 // GlobalConfigPath resolves the user-level global configuration file path.
@@ -300,7 +248,7 @@ func LoadLocalLinks(root string) ([]LocalLink, error) {
 }
 
 func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, map[string]string, error) {
-	data := localTemplate
+	data := []byte("{}")
 	info, err := os.Lstat(file)
 	if err == nil {
 		if !info.Mode().IsRegular() || info.Size() > 1<<20 {
@@ -343,11 +291,15 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 			for j := 0; j < len(value.Content); j += 2 {
 				k, v := key+"."+value.Content[j].Value, value.Content[j+1]
 				_, known := Preferences[k]
-				if k == "ui.columns" || k == "exec.concurrency" || k == keyLogsKeep || k == keyLogsMaxAge {
+				if k == "ui.columns" || k == keyConcurrency || k == keyLogsKeep || k == keyLogsMaxAge {
 					known = true
 				}
 				if _, seen := values[k]; seen || !known || v.Kind != yaml.ScalarNode {
 					return nil, nil, fmt.Errorf("%s: unknown or duplicate preference %q", file, k)
+				}
+				if v.Tag == "!!null" {
+					values[k] = ""
+					continue
 				}
 				if err := ValidatePref(k, v.Value); err != nil {
 					return nil, nil, err
@@ -394,72 +346,10 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 	return &doc, values, nil
 }
 
-// Settings merges workspace-local config, legacy git config, global user config, and shared manifest prompts.
+// Settings returns effective values for legacy string-based consumers.
 func Settings(root string) (map[string]string, error) {
-	_, values, err := LocalConfig(root)
-	if err != nil {
-		return nil, err
-	}
-	localExists := gitx.Exists(filepath.Join(root, LocalName))
-	_, globalValues, globalFile, err := GlobalConfig()
-	if err != nil {
-		return nil, err
-	}
-	globalExists := globalFile != "" && gitx.Exists(globalFile)
-	m, err := manifest.Load(root)
-	if err != nil {
-		return nil, err
-	}
-	for _, key := range Keys {
-		if key == "ui.columns" || key == "exec.concurrency" {
-			if !localExists && globalExists && globalValues[key] != "" {
-				values[key] = globalValues[key]
-			}
-			if values[key] == "" {
-				values[key] = "auto"
-			}
-			continue
-		}
-		if key == keyLogsKeep || key == keyLogsMaxAge {
-			if !localExists && globalExists && globalValues[key] != "" {
-				values[key] = globalValues[key]
-			}
-			if values[key] == "" {
-				if key == keyLogsKeep {
-					values[key] = strconv.Itoa(runstate.DefaultKeepRuns)
-				} else {
-					values[key] = "14d"
-				}
-			}
-			continue
-		}
-		if allowed, ok := Preferences[key]; ok {
-			// When repos.local.yaml does not exist, readConfigFile parses localTemplate defaults;
-			// allow an existing user global config to supply defaults before falling back.
-			if !localExists && globalExists && globalValues[key] != "" {
-				values[key] = globalValues[key]
-			}
-			if values[key] == "" {
-				values[key] = allowed[0]
-			}
-			continue
-		}
-		if values[key] != "" {
-			continue
-		}
-		old, err := gitx.Git(root, "config", "--local", "--no-includes", "--default", "", "--get", "repos."+key)
-		if err != nil {
-			return nil, err
-		}
-		values[key] = old
-		if values[key] == "" && globalExists {
-			values[key] = globalValues[key]
-		}
-		if values[key] == "" {
-			values[key] = m.Agent[key]
-		}
-	}
-	return values, nil
+	result, err := Resolve(root, nil)
+	return result.values, err
 }
 
 func ignoreLocalConfig(root string) error {
@@ -512,12 +402,16 @@ func editConfigFile(file, gitRoot string, isLocal bool, args []string) error {
 		if gitx.Exists(file) {
 			return fmt.Errorf("%s already exists", file)
 		}
+		if err := yaml.Unmarshal(localTemplate, doc); err != nil {
+			return err
+		}
 	} else {
 		if len(args) < 2 || !slices.Contains(Keys, args[1]) || ((args[0] != "set" || len(args) != 3) && (args[0] != "unset" || len(args) != 2)) {
 			return fmt.Errorf("expected config init, set KEY VALUE or unset KEY, keys: %s", strings.Join(Keys, ", "))
 		}
 		key := args[1]
 		mapping := doc.Content[0]
+		mapping.Style = 0
 		field := key
 		if group, name, nested := strings.Cut(key, "."); nested {
 			mapping = manifest.MappingValue(mapping, group)
