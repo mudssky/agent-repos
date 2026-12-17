@@ -54,6 +54,37 @@ repos config unset ui.theme
 
 `AGENT_REPOS_LANG`, `AGENT_REPOS_ICONS`, `AGENT_REPOS_UI_STYLE`, `AGENT_REPOS_UI_THEME`, `AGENT_REPOS_UI_COLUMNS`, `AGENT_REPOS_EXEC_CONCURRENCY`, `AGENT_REPOS_SYNC_FETCH_ON_START`, `AGENT_REPOS_LOGS_KEEP`, `AGENT_REPOS_LOGS_MAX_AGE`.
 
+## 多仓 Worktree 视图
+
+在源工作区执行下面的管理命令。选择已检出的独立叶子仓（包括嵌套叶子仓），沿用路径、分组、排除项、`--exact` 和筛选条件。未检出仓、子模块、外挂仓和重叠的父子仓不会被自动拉取或展开。每仓从当前 HEAD 创建新分支，保留相对目录，不复制未提交改动，不自动安装依赖。
+
+```sh
+repos view create site-ui apps/sitehub libs/ui-kit --exact --dry-run --json
+repos view create site-ui apps/sitehub libs/ui-kit --exact
+repos view list --json
+repos view path site-ui
+repos view run site-ui -- repos status --json
+repos view rm site-ui --dry-run
+repos view rm site-ui
+```
+
+父目录默认是普通目录（`directory`），带精简清单。需要继承父仓跟踪的 AGENTS.md 等文件时，在两条创建命令中都加 `--parent-mode worktree`；这会额外创建父仓 worktree，**不改写完整清单**。父仓不在默认操作目标中，单独指定 `--exact .` 才选中它。源仓分支筛选用 `--source-branch`，新分支名用 `--branch`（不可覆盖已有分支）。
+
+视图偏好支持前述三层文件配置、环境变量及创建参数。以下为默认值示例，目录优先采用 `$XDG_DATA_HOME/agent-repos/views`。
+
+```yaml
+view:
+  baseDir: ~/.local/share/agent-repos/views
+  parentMode: directory
+  branchTemplate: "view/{name}"
+```
+
+环境变量为 `AGENT_REPOS_VIEW_BASE_DIR`、`AGENT_REPOS_VIEW_PARENT_MODE`、`AGENT_REPOS_VIEW_BRANCH_TEMPLATE`。可用 `--base-dir` 指定仓外绝对路径。视图路径为 `<baseDir>/arv1-<源仓摘要>/<名称>`，登记存放在用户状态目录的 `views/` 下。调整默认目录不会移动旧视图。不要手动移动视图或删除登记。
+
+从视图内运行时，以登记成员限制发现、补全和目标选择；拒绝向上查找、越界 `-C` 和不支持的操作（如 init、hooks、logs、menu 和脚本 run）。可用 `view run NAME -- COMMAND ...` 直接执行命令。普通工作区加 `--no-parent` 或 `AGENT_REPOS_NO_UPWARD=1` 停在最近 Git 根，不能与 `--top` 合用。**不是安全沙箱**：进程仍能访问宿主文件，Git 引用、配置和公共钩子仍共享。
+
+清理前检查全部成员；有未提交改动、未跟踪或忽略文件、未推送提交、分支切换或身份不符时停止。未推送判断使用本地上游记录。先子后父移除，保留分支，不自动合并、推送或强删。中断后先查看 `view list` 和 `view rm NAME --dry-run`，核对剩余路径后重试。
+
 ## 检查与同步
 
 无参数运行 `agent-repos` 直接输出本地只读工作区概览并退出，不抢占全屏、不联网、不触发写操作。需要交互快捷操作菜单时显式运行 `agent-repos menu`。

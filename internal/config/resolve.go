@@ -17,6 +17,7 @@ import (
 
 // Resolved holds validated runtime settings. Raw command arguments stay private.
 type Resolved struct {
+	View        ViewSettings
 	Concurrency int
 	Retention   runstate.RetentionPolicy
 	values      map[string]string
@@ -28,16 +29,38 @@ type layer struct {
 	Value  string `json:"value"`
 }
 
+// ViewSettings contains creation defaults. Existing views use their stored locations.
+type ViewSettings struct{ BaseDir, ParentMode, BranchTemplate string }
+
 var envKeys = map[string]string{
-	"ui.language": "AGENT_REPOS_LANG", "ui.style": "AGENT_REPOS_UI_STYLE",
-	"ui.theme": "AGENT_REPOS_UI_THEME", "ui.icons": "AGENT_REPOS_ICONS",
-	"ui.columns": "AGENT_REPOS_UI_COLUMNS", keyConcurrency: "AGENT_REPOS_EXEC_CONCURRENCY",
-	keyLogsKeep: "AGENT_REPOS_LOGS_KEEP", keyLogsMaxAge: "AGENT_REPOS_LOGS_MAX_AGE",
+	keyViewBase:         "AGENT_REPOS_VIEW_BASE_DIR",
+	keyViewMode:         "AGENT_REPOS_VIEW_PARENT_MODE",
+	keyViewBranch:       "AGENT_REPOS_VIEW_BRANCH_TEMPLATE",
+	"ui.language":       "AGENT_REPOS_LANG",
+	"ui.style":          "AGENT_REPOS_UI_STYLE",
+	"ui.theme":          "AGENT_REPOS_UI_THEME",
+	"ui.icons":          "AGENT_REPOS_ICONS",
+	"ui.columns":        "AGENT_REPOS_UI_COLUMNS",
+	keyConcurrency:      "AGENT_REPOS_EXEC_CONCURRENCY",
+	keyLogsKeep:         "AGENT_REPOS_LOGS_KEEP",
+	keyLogsMaxAge:       "AGENT_REPOS_LOGS_MAX_AGE",
 	"sync.fetchOnStart": "AGENT_REPOS_SYNC_FETCH_ON_START",
 }
 
 func defaults() map[string]string {
-	values := map[string]string{"ui.columns": "auto", keyConcurrency: "auto", keyLogsKeep: strconv.Itoa(runstate.DefaultKeepRuns), keyLogsMaxAge: "14d"}
+	base := "~/.local/share/agent-repos/views"
+	if data := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(data) {
+		base = filepath.Join(data, "agent-repos", "views")
+	}
+	values := map[string]string{
+		keyViewBase:    base,
+		keyViewMode:    "directory",
+		keyViewBranch:  "view/{name}",
+		"ui.columns":   "auto",
+		keyConcurrency: "auto",
+		keyLogsKeep:    strconv.Itoa(runstate.DefaultKeepRuns),
+		keyLogsMaxAge:  "14d",
+	}
 	for key, choices := range Preferences {
 		values[key] = choices[0]
 	}
@@ -124,6 +147,7 @@ func Resolve(root string, flags map[string]string) (Resolved, error) {
 			r.add(key, "flag", value)
 		}
 	}
+	r.View = ViewSettings{BaseDir: r.values[keyViewBase], ParentMode: r.values[keyViewMode], BranchTemplate: r.values[keyViewBranch]}
 	r.Concurrency = gitx.DefaultExecConcurrency()
 	if v := r.values[keyConcurrency]; v != "auto" {
 		r.Concurrency, _ = strconv.Atoi(v)

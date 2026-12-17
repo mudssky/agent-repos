@@ -156,6 +156,37 @@ repos config unset ui.theme
 
 `AGENT_REPOS_LANG`, `AGENT_REPOS_ICONS`, `AGENT_REPOS_UI_STYLE`, `AGENT_REPOS_UI_THEME`, `AGENT_REPOS_UI_COLUMNS`, `AGENT_REPOS_EXEC_CONCURRENCY`, `AGENT_REPOS_SYNC_FETCH_ON_START`, `AGENT_REPOS_LOGS_KEEP`, `AGENT_REPOS_LOGS_MAX_AGE`.
 
+## Multi-repository worktree views
+
+Run management commands from the source workspace. Select checked-out independent leaf repositories (including nested leaves) via paths, groups, exclusions, `--exact` and filters. Missing repositories, submodules, external links and overlapping parent/child selections are not projected. Each checkout starts a new branch at its current HEAD, preserving the directory layout without copying dirty changes or installing dependencies.
+
+```sh
+repos view create site-ui apps/sitehub libs/ui-kit --exact --dry-run --json
+repos view create site-ui apps/sitehub libs/ui-kit --exact
+repos view list --json
+repos view path site-ui
+repos view run site-ui -- repos status --json
+repos view rm site-ui --dry-run
+repos view rm site-ui
+```
+
+The default `directory` parent has a generated subset manifest. To inherit tracked files like AGENTS.md, add `--parent-mode worktree` to both creation commands. This creates an additional parent worktree **without rewriting its full manifest**. Only an explicit `--exact .` selects this parent. Filter source branches with `--source-branch`; use `--branch` for a new branch name (existing branches are never reset).
+
+View preferences follow the same file layers, env overrides and creation flags. Example defaults below; the base directory honors `$XDG_DATA_HOME/agent-repos/views` first.
+
+```yaml
+view:
+  baseDir: ~/.local/share/agent-repos/views
+  parentMode: directory
+  branchTemplate: "view/{name}"
+```
+
+Use `AGENT_REPOS_VIEW_BASE_DIR`, `AGENT_REPOS_VIEW_PARENT_MODE`, `AGENT_REPOS_VIEW_BRANCH_TEMPLATE`, or pass an absolute external `--base-dir`. Locations are `<baseDir>/arv1-<source digest>/<name>`; the registry under the user state directory’s `views/` keeps existing views addressable after defaults change. Do not move views or remove registrations manually.
+
+Inside a view, discovery, completion and selection are limited to registered members. Upward resolution, escaping `-C` and unsupported actions (including init, hooks, logs, menu and script run) are refused. Launch arbitrary commands with `view run NAME -- COMMAND ...`. Outside views, `--no-parent` or `AGENT_REPOS_NO_UPWARD=1` stops at the nearest Git root and conflicts with `--top`. **Not a security sandbox**: processes can still access host files; Git refs, configuration and common hooks can be shared.
+
+Removal checks all members first. Dirty, untracked or ignored files, unpublished commits (based on local upstream refs), changed branches or identity mismatches block removal. Children are removed before the parent; branches are retained. No automatic merge, push or force removal. After interruption, inspect `view list` and `view rm NAME --dry-run` before retrying.
+
 ## Workspace layout
 
 ```text

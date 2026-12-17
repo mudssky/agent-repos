@@ -23,26 +23,34 @@ import (
 	"github.com/mudssky/agent-repos/internal/runstate"
 )
 
-// LocalName is the untracked workspace-local configuration filename.
 const (
+	keyViewBase    = "view.baseDir"
+	keyViewMode    = "view.parentMode"
+	keyViewBranch  = "view.branchTemplate"
 	keyConcurrency = "exec.concurrency"
-	LocalName      = "agent-repos.local.yaml"
-	keyLogsKeep    = "logs.keep"
-	keyLogsMaxAge  = "logs.maxAge"
+	// LocalName is the untracked workspace-local configuration filename.
+	LocalName     = "agent-repos.local.yaml"
+	keyLogsKeep   = "logs.keep"
+	keyLogsMaxAge = "logs.maxAge"
 )
 
 //go:embed agent-repos.local.example.yaml
 var localTemplate []byte
 
 // Keys lists all supported configuration keys for config get/set/unset.
-var Keys = []string{"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt", "sync.fetchOnStart", keyConcurrency, keyLogsKeep, keyLogsMaxAge, "ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns"}
+var Keys = []string{
+	"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt",
+	"sync.fetchOnStart", keyConcurrency, keyLogsKeep, keyLogsMaxAge,
+	"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns",
+	keyViewBase, keyViewMode, keyViewBranch,
+}
 
 // Preferences lists enum choices used by the settings UI.
 var Preferences = manifest.Preferences
 
 // ValidatePref checks both shared and trusted-only preferences.
 func ValidatePref(key, value string) error {
-	if strings.HasPrefix(key, "ui.") || strings.HasPrefix(key, "exec.") {
+	if strings.HasPrefix(key, "view.") || strings.HasPrefix(key, "ui.") || strings.HasPrefix(key, "exec.") {
 		return manifest.ValidateSharedPreference(key, value)
 	}
 	if key == keyLogsKeep {
@@ -283,17 +291,14 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 	sections := map[string]bool{}
 	for i := 0; i < len(fields); i += 2 {
 		key, value := fields[i].Value, fields[i+1]
-		if key == "sync" || key == "exec" || key == "logs" || key == "ui" {
+		if key == "sync" || key == "exec" || key == "logs" || key == "ui" || key == "view" {
 			if sections[key] || value.Kind != yaml.MappingNode {
 				return nil, nil, fmt.Errorf("%s: expected one %s mapping", file, key)
 			}
 			sections[key] = true
 			for j := 0; j < len(value.Content); j += 2 {
 				k, v := key+"."+value.Content[j].Value, value.Content[j+1]
-				_, known := Preferences[k]
-				if k == "ui.columns" || k == keyConcurrency || k == keyLogsKeep || k == keyLogsMaxAge {
-					known = true
-				}
+				known := slices.Contains(Keys, k)
 				if _, seen := values[k]; seen || !known || v.Kind != yaml.ScalarNode {
 					return nil, nil, fmt.Errorf("%s: unknown or duplicate preference %q", file, k)
 				}

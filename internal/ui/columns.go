@@ -33,7 +33,8 @@ func CommandLanguage(cmd *cobra.Command) i18n.Language {
 	if value == "" {
 		dir, _ := flags.GetString("directory")
 		top, _ := flags.GetBool("top")
-		if root, err := workspace.ResolveRootWithOptions(dir, flags.Changed("directory"), top); err == nil {
+		noParent, _ := flags.GetBool("no-parent")
+		if root, err := workspace.ResolveBoundedRoot(dir, flags.Changed("directory"), top, noParent); err == nil {
 			if _, cfg, err := config.LocalConfig(root); err == nil {
 				value = cfg["ui.language"]
 			}

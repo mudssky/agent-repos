@@ -1,4 +1,5 @@
 commands:
+  view: "Manage isolated multi-repository Git worktrees"
   agent-repos: "Inspect and safely deliver changes across a multi-repo Git workspace"
   plan: "Preview recommended actions and sync blockers without fetching"
   menu: "Open the interactive quick-action menu for sync, commit, push, and conflicts"
@@ -11,7 +12,7 @@ commands:
   mv: "Move or archive a manifest-declared repository and update agent-repos.yaml and .gitignore"
   catalog: "Generate a Markdown or JSON workspace repository catalog from manifests"
   sync: "Fetch and fast-forward clean tracking branches"
-  config: "Inspect or edit workspace-local settings and optional agent CLI commands"
+  config: "Explain effective preferences or edit local and global settings"
   doctor: "Run read-only diagnostics on Git, manifests, ignore rules, branches, and configuration"
   auto: "Run configured agent CLI to resolve text conflicts or commit staged changes"
   commit: "Commit staged files, optionally update snapshots and push"
@@ -34,6 +35,10 @@ commands:
   help: "Help about any command"
 
 flags:
+  base-dir: "base directory for new views"
+  parent-mode: "view parent: directory or worktree"
+  source-branch: "filter source branches; --branch names the new branch"
+  no-parent: "stop at the nearest Git root or view boundary"
   directory: "workspace root"
   top: "resolve the outermost enclosing workspace root instead of the nearest workspace"
   workspace-root: "run in the resolved workspace root only (like pnpm -w)"

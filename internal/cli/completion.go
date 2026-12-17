@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/ops"
+	"github.com/mudssky/agent-repos/internal/view"
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
@@ -17,7 +19,14 @@ func completionRoot(cmd *cobra.Command) (string, error) {
 	flags := cmd.Root().PersistentFlags()
 	dir, _ := flags.GetString("directory")
 	top, _ := flags.GetBool("top")
-	return workspace.ResolveRootWithOptions(dir, flags.Changed("directory"), top)
+	noParent, _ := flags.GetBool("no-parent")
+	root, err := workspace.ResolveBoundedRoot(dir, flags.Changed("directory"), top, noParent)
+	if err == nil && (cmd.Name() == "mv" || cmd.Name() == runAction) {
+		if boundary, berr := view.Boundary(root); berr != nil || boundary != "" {
+			return "", errors.New("not supported in a view")
+		}
+	}
+	return root, err
 }
 
 func completeSelectors(cmd *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {

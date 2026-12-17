@@ -326,6 +326,7 @@ func (s *ScriptSpec) UnmarshalYAML(value *yaml.Node) error {
 
 // Manifest represents a parsed agent-repos.yaml or .agent-repos.yaml file.
 type Manifest struct {
+	View         map[string]string      `yaml:"view,omitempty"`
 	UI           map[string]string      `yaml:"ui,omitempty"`
 	Exec         map[string]string      `yaml:"exec,omitempty"`
 	Agent        map[string]string      `yaml:"agent"`

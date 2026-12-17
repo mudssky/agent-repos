@@ -33,6 +33,10 @@ func Execute(version string) int {
 	defer stop()
 	cli := NewCommand()
 	if err := cli.ExecuteContext(ctx); err != nil {
+		var child *viewExitError
+		if errors.As(err, &child) && child.ExitCode() > 0 {
+			return child.ExitCode()
+		}
 		if asJSON, _ := cli.PersistentFlags().GetBool("json"); asJSON {
 			if !workspace.IsReportedError(err) {
 				_ = json.NewEncoder(os.Stderr).Encode(map[string]string{"error": err.Error()})
@@ -124,6 +128,7 @@ func NewCommand() *cobra.Command {
 	installHelp(cli)
 	cli.Example = "  agent-repos\n  agent-repos plan --json\n  agent-repos status --json\n  agent-repos menu\n  agent-repos config set ui.language zh-CN"
 	flags.StringVarP(&dir, "directory", "C", ".", "workspace root")
+	flags.Bool("no-parent", false, "stop at the nearest Git root or view boundary")
 	flags.BoolVar(&topWorkspace, "top", false, "resolve the outermost enclosing workspace root instead of the nearest workspace")
 	flags.BoolVar(&asJSON, "json", false, "print machine-readable status")
 	flags.BoolVarP(&verbose, "verbose", "v", false, "show upstream and skipped repositories")
@@ -134,11 +139,22 @@ func NewCommand() *cobra.Command {
 		if action == "config" && configGlobal {
 			return configure(cmd, l, "", args, asJSON)
 		}
+		dirExplicit := cmd.Root().PersistentFlags().Changed("directory")
+		noParent, _ := cmd.Flags().GetBool("no-parent")
+		root, err := workspace.ResolveBoundedRoot(dir, dirExplicit, topWorkspace, noParent)
+		if err != nil {
+			return err
+		}
+		if err := guardView(root, action, locked || initMissing || catalogWrite != "" || workspaceRootOnly || resumeRef != "" || retryFailedRef != ""); err != nil {
+			return err
+		}
+		if action == viewAction {
+			return viewCommand(cmd, root, args, rf, runDryRun, asJSON)
+		}
 		if action == "logs" {
 			return executeLogsCommand(l, cmd, args, logsCLIConfig{
-				dir:        dir,
-				dirSet:     cmd.Root().PersistentFlags().Changed("directory"),
-				top:        topWorkspace,
+				dir:        root,
+				dirSet:     true,
 				asJSON:     asJSON,
 				failedOnly: logsFailed,
 				all:        logsAll,
@@ -156,9 +172,8 @@ func NewCommand() *cobra.Command {
 				return err
 			}
 			return executeHooksCommand(l, cmd, args, hooksCLIConfig{
-				dir:        dir,
-				dirSet:     cmd.Root().PersistentFlags().Changed("directory"),
-				top:        topWorkspace,
+				dir:        root,
+				dirSet:     true,
 				force:      skillForce,
 				dryRun:     runDryRun,
 				writeFile:  hooksWrite,
@@ -182,22 +197,14 @@ func NewCommand() *cobra.Command {
 				_, err = cmd.OutOrStdout().Write(content)
 				return err
 			case "status":
-				dirExplicit := cmd.Root().PersistentFlags().Changed("directory")
-				root := ""
-				if r, err := workspace.ResolveRootWithOptions(dir, dirExplicit, topWorkspace); err == nil && gitx.Exists(filepath.Join(r, ".git")) {
-					root = r
+				if !gitx.Exists(filepath.Join(root, ".git")) {
+					root = ""
 				}
 				rep := ops.RunSkillStatus(root, l)
 				return ops.RenderSkillStatusReport(l, cmd.OutOrStdout(), rep, asJSON)
 			case "install":
-				root := ""
-				if !skillGlobal && strings.TrimSpace(skillDir) == "" {
-					dirExplicit := cmd.Root().PersistentFlags().Changed("directory")
-					r, err := workspace.ResolveRootWithOptions(dir, dirExplicit, topWorkspace)
-					if err != nil {
-						return err
-					}
-					root = r
+				if skillGlobal || strings.TrimSpace(skillDir) != "" {
+					root = ""
 				}
 				rep, err := ops.RunSkillInstall(ops.SkillInstallOptions{
 					Root:   root,
@@ -214,11 +221,6 @@ func NewCommand() *cobra.Command {
 			default:
 				return fmt.Errorf("unknown skill action %q (expected: status, install, print)", sub)
 			}
-		}
-		dirExplicit := cmd.Root().PersistentFlags().Changed("directory")
-		root, err := workspace.ResolveRootWithOptions(dir, dirExplicit, topWorkspace)
-		if err != nil {
-			return err
 		}
 		if action == "root" {
 			if asJSON {
@@ -869,6 +871,7 @@ func NewCommand() *cobra.Command {
 		"list":   {"ls"},
 	}
 	for _, item := range []struct{ name, desc string }{
+		{viewAction, "Manage isolated multi-repository Git worktrees"},
 		{"status", "Show local Git status without fetching"},
 		{"list", "Print matching repository paths, one per line"},
 		{"plan", "Preview recommended actions and sync blockers without fetching"},
@@ -896,6 +899,9 @@ func NewCommand() *cobra.Command {
 		{"prompt", "Print a read-only handoff for a coding agent"},
 	} {
 		sub := &cobra.Command{Use: item.name + " [path|@group ...]", Aliases: aliases[item.name], Short: item.desc, Args: cobra.ArbitraryArgs, RunE: run}
+		if item.name == viewAction {
+			bindView(sub, &runDryRun)
+		}
 		if item.name == "list" {
 			sub.Flags().BoolVar(&listAbs, "abs", false, "print absolute repository paths")
 		}
@@ -1017,7 +1023,11 @@ func NewCommand() *cobra.Command {
 			sub.Flags().BoolVar(&rf.Clean, "clean", false, "include only clean repositories")
 			sub.Flags().BoolVar(&rf.Staged, "staged", false, "include only repositories with staged changes")
 			sub.Flags().BoolVar(&rf.Ahead, "ahead", false, "include only repositories ahead of upstream")
-			sub.Flags().StringVar(&rf.Branch, "branch", "", "include only repositories whose branch matches pattern (exact or glob)")
+			branchHelp := "include only repositories whose branch matches pattern (exact or glob)"
+			if item.name == viewAction {
+				branchHelp = "new branch name for each projected worktree"
+			}
+			sub.Flags().StringVar(&rf.Branch, "branch", "", branchHelp)
 			sub.Flags().StringVar(&rf.Kind, "kind", "", "include only repositories of kind: root, clone, submodule, linked, discovered")
 			sub.Flags().StringVar(&rf.Remote, "remote", "", "include only repositories matching remote alias or platform (e.g. github, gitea)")
 			sub.Flags().StringVar(&rf.Tag, "tag", "", "include only repositories carrying a matching tag (exact or glob)")

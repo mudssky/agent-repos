@@ -1,4 +1,5 @@
 commands:
+  view: "管理多仓 Git Worktree 隔离视图"
   agent-repos: "面向人与编程 Agent 的多仓 Git 工作区控制面，默认只读输出工作区概览"
   plan: "只读查看推荐操作及同步受阻原因，支持 --json"
   menu: "打开交互式快捷操作菜单（同步、提交、推送与冲突辅助）"
@@ -11,7 +12,7 @@ commands:
   mv: "移动或归档清单中声明的仓库，并同步更新 agent-repos.yaml 与 .gitignore"
   catalog: "从清单自动生成 Markdown 或 JSON 工作区仓库目录"
   sync: "获取远端更新，只快进干净的跟踪分支"
-  config: "查看或编辑工作区根目录的 agent-repos.local.yaml"
+  config: "查看生效值和来源，编辑本机或全局配置"
   doctor: "只读体检 Git 环境、仓库清单、忽略规则、分支健康度与配置"
   auto: "调用已配置的外部 Agent CLI 优先处理文本冲突，否则提交暂存内容，不推送"
   commit: "仅提交暂存内容，可显式更新快照或推送"
@@ -34,6 +35,10 @@ commands:
   help: "查看指定命令的帮助"
 
 flags:
+  base-dir: "新视图存放目录（绝对路径）"
+  parent-mode: "视图父目录模式：directory 或 worktree"
+  source-branch: "按源分支过滤；--branch 指定新分支名"
+  no-parent: "不向最近 Git 根或视图根之外查找"
   directory: "工作区根目录"
   top: "定位最外层总工作区根，而非默认的最近一层父工作区"
   workspace-root: "仅在当前解析到的父工作区根执行（对标 pnpm -w）"
@@ -63,7 +68,7 @@ flags:
   clean: "仅筛选工作树干净的仓库"
   staged: "仅筛选存在已暂存内容的仓库"
   ahead: "仅筛选领先上游的仓库"
-  branch: "仅筛选分支匹配指定名称或通配符的仓库"
+  branch: "按分支名称或通配符筛选；view create 中改为指定新分支名"
   kind: "仅筛选指定来源类型的仓库（root、clone、submodule、linked、discovered）"
   remote: "仅筛选远端别名或平台匹配的仓库（如 github、gitea）"
   tag: "仅筛选带指定标签的仓库（支持通配符），或在 add 时附加标签"

@@ -1,16 +1,19 @@
 package manifest
 
 import (
+	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // SharedPreferences flattens only sections allowed to participate in preference resolution.
 func (m Manifest) SharedPreferences() map[string]string {
 	values := map[string]string{}
-	for section, entries := range map[string]map[string]string{"ui": m.UI, "exec": m.Exec} {
+	for section, entries := range map[string]map[string]string{"ui": m.UI, "exec": m.Exec, "view": m.View} {
 		for k, v := range entries {
 			values[section+"."+k] = v
 		}
@@ -32,6 +35,23 @@ var Preferences = map[string][]string{
 // ValidateSharedPreference limits tracked files to non-executable preferences.
 // In particular, a checkout must not enable fetching or change log retention.
 func ValidateSharedPreference(key, value string) error {
+	switch key {
+	case "view.parentMode":
+		if value != "" && value != "directory" && value != "worktree" {
+			return errors.New("view.parentMode: expected directory or worktree")
+		}
+		return nil
+	case "view.baseDir":
+		if value != "" && ((!filepath.IsAbs(value) && !strings.HasPrefix(value, "~/")) || strings.IndexFunc(value, unicode.IsControl) >= 0) {
+			return errors.New("view.baseDir: expected absolute or home-relative path")
+		}
+		return nil
+	case "view.branchTemplate":
+		if strings.ContainsAny(strings.ReplaceAll(value, "{name}", ""), "{}") || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			return errors.New("view.branchTemplate: only {name} is supported")
+		}
+		return nil
+	}
 	if !strings.HasPrefix(key, "ui.") && !strings.HasPrefix(key, "exec.") {
 		return fmt.Errorf("not a shared preference: %s", key)
 	}

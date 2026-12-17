@@ -14,6 +14,7 @@ import (
 	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/manifest"
+	"github.com/mudssky/agent-repos/internal/view"
 )
 
 // Repository represents a single discovered Git repository in the workspace.
@@ -110,11 +111,12 @@ type DiscoverConfig struct {
 
 // Workspace holds the discovered repositories, resolved group patterns, and skipped submodule paths.
 type Workspace struct {
-	Refreshed bool
-	RootDesc  string
-	Repos     []Repository
-	Groups    map[string][]string
-	Skipped   []string
+	viewParent *Repository
+	Refreshed  bool
+	RootDesc   string
+	Repos      []Repository
+	Groups     map[string][]string
+	Skipped    []string
 }
 
 // Names formats a list of file or repository names using Go quoting separated by Chinese enumeration commas.
@@ -226,6 +228,10 @@ func ResolveRoot(dir string, explicit bool) (string, error) {
 // (stopping at the current repo if it manages children itself).
 // When top is true, the outermost managing workspace root owning dir is selected.
 func ResolveRootWithOptions(dir string, explicit, top bool) (string, error) {
+	return ResolveBoundedRoot(dir, explicit, top, false)
+}
+
+func resolveUnboundedRoot(dir string, explicit, top bool) (string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
@@ -357,12 +363,18 @@ func DiscoverManifestOnly(ctx context.Context, root string, limit int) (*Workspa
 
 // DiscoverWithConfig scans the workspace rooted at root according to cfg.
 func DiscoverWithConfig(ctx context.Context, root string, cfg DiscoverConfig) (*Workspace, error) {
+	v, err := view.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	if v != nil {
+		return discoverView(ctx, v, cfg)
+	}
 	w := &Workspace{Groups: map[string][]string{}}
 	limit := cfg.Concurrency
 	if limit <= 0 {
 		limit = gitx.DefaultLocalConcurrency()
 	}
-	var err error
 	if cfg.Init || limit <= 1 {
 		if err := ctx.Err(); err != nil {
 			return w, err
@@ -389,6 +401,13 @@ func DiscoverWithConfig(ctx context.Context, root string, cfg DiscoverConfig) (*
 func (w *Workspace) InspectPaths(ctx context.Context, root string, targetPaths map[string]bool, limit int) error {
 	if limit <= 0 {
 		limit = gitx.DefaultLocalConcurrency()
+	}
+	if w.viewParent != nil && !w.viewParent.inspected && (targetPaths == nil || targetPaths["."]) {
+		single := Workspace{Repos: []Repository{*w.viewParent}}
+		if err := single.InspectPaths(ctx, root, targetPaths, limit); err != nil {
+			return err
+		}
+		*w.viewParent = single.Repos[0]
 	}
 	var indices []int
 	for i, r := range w.Repos {

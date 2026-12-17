@@ -22,6 +22,10 @@ syncPrompt:
 #   theme: auto # auto, light, dark, mono
 #   icons: auto # auto, nerdfont, unicode, ascii
 #   columns: auto # auto or comma-separated subset of path,remote,source,branch,status,desc
+# view:
+#   baseDir: ~/.local/share/agent-repos/views
+#   parentMode: directory # directory or worktree
+#   branchTemplate: "view/{name}"
 # Optional local-only cross-directory links (workspace agent-repos.local.yaml only; never commit):
 # links:
 #   external/demo: /absolute/path/to/demo

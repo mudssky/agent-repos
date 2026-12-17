@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -261,6 +262,14 @@ func (w *Workspace) SelectAndFilter(ctx context.Context, selectors []string, rf 
 
 // SelectReposWithExcludes resolves positive selectors and `!` exclusions while keeping workspace order.
 func (w *Workspace) SelectReposWithExcludes(filters []string, exact bool) ([]Repository, error) {
+	// Never include the parent in bulk operations, even via a wildcard.
+	if w.viewParent != nil && exact && slices.Contains(filters, ".") {
+		parent := *w.viewParent
+		scoped := *w
+		scoped.viewParent = nil
+		scoped.Repos = append([]Repository{parent}, w.Repos...)
+		return scoped.SelectReposWithExcludes(filters, true)
+	}
 	var includes, excludes []string
 	for _, raw := range filters {
 		if after, ok := strings.CutPrefix(raw, "!"); ok {
