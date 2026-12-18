@@ -45,6 +45,8 @@ var envKeys = map[string]string{
 	"ui.theme":          "AGENT_REPOS_UI_THEME",
 	"ui.icons":          "AGENT_REPOS_ICONS",
 	"ui.columns":        "AGENT_REPOS_UI_COLUMNS",
+	"ui.showMissing":    "AGENT_REPOS_UI_SHOW_MISSING",
+	"ui.showClean":      "AGENT_REPOS_UI_SHOW_CLEAN",
 	keyScanTimeout:      EnvScanTimeout,
 	keyScanConcurrency:  EnvScanConcurrency,
 	keyScanCacheTTL:     EnvScanCacheTTL,

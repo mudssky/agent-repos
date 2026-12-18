@@ -55,7 +55,7 @@ var localTemplate []byte
 var Keys = []string{
 	"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt",
 	"sync.fetchOnStart", keyScanTimeout, keyScanConcurrency, keyScanCacheTTL, keyConcurrency, keyLogsKeep, keyLogsMaxAge,
-	"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns",
+	"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns", "ui.showMissing", "ui.showClean",
 	keyViewBase, keyViewMode, keyViewBranch,
 }
 
@@ -392,6 +392,14 @@ func parseConfigMapping(file string, mapping *yaml.Node, requireUntracked bool) 
 			}
 		case "links", "linkOverrides":
 			if err := validateLocalLinkSection(file, key, value, requireUntracked, sections); err != nil {
+				return nil, err
+			}
+		case "tui":
+			if sections[key] {
+				return nil, fmt.Errorf("%s: duplicate tui section", file)
+			}
+			sections[key] = true
+			if _, err := parseTUINode(file, value); err != nil {
 				return nil, err
 			}
 		default:

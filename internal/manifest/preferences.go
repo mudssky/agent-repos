@@ -29,6 +29,8 @@ var Preferences = map[string][]string{
 	"ui.theme":          {autoPreference, "light", "dark", "mono"},
 	"ui.language":       {autoPreference, "zh-CN", "en"},
 	"ui.icons":          {autoPreference, "nerdfont", "unicode", "ascii"},
+	"ui.showMissing":    {"summary", "all", "hide"},
+	"ui.showClean":      {"all", "summary", "hide"},
 	"sync.fetchOnStart": {"false", "true"},
 }
 

@@ -28,6 +28,20 @@ syncPrompt:
 #   theme: auto # auto, light, dark, mono
 #   icons: auto # auto, nerdfont, unicode, ascii
 #   columns: auto # auto or comma-separated subset of path,remote,source,branch,status,desc
+#   showMissing: summary # summary (default folded footer), all, hide
+#   showClean: all # all (default with clean divider), summary, hide
+# tui:
+#   gitTool: lazygit # external Git TUI launched by 'g' (e.g. lazygit, gitui, or ["lazygit", "-ucd", "..."])
+#   startView: dashboard # dashboard (default) or browser (open two-pane control tower directly)
+#   keys: # override only the actions you want to customize (Neovim/LazyVim defaults apply otherwise)
+#     expand: ["l", "right"]
+#     collapse: ["h", "left"]
+#     toggleFold: ["enter", "space", "za"]
+#     openGitTool: ["g"]
+#     syncRepo: ["s"]
+#     syncAll: ["S"]
+#     initRepo: ["i"]
+#     help: ["?"]
 # view:
 #   baseDir: ~/.local/share/agent-repos/views
 #   parentMode: directory # directory or worktree
