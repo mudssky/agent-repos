@@ -1,0 +1,31 @@
+{
+  "id": "tui-demo-gif-and-readme-refresh",
+  "name": "tui-demo-gif-and-readme-refresh",
+  "title": "脱敏演示工作区、TUI 交互 GIF 录屏与中英双语 README 全面更新",
+  "description": "构建仿真实多仓布局但完全脱敏的虚构演示工作区（不泄露个人真实仓库），使用可复现脚本（VHS/ffmpeg）录制控制塔 TUI 核心交互 GIF 与高清静态截图，并同步全面更新 README.md 与 README.zh-CN.md（覆盖 v0.12.0 全部新能力与语言切换指引）。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-18",
+  "completedAt": "2026-12-18",
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": "71943ef",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "README.md",
+    "README.zh-CN.md",
+    "docs/assets/",
+    "scripts/"
+  ],
+  "notes": "依赖顺序：作为后续双语介绍视频（PV-008）与 GitHub Pages 官网的演示资产前置任务。",
+  "meta": {}
+}
