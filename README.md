@@ -1,11 +1,14 @@
 # agent-repos
 
-[简体中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md)
 
-A deterministic Go CLI control plane for developers and coding agents working across Git repositories: inspect workspace scope, preview read-only plans, and safely sync, commit, or push explicit changes.
+A deterministic Go CLI & Neovim-style Control Tower TUI for developers and coding agents working across Git repositories: inspect workspace scope, search code across repos, preview read-only plans, and safely sync, commit, or push explicit changes.
+
+![agent-repos Control Tower TUI demo](docs/assets/tui-demo.gif)
 
 Keep your workspace root as an ordinary Git repository. Declare independent
-clones in `agent-repos.yaml`, keep existing submodules in `.gitmodules`, and let each
+clones in `agent-repos.yaml`, keep existing submodules in `.gitmodules`, attach
+host-local runtime repos or directories via `linkTemplates`, and let each
 child own its direct dependencies. There is no shared repository pool or
 required lock file.
 
@@ -45,13 +48,16 @@ existing submodule project, use these commands directly. No manifest is required
 
 ```sh
 agent-repos                 # print a local, read-only workspace overview
+agent-repos tui             # open the Neovim-style two-pane Control Tower TUI
 agent-repos menu            # open the interactive quick-action menu
+agent-repos status          # table overview (alias: st; supports --all, --missing, --fresh)
 agent-repos list            # print matching repository paths (alias: ls; supports --abs)
 agent-repos doctor          # run read-only diagnostics on Git, manifests, ignore rules & config
 agent-repos tree -v         # show upstreams and skipped paths
 agent-repos init            # populate non-lazy checkouts (supports --template, --git-init, --scan, --include-lazy)
 agent-repos adopt --dry-run # scan unmanaged local Git repos into agent-repos.yaml and .gitignore
 agent-repos add <url> [dir] # clone or adopt a single repository (supports --remote, --branch, --desc, --tag, --lazy)
+agent-repos clone <url>     # quick-clone to reference/<platform>/<owner>/<repo> (--ref) or forks/<repo> (--fork)
 agent-repos relocate --from ../forgejo --json # preview moves to existing manifest paths
 agent-repos mv <src> <dst>  # move or archive a manifest clone and sync agent-repos.yaml & .gitignore (optional --drop)
 agent-repos catalog         # generate a Markdown or JSON repository catalog from manifests (optional --write README.md)
@@ -59,8 +65,11 @@ agent-repos search <pat>    # search code concurrently across selected repos via
 agent-repos run -l          # list runnable scripts from .agent-repos.yaml, package.json, or pyproject.toml
 agent-repos skill install --global --lang en # install the bundled agent skill (en / zh-CN)
 agent-repos sync --dry-run  # preview fast-forward sync without modifying repositories
+agent-repos sync --skip-blocked # fast-forward clean tracking repos and report structured options for blocked ones
 agent-repos sync            # fetch and fast-forward tracking branches
 ```
+
+**Quick-cloning references and forks (`clone`):** Run `agent-repos clone <url>` to clone a third-party repository into `reference/<platform>/<owner>/<repo>` (`--ref`, default) or a personal fork into `forks/<repo>` (`--fork`, with optional `--upstream <url>`). Supports GitHub, GitLab, Codeberg, Gitea/Forgejo, Bitbucket, and custom SSH/HTTPS hosts; pass `--register` (with optional `--desc` and `--tag`) to also add it to `agent-repos.yaml` and `.gitignore`, or `--dry-run` to preview the target path first.
 
 **Relocating checkouts (Linux/macOS):** Run `agent-repos relocate --from ../forgejo` in the destination workspace. Repeat `--from` for more sources or pass a single checkout (relative to the current directory). Matching uses the effective Git origin, including `insteadOf`, against direct manifest entries. Review branches, local changes and old path dependencies first. Add `--apply` to rescan and move all MOVE rows intact, without overwrites, fetches or manifest edits. Ambiguous matches, cross-device moves, submodules, nested repositories and linked worktrees stay put. Execution stops on error; keep the `--json` moved entries for manual rollback in reverse order. Preview sync separately with `agent-repos sync --dry-run --exact apps/api` for moved paths, then remove `--dry-run` when approved.
 
@@ -93,6 +102,42 @@ To reproduce the parent's recorded submodule versions, use
 `agent-repos sync --locked` instead of branch sync. This follows the Git
 index recursively through submodules, including staged pins. It skips
 manifest clones and their descendants, and accepts no selector.
+
+## Interactive Control Tower TUI (`agent-repos tui`)
+
+Run `agent-repos tui` (or press `Tab` / `b` inside `agent-repos menu`) to open the full-screen Neovim-style two-pane Control Tower. The left pane groups repositories by status (**Attention**, **Clean**, **Missing / uncloned**, **Archive / deferred**, and **Runtime / `@runtime`**), while the right pane renders a live, asynchronous preview of changed files, recent commits, runnable scripts, or directory contents (for `kind: dir` links).
+
+```sh
+agent-repos tui                  # open Control Tower on local workspace state
+agent-repos tui --all            # include lazy and deferred scanExplicit repos
+agent-repos tui --theme dark --lang en
+```
+
+| Category | Default keys | Action |
+| --- | --- | --- |
+| Navigation & folding | `j`/`k`, `gg`/`G`, `Ctrl+d`/`Ctrl+u`, `h`/`l`, `za`, `zR`/`zM`, `Tab`/`1`/`2` | Move cursor, jump top/bottom, half-page scroll, collapse/expand groups, switch pane focus |
+| Filter & batch select | `/`, `d`, `m`, `Space`, `V`, `Esc` | Instant repo filter, toggle dirty-only / missing, multi-select repos or whole group |
+| Actions & Git tool | `a`, `g`, `i` | Open single/batch action modal, launch `lazygit` (or configured `tui.gitTool`) in repo, clone missing repo |
+| Script picker | `x` / `X` (`Tab` scope, `↑`/`↓`/`Ctrl+j`/`Ctrl+k`, `Enter`) | Searchable script modal for current repo (`x`) or entire workspace (`X`), discovering `.agent-repos.yaml`, `package.json`, `pyproject.toml`, and `Makefile` |
+| Symmetric refresh & sync | `r`/`R`, `f`/`F`, `s`/`S`, `Ctrl+x` | Local rescan (repo / all), async streaming `git fetch` (repo / all), safe fast-forward sync (`--skip-blocked` on `S`), cancel active background task |
+| Cross-repo Live Grep | `Ctrl+f` (`Tab` scope, `Ctrl+t` case, `Enter` jump repo, `Ctrl+e` `$EDITOR`) | Telescope-style streaming ripgrep modal with context preview (current repo, selected repos, or whole workspace with 2-char minimum) |
+| Help & quit | `?`, `q` | Toggle keybinding cheat sheet, quit |
+
+![Cross-repo streaming Live Grep modal](docs/assets/tui-live-grep-en.png)
+
+Mouse click, double-click, and wheel scrolling work out of the box (`tui.mouse: true`). Customize the external Git tool, startup view, mouse toggle, or any keybinding in `~/.config/agent-repos/config.yaml` or workspace-local `agent-repos.local.yaml`:
+
+```yaml
+tui:
+  gitTool: ["lazygit"]       # or ["tig"] / "gitui"; falls back to built-in diff/log if unavailable
+  startView: browser         # "dashboard" (default) or "browser" for `agent-repos menu`
+  mouse: true                # set false to disable mouse capture and use terminal text selection directly
+  keys:
+    openGitTool: ["g", "o"]
+    liveGrep: ["ctrl+f"]
+```
+
+> Want to try the Control Tower safely without touching your own repositories? Generate a sanitized sandbox workspace in `/tmp` with `./scripts/demo-workspace.sh /tmp/agent-repos-demo` (and tear it down with `--clean`).
 
 ## Menu styles
 
@@ -134,22 +179,41 @@ prompt. Explicit write commands still perform their requested actions.
 
 ## Language
 
-Use `--lang zh-CN` or `--lang en` for one invocation, including help.
-The flag overrides `AGENT_REPOS_LANG`, then the workspace preference
-(`agent-repos config set ui.language zh-CN`). The default `auto`
-uses the system locale. JSON data and Git diagnostics keep their original
-format. UI language does not override the agent's commit instructions.
+The default `ui.language: auto` detects the terminal locale (`LC_ALL`, `LC_MESSAGES`, `LANG`) and selects Simplified Chinese for `zh*` locales or English otherwise. Switch languages explicitly at any time:
+
+```sh
+# One-off invocation (applies to help, status, TUI, and errors)
+agent-repos --lang en tui
+agent-repos --lang zh-CN status
+
+# Environment variable override
+AGENT_REPOS_LANG=zh-CN agent-repos status
+
+# Persist globally across all workspaces (or drop --global for current workspace only)
+agent-repos config --global set ui.language en
+agent-repos config --global set ui.language zh-CN
+agent-repos config --global set ui.language auto
+
+# Install or switch the bundled coding-agent skill language
+agent-repos skill install --global --lang en --force
+agent-repos skill install --global --lang zh-CN --force
+```
+
+Priority order: `--lang` → `AGENT_REPOS_LANG` → workspace `agent-repos.local.yaml` → shared `agent-repos.yaml` → global `~/.config/agent-repos/config.yaml` → `auto`. JSON fields and underlying Git diagnostics keep their original format, and UI language never rewrites commit prompt instructions.
 
 ## Layered preferences
 
 From low to high, per key: defaults → global `~/.config/agent-repos/config.yaml` (XDG or `AGENT_REPOS_CONFIG`) → shared `agent-repos.yaml` → untracked `agent-repos.local.yaml` → environment → explicit flags. A partial local file no longer masks unrelated global preferences. Empty/unset inherits; explicit false and auto count, including defaults written by older templates.
 
-Share `ui: {theme: dark}` or `exec: {concurrency: 3}`, not automatic fetching, log retention or executables. Agent fields retain their legacy order: shared prompts → global → Git-local `repos.*` → workspace-local. Repository declarations, hooks, groups and local links are not merged as preferences.
+Share `ui: {theme: dark, showMissing: summary, showClean: all}` or `exec: {concurrency: 3}`, not automatic fetching, log retention or executables. Agent fields retain their legacy order: shared prompts → global → Git-local `repos.*` → workspace-local. Repository declarations, hooks, groups and local links are not merged as preferences.
 
 `config set/unset` edits workspace-local settings by default. Use `--global` for global settings and built-in defaults only, even outside Git. Queries are read-only and redact command arguments and custom prompts. The last layer wins in explain.
 
 ```sh
 repos config --global set exec.concurrency 2
+repos config --global set ui.showMissing summary   # summary (default) | all | hide
+repos config --global set ui.showClean all         # all (default) | summary | hide
+repos config --global set scan.cacheTTL 2m         # optional read-only scan cache (--fresh bypasses)
 repos config set ui.theme dark
 repos config list --json
 repos config get exec.concurrency
@@ -157,7 +221,7 @@ AGENT_REPOS_EXEC_CONCURRENCY=4 repos config explain exec.concurrency -j 6 --json
 repos config unset ui.theme
 ```
 
-`AGENT_REPOS_LANG`, `AGENT_REPOS_ICONS`, `AGENT_REPOS_UI_STYLE`, `AGENT_REPOS_UI_THEME`, `AGENT_REPOS_UI_COLUMNS`, `AGENT_REPOS_SCAN_TIMEOUT`, `AGENT_REPOS_SCAN_CONCURRENCY`, `AGENT_REPOS_SCAN_CACHE_TTL`, `AGENT_REPOS_EXEC_CONCURRENCY`, `AGENT_REPOS_SYNC_FETCH_ON_START`, `AGENT_REPOS_LOGS_KEEP`, `AGENT_REPOS_LOGS_MAX_AGE`.
+`AGENT_REPOS_LANG`, `AGENT_REPOS_ICONS`, `AGENT_REPOS_UI_STYLE`, `AGENT_REPOS_UI_THEME`, `AGENT_REPOS_UI_COLUMNS`, `AGENT_REPOS_UI_SHOW_MISSING`, `AGENT_REPOS_UI_SHOW_CLEAN`, `AGENT_REPOS_SCAN_TIMEOUT`, `AGENT_REPOS_SCAN_CONCURRENCY`, `AGENT_REPOS_SCAN_CACHE_TTL`, `AGENT_REPOS_EXEC_CONCURRENCY`, `AGENT_REPOS_SYNC_FETCH_ON_START`, `AGENT_REPOS_LOGS_KEEP`, `AGENT_REPOS_LOGS_MAX_AGE`.
 
 ## Multi-repository worktree views
 
@@ -190,9 +254,9 @@ Inside a view, discovery, completion and selection are limited to registered mem
 
 Removal checks all members first. Dirty, untracked or ignored files, unpublished commits (based on local upstream refs), changed branches or identity mismatches block removal. Children are removed before the parent; branches are retained. No automatic merge, push or force removal. After interruption, inspect `view list` and `view rm NAME --dry-run` before retrying.
 
-## Runtime repository links
+## Runtime repository & directory links
 
-Map active host-local Git repositories (such as tool configuration repos outside the workspace) into stable workspace-relative keys (for example `live/example-config`) without duplicating files or committing machine-specific paths.
+Map active host-local Git repositories (such as tool configuration repos outside the workspace) or explicit non-Git shared directories (such as `~/.agents`) into stable workspace-relative keys (for example `live/example-config` or `live/dot_agents`) without duplicating files or committing machine-specific paths.
 
 Declare shared cross-platform candidates under `linkTemplates` in `agent-repos.yaml`, and keep machine-local overrides or disables in untracked `agent-repos.local.yaml` under `linkOverrides` (legacy local-only `links:` remains supported; conflicting keys between `links` and `linkTemplates`/`linkOverrides` report an error instead of shadowing):
 
@@ -200,6 +264,7 @@ Declare shared cross-platform candidates under `linkTemplates` in `agent-repos.y
 # agent-repos.yaml (shared)
 linkTemplates:
   live/example-config:
+    kind: repo         # default "repo" (requires exact Git root)
     path:
       default: "${XDG_CONFIG_HOME}/example"
       linux: "~/.example"
@@ -209,6 +274,12 @@ linkTemplates:
     tags: [runtime]
     mount: true        # default true; set false for CLI-only virtual link
     policy: explicit   # default explicit; set default to join unscoped commands
+  live/dot_agents:
+    kind: dir          # explicit non-Git directory mapping (disallows branch/remote)
+    path:
+      default: "~/.agents"
+    desc: Shared global agent skills directory (non-Git)
+    tags: [runtime, skills]
 groups:
   runtime: [live/*]
 ```
@@ -221,7 +292,7 @@ linkOverrides:
     # enabled: false
 ```
 
-- **Priority & safe variable expansion**: `enabled: false` → `linkOverrides.path` → current platform (`linux`, `darwin`, `windows`; WSL Linux CLI follows `linux`) → `default`. Only the winning path expands `~` and allowlisted `${VAR}` tokens (`HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`); no shell execution. Missing `XDG_*` variables fall back to standard defaults (`~/.config`, `~/.local/share`, `~/.local/state`). Invalid overrides, disallowed variables, UNC network paths, non-Git-root directories, or duplicate real paths fail without falling back to another repository.
+- **Priority, `kind` contract & safe variable expansion**: `enabled: false` → `linkOverrides.path` → current platform (`linux`, `darwin`, `windows`; WSL Linux CLI follows `linux`) → `default`. Only the winning path expands `~` and allowlisted `${VAR}` tokens (`HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`); no shell execution. Missing `XDG_*` variables fall back to standard defaults (`~/.config`, `~/.local/share`, `~/.local/state`). `kind: repo` (default) strictly requires an exact Git repository root, while `kind: dir` explicitly maps a plain non-Git directory (shown with `dir` status and directory tree preview in `agent-repos tui`, searchable via `search` / `Ctrl+f`, and excluded from Git write ops like `sync`/`commit`/`push`). Invalid overrides, disallowed variables, UNC network paths, or duplicate real paths fail without falling back to another target.
 - **Explicit opt-in & on-demand caching**: Shared templates never auto-activate. Discovery probes and active bindings are cached per workspace under `<stateDir>/links/<digest>.json` without modifying Git state. Active mounts use directory symlinks on Linux/macOS and NTFS directory junctions on Windows, and are ignored via a managed block in local `.git/info/exclude` (never modifying tracked `.gitignore`).
 - **`explicit` isolation boundary**: Activated `explicit` links appear in read-only inventory (`list`, `status`, `tree`, default overview), while unscoped operational commands (`sync`, `commit`, `push`, `auto`, `exec`, `run`, `search`, `plan`, `menu`, `hooks`, `catalog`, `workspace`, `view`), pure `!` exclusions, pure dynamic flags (`--dirty`, `--behind`), and `hookPolicies` with `match: { all: true }` skip them. Target them explicitly via `@runtime`, `live/...`, or `--kind linked`. Empty runtime groups fail instead of falling back to the whole workspace. Unscoped `search` excludes mounted link directories; explicit runtime searches honor the target repo's `.gitignore`.
 - **Upward root & security note**: Running `agent-repos` inside a mounted runtime link stays at that repository's root rather than bubbling up to the parent workspace. Directory links do **not** control IDE indexing or OS sandbox permissions, and `links apply` never runs installers, config generators, or target-repo mutations.
@@ -262,6 +333,9 @@ remotes:
   team: https://github.com/example
 lazy:
   - archive/*
+scanExplicit:
+  - archive/**
+  - reference/**
 repos:
   apps/api: {repo: backend}
   apps/web: {}
@@ -271,7 +345,7 @@ groups:
   archive: [archive/*]
 ```
 
-Entries matching `lazy` path patterns (or `lazy: true` per repo) are skipped by default during `init`/`sync` and folded in `status` without triggering `missing` warnings; pass `init <path>` or `init --include-lazy` to clone on demand, and `status --all` to inspect them. Cross-directory local repositories outside the workspace root can be attached via untracked `agent-repos.local.yaml` under `links:` (`kind: "linked"`), without touching shared `agent-repos.yaml` or `.gitignore`.
+Entries matching `lazy` path patterns (or `lazy: true` per repo) are skipped by default during `init`/`sync` and folded in `status` without triggering `missing` warnings; pass `init <path>` or `init --include-lazy` to clone on demand, and `status --all` to inspect them. Entries matching `scanExplicit` (or per-repo `scanExplicit: true`) defer routine `git status` checks in large workspaces until explicitly selected (`status <path>`, `status --all`, `tui --all`) or automatically woken when their `.git` state stamp changes. Uncloned non-lazy repositories are folded into a single summary footer by default (`ui.showMissing: summary`; pass `--missing` or `--all` to expand). Cross-directory local repositories outside the workspace root can be attached via untracked `agent-repos.local.yaml` under `links:` (`kind: "linked"`), without touching shared `agent-repos.yaml` or `.gitignore`.
 
 The key is the checkout path. For example, `apps/api` maps to
 `https://github.com/example/backend.git`. A checkout without an explicit
@@ -376,9 +450,13 @@ automatic Git discovery in VS Code.
   commit or push. No database or MCP server is needed.
 - Read-only workspace discovery and remote preflight fetches run in bounded
   worker pools with tiered safe defaults (up to `min(NumCPU, 6)` for local
-  inspection and `4` for remote fetches), while keeping deterministic output
-  order and strict children-first write execution. Use `-j`/`--concurrency N`
-  (1–32) to override (e.g. `--concurrency 1` for serial troubleshooting).
+  inspection, configurable via `scan.concurrency`, and `4` for remote fetches),
+  while keeping deterministic output order and strict children-first write
+  execution. Use `-j`/`--concurrency N` (1–32) to override (e.g.
+  `--concurrency 1` for serial troubleshooting). On slow disks or huge
+  workspaces, set `scan.cacheTTL` (e.g. `2m`) to cache read-only Git snapshots
+  keyed by `.git` state stamps and pass `--fresh` whenever you want to bypass
+  the cache.
 - Local scan queries pass `GIT_OPTIONAL_LOCKS=0` on read-only Git checks, show
   transient progress (completed count, slowest active repo, step, and elapsed
   time) on interactive TTY `stderr` (never on `--plain`, `--json`, or pipes),

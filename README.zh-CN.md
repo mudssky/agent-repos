@@ -1,8 +1,10 @@
 # agent-repos 中文指南
 
-[English](README.md)
+[English](README.md) | **简体中文**
 
-面向人与编程 Agent 的多仓 Git 工作区工具：统一看清跨仓状态与任务范围，先只读预演影响，再按显式范围安全同步、提交与推送。根仓仍然可以单独开发和提交。只使用子模块的项目可直接运行，无需新增仓库清单。
+面向开发者与编程 Agent 的多仓 Git 确定性控制面与 Neovim 风格多仓控制塔 TUI：统一看清跨仓状态与任务范围、跨仓流式搜代码、只读预演影响，再按显式范围安全同步、提交与推送。根仓仍然可以单独开发和提交；只使用子模块的项目可直接运行，无需新增仓库清单。
+
+![agent-repos 多仓控制塔 TUI 演示](docs/assets/tui-demo-zh.gif)
 
 ## 快速开始
 
@@ -24,27 +26,91 @@ scoop install agent-repos
 ```
 
 ```sh
-agent-repos
-agent-repos menu
-agent-repos --lang zh-CN --help
-agent-repos config set ui.language zh-CN
-agent-repos -C /path/to/workspace status
-agent-repos tree -v
-agent-repos sync --help
+agent-repos                       # 本地只读工作区概览
+agent-repos tui                   # 打开 Neovim 风格双栏多仓控制塔 TUI
+agent-repos menu                  # 打开交互快捷操作菜单
+agent-repos status                # 本地状态表（支持 --all、--missing、--fresh）
+agent-repos clone <url>           # 多平台快捷克隆到 reference/<平台>/<属主>/<仓> 或 forks/<仓>
+agent-repos tree -v               # 查看目录层级、上游与跳过路径
+agent-repos sync --skip-blocked   # 安全分流同步（干净仓快进，受阻仓输出选项与建议）
+agent-repos --lang zh-CN --help   # 单次显式指定语言
 ```
 
-`--lang` 优先于环境变量 `AGENT_REPOS_LANG`，其次是工作区 `agent-repos.local.yaml`、项目共享偏好和用户级全局配置 `~/.config/agent-repos/config.yaml`（可用 `agent-repos config --global set ui.language zh-CN` 在任意目录设置）。在受管子仓目录内不传 `-C` 运行时，默认像 `pnpm` 一样向上定位最近一层工作区父仓（加 `--top` 跳至最外层总工作区；显式 `-C` 始终严格以指定目录为准；可用 `agent-repos root` 输出当前工作区根、`agent-repos exec -w -- <命令>` 或 `agent-repos run -w <脚本>` 直接在父仓根执行）。高频命令支持短别名：`st`（`status`）、`ls`（`list`）、`p`（`plan`）、`x`（`exec`）、`r`（`run`）、`ci`（`commit`）。可选 `zh-CN`、`en` 和 `auto`。自动模式依次检查 LC_ALL、LC_MESSAGES、LANG，中文区域使用中文，其他区域使用英文。底层 Git 报错保留原文，便于排错。切换界面语言不会重写已有提示词或提交规范。
+在受管子仓目录内不传 `-C` 运行时，默认像 `pnpm` 一样向上定位最近一层工作区父仓（加 `--top` 跳至最外层总工作区；显式 `-C` 始终严格以指定目录为准；可用 `agent-repos root` 输出当前工作区根、`agent-repos exec -w -- <命令>` 或 `agent-repos run -w <脚本>` 直接在父仓根执行）。高频命令支持短别名：`st`（`status`）、`ls`（`list`）、`p`（`plan`）、`x`（`exec`）、`r`（`run`）、`ci`（`commit`）。
+
+## 交互式多仓控制塔（`agent-repos tui`）
+
+运行 `agent-repos tui`（或在 `agent-repos menu` 内按 `Tab` / `b`）进入全屏 Neovim 风格双栏控制塔。左侧按状态自动分组（**待处理**、**干净**、**未克隆 / missing**、**归档 / 延迟参考**、**运行仓 / `@runtime`**），右侧异步实时预览选中仓库的变更文件、最近提交、可运行脚本，或 `kind: dir` 映射目录的文件树与文件列表。
+
+```sh
+agent-repos tui                  # 基于本地状态打开双栏控制塔
+agent-repos tui --all            # 展开懒加载与 scanExplicit 延迟参考仓
+agent-repos tui --theme dark --lang zh-CN
+```
+
+| 类别 | 默认键位 | 功能说明 |
+| --- | --- | --- |
+| 导航与折叠 | `j`/`k`、`gg`/`G`、`Ctrl+d`/`Ctrl+u`、`h`/`l`、`za`、`zR`/`zM`、`Tab`/`1`/`2` | 移动光标、首尾跳转、半页滚动、折叠/展开分组、切换左右焦点面板 |
+| 筛仓与批量勾选 | `/`、`d`、`m`、`Space`、`V`、`Esc` | 即时筛选仓库、切换仅脏仓 / 未克隆显示、多选单仓或整组勾选 |
+| 动作与外部 Git 工具 | `a`、`g`、`i` | 打开单仓/批量动作弹窗、拉起 `lazygit`（或自定义 `tui.gitTool`）、按需克隆未检出仓 |
+| 脚本搜索大弹窗 | `x` / `X`（`Tab` 切范围、`↑`/`↓`/`Ctrl+j`/`Ctrl+k`、`Enter`） | 搜索当前仓（`x`）或全工作区（`X`）脚本，兼容 `.agent-repos.yaml`、`package.json`、`pyproject.toml` 与 `Makefile` |
+| 对称刷新与同步 | `r`/`R`、`f`/`F`、`s`/`S`、`Ctrl+x` | 本地重扫（单仓/全部）、后台流式 `git fetch`（单仓/全部）、安全快进同步（`S` 走 `--skip-blocked`）、取消后台任务 |
+| 跨仓流式搜代码 | `Ctrl+f`（`Tab` 切范围、`Ctrl+t` 大小写、`Enter` 定位仓、`Ctrl+e` 打开 `$EDITOR`） | Telescope 风格跨仓 Live Grep 弹窗与上下文预览（支持单仓、多选仓与全工作区，全工作区默认 2 字符起搜） |
+| 帮助与退出 | `?`、`q` | 开关快捷键速查表、退出 |
+
+![跨仓流式代码搜索 Live Grep 弹窗](docs/assets/tui-live-grep-zh.png)
+
+开箱即用支持鼠标点击、双击与滚轮滚动（`tui.mouse: true`）。可在用户全局 `~/.config/agent-repos/config.yaml` 或工作区 `agent-repos.local.yaml` 中定制外部 Git 工具、启动视图、鼠标开关与任意动作键位：
+
+```yaml
+tui:
+  gitTool: ["lazygit"]       # 也可改为 ["tig"] / "gitui"；不可用时自动降级为内置 diff/log 视图
+  startView: browser         # "dashboard"（默认）或 "browser"（控制 `agent-repos menu` 初始视图）
+  mouse: true                # 设为 false 可关闭鼠标捕获，便于直接用终端原生划词复制
+  keys:
+    openGitTool: ["g", "o"]
+    liveGrep: ["ctrl+f"]
+```
+
+> 想在不触碰真实仓库的前提下体验控制塔？可在仓库根目录运行 `./scripts/demo-workspace.sh /tmp/agent-repos-demo` 生成全虚构脱敏演示工作区（用完加 `--clean` 一键清理）。
+
+## 语言切换
+
+默认 `ui.language: auto` 按终端区域环境变量（`LC_ALL` → `LC_MESSAGES` → `LANG`）自动判断：中文区域显示简体中文，其他区域显示英文。可随时通过命令行、环境变量或配置显式切换：
+
+```sh
+# 单次指定语言（覆盖 help、status、TUI 与错误提示）
+agent-repos --lang zh-CN tui
+agent-repos --lang en status
+
+# 通过环境变量指定
+AGENT_REPOS_LANG=en agent-repos status
+
+# 全局持久化设置（去掉 --global 则仅写入当前工作区 agent-repos.local.yaml）
+agent-repos config --global set ui.language zh-CN
+agent-repos config --global set ui.language en
+agent-repos config --global set ui.language auto
+
+# 安装或切换内置编程 Agent Skill 语言
+agent-repos skill install --global --lang zh-CN --force
+agent-repos skill install --global --lang en --force
+```
+
+优先级：`--lang` → `AGENT_REPOS_LANG` → 工作区 `agent-repos.local.yaml` → 项目共享 `agent-repos.yaml` → 用户全局 `~/.config/agent-repos/config.yaml` → `auto`。JSON 输出字段与底层 Git 报错保留原文便于排错，切换界面语言不会重写已有提示词或提交规范。
 
 ## 分层配置
 
 普通偏好逐键覆盖（后者优先）：内置默认 → 全局 `~/.config/agent-repos/config.yaml`（支持 XDG 和 `AGENT_REPOS_CONFIG`）→ 项目 `agent-repos.yaml` → 未跟踪的 `agent-repos.local.yaml` → 环境变量 → 显式参数。现在只有本地文件、不含对应键时也会继承上层值。空值或 unset 恢复继承；显式 false 和 auto 保留。旧模板已写入的默认值仍算显式设置。
 
-共享清单可声明 `ui: {theme: dark}` 和 `exec: {concurrency: 3}`；自动拉取、日志保留和外部命令不能由共享偏好开启。Agent 字段沿用共享提示词 → 全局 → Git 本地 `repos.*` → 项目本地的例外顺序。仓库、钩子、分组和本机 links 不参与偏好合并。
+共享清单可声明 `ui: {theme: dark, showMissing: summary, showClean: all}` 和 `exec: {concurrency: 3}`；自动拉取、日志保留和外部命令不能由共享偏好开启。Agent 字段沿用共享提示词 → 全局 → Git 本地 `repos.*` → 项目本地的例外顺序。仓库、钩子、分组和本机 links 不参与偏好合并。
 
 `config set/unset` 默认只编辑本机项目文件；`--global` 仅针对全局层及内置默认，可在仓外使用。下列查询不写文件，命令参数和自定义提示词会脱敏，explain 最后一项生效。
 
 ```sh
 repos config --global set exec.concurrency 2
+repos config --global set ui.showMissing summary   # summary（默认折叠脚注）| all | hide
+repos config --global set ui.showClean all         # all（默认分隔线展示）| summary | hide
+repos config --global set scan.cacheTTL 2m         # 可选只读扫描缓存（--fresh 强制绕过）
 repos config set ui.theme dark
 repos config list --json
 repos config get exec.concurrency
@@ -52,7 +118,7 @@ AGENT_REPOS_EXEC_CONCURRENCY=4 repos config explain exec.concurrency -j 6 --json
 repos config unset ui.theme
 ```
 
-`AGENT_REPOS_LANG`, `AGENT_REPOS_ICONS`, `AGENT_REPOS_UI_STYLE`, `AGENT_REPOS_UI_THEME`, `AGENT_REPOS_UI_COLUMNS`, `AGENT_REPOS_SCAN_TIMEOUT`, `AGENT_REPOS_SCAN_CONCURRENCY`, `AGENT_REPOS_SCAN_CACHE_TTL`, `AGENT_REPOS_EXEC_CONCURRENCY`, `AGENT_REPOS_SYNC_FETCH_ON_START`, `AGENT_REPOS_LOGS_KEEP`, `AGENT_REPOS_LOGS_MAX_AGE`.
+`AGENT_REPOS_LANG`, `AGENT_REPOS_ICONS`, `AGENT_REPOS_UI_STYLE`, `AGENT_REPOS_UI_THEME`, `AGENT_REPOS_UI_COLUMNS`, `AGENT_REPOS_UI_SHOW_MISSING`, `AGENT_REPOS_UI_SHOW_CLEAN`, `AGENT_REPOS_SCAN_TIMEOUT`, `AGENT_REPOS_SCAN_CONCURRENCY`, `AGENT_REPOS_SCAN_CACHE_TTL`, `AGENT_REPOS_EXEC_CONCURRENCY`, `AGENT_REPOS_SYNC_FETCH_ON_START`, `AGENT_REPOS_LOGS_KEEP`, `AGENT_REPOS_LOGS_MAX_AGE`.
 
 ## 多仓 Worktree 视图
 
@@ -85,9 +151,9 @@ view:
 
 清理前检查全部成员；有未提交改动、未跟踪或忽略文件、未推送提交、分支切换或身份不符时停止。未推送判断使用本地上游记录。先子后父移除，保留分支，不自动合并、推送或强删。中断后先查看 `view list` 和 `view rm NAME --dry-run`，核对剩余路径后重试。
 
-## 运行仓跨平台映射（`links`）
+## 运行仓与共享目录跨平台映射（`links`）
 
-将工作区外正在运行的本机 Git 仓库（如工具配置仓）以统一相对路径键（如 `live/example-config`）接入工作区，不复制文件、不提交本机绝对路径或软链接。
+将工作区外正在运行的本机 Git 仓库（如工具配置仓）或显式声明的非 Git 共享目录（如 `~/.agents`）以统一相对路径键（如 `live/example-config`、`live/dot_agents`）接入工作区，不复制文件、不提交本机绝对路径或软链接。
 
 在共享 `agent-repos.yaml` 中通过 `linkTemplates` 声明跨平台候选路径，在未跟踪的 `agent-repos.local.yaml` 中通过 `linkOverrides` 覆盖本机路径或禁用（旧版仅本机 `links:` 保持兼容；与 `linkTemplates`/`linkOverrides` 同键冲突时直接报错，不静默接管）：
 
@@ -95,6 +161,7 @@ view:
 # agent-repos.yaml（共享）
 linkTemplates:
   live/example-config:
+    kind: repo         # 默认 "repo"（严格校验为精确 Git 仓库根）
     path:
       default: "${XDG_CONFIG_HOME}/example"
       linux: "~/.example"
@@ -104,6 +171,12 @@ linkTemplates:
     tags: [runtime]
     mount: true        # 默认 true；设为 false 可仅做 CLI 虚拟挂载
     policy: explicit   # 默认 explicit；设为 default 则参与普通无范围命令
+  live/dot_agents:
+    kind: dir          # 显式非 Git 共享目录映射（禁止配置 branch/remote）
+    path:
+      default: "~/.agents"
+    desc: 跨 Agent 共享全局 Skill 目录（非 Git 目录）
+    tags: [runtime, skills]
 groups:
   runtime: [live/*]
 ```
@@ -116,7 +189,7 @@ linkOverrides:
     # enabled: false
 ```
 
-- **路径优先级与安全展开**：本机禁用（`enabled: false`）→ 本机 `linkOverrides.path` → 当前平台（`linux`/`darwin`/`windows`，WSL 的 Linux CLI 按 `linux`）→ `default`。仅对最终命中的路径展开 `~` 与白名单 `${VAR}`（`HOME`、`XDG_CONFIG_HOME`、`XDG_DATA_HOME`、`XDG_STATE_HOME`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA`），不执行 shell；未设置的 `XDG_*` 回退至标准默认目录。失效覆盖、未授权变量、UNC 网络路径、非精确 Git 根或重复真实路径都会报错，绝不回退到另一份仓库。
+- **路径优先级、`kind` 契约与安全展开**：本机禁用（`enabled: false`）→ 本机 `linkOverrides.path` → 当前平台（`linux`/`darwin`/`windows`，WSL 的 Linux CLI 按 `linux`）→ `default`。仅对最终命中的路径展开 `~` 与白名单 `${VAR}`（`HOME`、`XDG_CONFIG_HOME`、`XDG_DATA_HOME`、`XDG_STATE_HOME`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA`），不执行 shell；未设置的 `XDG_*` 回退至标准默认目录。`kind: repo`（默认）严格要求目标为精确 Git 仓库根；`kind: dir` 显式映射普通非 Git 目录（在 `agent-repos tui` 中以 `dir` 状态展示并提供目录树预览，支持 `search` / `Ctrl+f` 跨仓检索，自动排除 `sync`/`commit`/`push` 等 Git 写操作）。失效覆盖、未授权变量、UNC 网络路径或重复真实路径都会报错，绝不回退到另一份目标。
 - **按需探测与零污染本机忽略**：共享声明不会自动授予外部目录访问权；探测结果与已激活绑定按工作区缓存在 `<stateDir>/links/<digest>.json`。Linux/macOS 使用目录软链接，Windows 使用 NTFS 目录 Junction，并通过本机 `.git/info/exclude` 托管块自动忽略（不改动受跟踪 `.gitignore`）。
 - **`explicit` 批量操作边界**：已激活的 `explicit` 运行仓在 `list`/`status`/`tree`/概览中可见；无范围 `sync`/`commit`/`push`/`auto`/`exec`/`run`/`search`/`plan`/`menu`/`hooks`/`catalog`/`workspace`/`view`、纯 `!` 排除、纯状态筛选（`--dirty`/`--behind`）及 `hookPolicies` 的 `match: { all: true }` 默认跳过它们。需显式传入 `@runtime`、`live/...` 或 `--kind linked` 选择；空分组直接报错，不退回全工作区。无范围 `search` 不会穿透已挂载目录，显式选中后遵守目标仓 `.gitignore`。
 - **寻根与权限边界**：进入运行仓目录链接后寻根停留在当前运行仓边界，不向上冒泡至总工作区。目录链接**不控制**编辑器索引或系统沙箱权限；`links apply` 不运行安装器、配置生成脚本，也不修改目标仓内容；`links remove` 校验归属和目标一致后才移除入口，不影响目标仓及未提交改动。
@@ -141,8 +214,9 @@ repos links rm live/example-config  # 安全解绑并清理验证过的入口，
 | 操作 | 命令 |
 | --- | --- |
 | 本地只读工作区概览 | `agent-repos` |
+| 打开 Neovim 风格双栏多仓控制塔 TUI | `agent-repos tui` / `agent-repos tui --all` |
 | 打开交互快捷操作菜单 | `agent-repos menu` |
-| 仅查看本地状态表（别名 `st`） | `agent-repos status` |
+| 仅查看本地状态表（别名 `st`，支持 `--all`/`--missing`/`--fresh`） | `agent-repos status` |
 | 输出匹配仓库路径列表（别名 `ls`） | `agent-repos list --since 30d` / `agent-repos list --abs` |
 | 只读体检工作区、清单与本机配置 | `agent-repos doctor` / `agent-repos doctor --json` |
 | 生成 Shell 动态补全脚本 | `agent-repos completion bash\|zsh\|fish` |
@@ -153,6 +227,7 @@ repos links rm live/example-config  # 安全解绑并清理验证过的入口，
 | 初始化受信任的工作区（支持模板、按需路径与扫描） | `agent-repos init` / `init --template workspace --git-init` / `init archive/old` |
 | 扫描纳管已有本地仓库（支持 `--dry-run`） | `agent-repos adopt --dry-run` / `agent-repos init --scan` |
 | 增量克隆或纳管单个仓库 | `agent-repos add <url\|repo> [path] [--remote alias] [--desc "..."] [--tag a,b] [--lazy]` |
+| 多平台快捷克隆参考仓或个人 Fork（支持 `--register` / `--dry-run`） | `agent-repos clone <url> [--ref\|--fork] [--upstream <url>] [--register]` |
 | 按现有清单迁入外部克隆（默认预演） | `agent-repos relocate --from ../forgejo --json` |
 | 移动或归档受管仓库（同步清单与 `.gitignore`） | `agent-repos mv apps/old archive/old [--drop]` |
 | 从清单自动生成 Markdown/JSON 目录文档 | `agent-repos catalog` / `agent-repos catalog --write README.md` |
@@ -178,7 +253,7 @@ repos links rm live/example-config  # 安全解绑并清理验证过的入口，
 
 `status` 与 `menu` TUI 支持按需定制展示列（`agent-repos config set ui.columns path,remote,branch,status,desc`）以及远端平台图标模式（`ui.icons`: `auto`、`nerdfont`、`unicode`、`ascii`，也支持 `AGENT_REPOS_ICONS` / `NERD_FONT=0|1` / `NO_COLOR` 降级）。`desc` 列按终端宽字符显示宽度自动截断并在窄屏自动折叠；在 `menu` TUI 中按 `Tab` 或 `b` 可切入全量仓库浏览视图（支持 `/` 即时搜索及底部完整换行详情区）。
 
-子模块未配置分支时默认固定版本，`update=none` 会跳过。“快照差异”表示子模块当前提交与父仓索引中的指针不同，日常开发可以保留这种差异。本地只读扫描（默认上限 `min(NumCPU, 6)`）与远端拉取/同步预检（默认上限 `4`）均使用受控并发池并保持确定性顺序，实际写操作严格按先子后父串行执行；可用 `-j` / `--concurrency N`（1–32）显式覆盖（如 `--concurrency 1` 退回串行排错）。只读 Git 探测默认隔离 `GIT_OPTIONAL_LOCKS=0`，并在交互 TTY 的 `stderr` 上实时展示扫描进度与当前最慢仓库（`--plain`/`--json`/管道零输出）；单仓扫描超时默认 `15s`（`0` 禁用，支持 `--scan-timeout`、`AGENT_REPOS_SCAN_TIMEOUT` 与本机/全局 `scan.timeout`）。超时仓绝不视为干净：其余仓照常完成且只读命令以非 0 退出，`menu` 锁定写操作并以横幅提示，写/规划/执行命令拒绝继续。
+子模块未配置分支时默认固定版本，`update=none` 会跳过。“快照差异”表示子模块当前提交与父仓索引中的指针不同，日常开发可以保留这种差异。本地只读扫描（默认上限 `min(NumCPU, 6)`，可通过 `scan.concurrency` 调整）与远端拉取/同步预检（默认上限 `4`）均使用受控并发池并保持确定性顺序，实际写操作严格按先子后父串行执行；可用 `-j` / `--concurrency N`（1–32）显式覆盖（如 `--concurrency 1` 退回串行排错）。在大型工作区或慢盘场景下，可设置 `scan.cacheTTL`（如 `2m`）开启基于 `.git` 状态戳的只读扫描缓存，随时通过 `--fresh` 强制绕过缓存实时重扫。只读 Git 探测默认隔离 `GIT_OPTIONAL_LOCKS=0`，并在交互 TTY 的 `stderr` 上实时展示扫描进度与当前最慢仓库（`--plain`/`--json`/管道零输出）；单仓扫描超时默认 `15s`（`0` 禁用，支持 `--scan-timeout`、`AGENT_REPOS_SCAN_TIMEOUT` 与本机/全局 `scan.timeout`）。超时仓绝不视为干净：其余仓照常完成且只读命令以非 0 退出，`menu` 锁定写操作并以横幅提示，写/规划/执行命令拒绝继续。
 
 ## 交互快捷菜单（`menu`）
 
@@ -206,6 +281,7 @@ desc: 个人多仓总工作区
 defaults: {remote: team, branch: main}
 remotes: {team: https://github.com/example}
 lazy: ["archive/*"]
+scanExplicit: ["archive/**", "reference/**"]
 discover: ["labs/*", "!labs/scratch"]
 repos:
   apps/api: {repo: backend, desc: 核心后端 API, tags: [go, core]}
@@ -216,7 +292,7 @@ groups:
   archive: ["archive/*"]
 ```
 
-键是相对检出路径，也可通过 `url` 指定完整地址。已由 `.gitmodules` 管理的路径无需重复声明；也支持通过 `discover` 通配模式（类似 `pnpm-workspace.yaml`，支持 `!` 排除）自动纳管本地已有 Git 仓库（`kind: "discovered"`）。子仓自身也可放 `agent-repos.yaml` 或隐藏文件 `.agent-repos.yaml` 声明 `desc` 与 `tags`（子仓 `desc` 覆盖父仓，`tags` 父子合并去重）。初始化会核对已有 clone 的 origin，并为独立子仓写入直接父仓的忽略规则。通过顶层 `lazy` 路径模式或单仓 `lazy: true` 声明的归档/低频仓默认不被 `init`/`sync` 拉取，也不在 `status`/`doctor` 中报 `missing`（可用 `status --all` 查看、`init <path>` 或 `init --include-lazy` 按需拉取）。跨父目录的本机外部仓库可在未跟踪的 `agent-repos.local.yaml` 中通过 `links` 外挂（`kind: "linked"`），不写入共享 `agent-repos.yaml` 或 `.gitignore`。按目录、标签或分组选取仓库，例如 `agent-repos status apps`、`agent-repos status @product`、`agent-repos list --tag go`。
+键是相对检出路径，也可通过 `url` 指定完整地址。已由 `.gitmodules` 管理的路径无需重复声明；也支持通过 `discover` 通配模式（类似 `pnpm-workspace.yaml`，支持 `!` 排除）自动纳管本地已有 Git 仓库（`kind: "discovered"`）。子仓自身也可放 `agent-repos.yaml` 或隐藏文件 `.agent-repos.yaml` 声明 `desc` 与 `tags`（子仓 `desc` 覆盖父仓，`tags` 父子合并去重）。初始化会核对已有 clone 的 origin，并为独立子仓写入直接父仓的忽略规则。通过顶层 `lazy` 路径模式或单仓 `lazy: true` 声明的归档/低频仓默认不被 `init`/`sync` 拉取，也不在 `status`/`doctor` 中报 `missing`（可用 `status --all` 查看、`init <path>` 或 `init --include-lazy` 按需拉取）。通过 `scanExplicit` 模式（或单仓 `scanExplicit: true`）声明的归档/参考仓默认跳过常规 `git status` 以显著加速大型工作区启动，显式选中（`status <path>`、`status --all`、`tui --all`）或其 `.git` 状态戳发生变化时会自动唤醒。未克隆的非懒加载仓默认折叠为底栏汇总（`ui.showMissing: summary`，传入 `--missing` 或 `--all` 展开）。跨父目录的本机外部仓库可在未跟踪的 `agent-repos.local.yaml` 中通过 `links` 外挂（`kind: "linked"`），不写入共享 `agent-repos.yaml` 或 `.gitignore`。按目录、标签或分组选取仓库，例如 `agent-repos status apps`、`agent-repos status @product`、`agent-repos list --tag go`。
 
 ## 提交与可选外部 Agent CLI 辅助
 
