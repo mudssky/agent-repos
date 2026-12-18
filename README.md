@@ -6,6 +6,8 @@ A deterministic Go CLI & Neovim-style Control Tower TUI for developers and codin
 
 ![agent-repos Control Tower TUI demo](docs/assets/tui-demo.gif)
 
+> **Bilingual Product Video (2 min)**: [Watch Online (English)](https://mudssky.github.io/agent-repos/#video-tour) · [在线观看（中文版）](https://mudssky.github.io/agent-repos/zh-cn/#video-tour) · [Download MP4 (720p EN, 6.3 MB)](https://github.com/mudssky/agent-repos/releases/download/v0.12.0/agent-repos-intro-en-720p.mp4) · [下载中文 MP4 (720p, 6.1 MB)](https://github.com/mudssky/agent-repos/releases/download/v0.12.0/agent-repos-intro-zh-720p.mp4)
+
 Keep your workspace root as an ordinary Git repository. Declare independent
 clones in `agent-repos.yaml`, keep existing submodules in `.gitmodules`, attach
 host-local runtime repos or directories via `linkTemplates`, and let each

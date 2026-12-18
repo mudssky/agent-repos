@@ -22,23 +22,23 @@ export interface VideoTrackConfig {
 }
 
 /**
- * Bilingual media configuration.
- * When PV-008 narrated videos are published, fill `src` and `vtt` here to switch the
- * Theater section automatically into the native HTML5 bilingual MP4 + WebVTT player.
+ * Bilingual media configuration (PV-010).
+ * Videos are served from GitHub Releases (v0.12.0) to keep the Git repository slim,
+ * while WebVTT caption tracks and posters are served same-origin from GitHub Pages.
  */
 export const BILINGUAL_MEDIA: Record<'en' | 'zh', VideoTrackConfig> = {
   en: {
-    src: '',
-    vtt: '',
-    poster: 'media/tui-overview-en.png',
+    src: 'https://github.com/mudssky/agent-repos/releases/download/v0.12.0/agent-repos-intro-en-720p.mp4',
+    vtt: 'media/intro-en.vtt',
+    poster: 'media/intro-poster-en.jpg',
     fallbackGif: 'media/tui-demo.gif',
     srclang: 'en',
     label: 'English',
   },
   zh: {
-    src: '',
-    vtt: '',
-    poster: 'media/tui-overview-zh.png',
+    src: 'https://github.com/mudssky/agent-repos/releases/download/v0.12.0/agent-repos-intro-zh-720p.mp4',
+    vtt: 'media/intro-zh.vtt',
+    poster: 'media/intro-poster-zh.jpg',
     fallbackGif: 'media/tui-demo-zh.gif',
     srclang: 'zh-CN',
     label: '简体中文',

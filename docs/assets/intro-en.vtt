@@ -1,0 +1,57 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:15.200
+In the AI agent era, daily work rarely lives in a single repository: your apps, shared libraries, upstream reference code, and even your own agent configs and skills all belong to one working context.
+
+2
+00:00:15.340 --> 00:00:22.540
+Leave them scattered across disk, and both you and your coding agent are stuck running blind cd loops.
+
+3
+00:00:22.920 --> 00:00:36.920
+agent-repos unifies everything under one plain Git root: centralize shared Agent configs, skills, and hooks at the root while keeping every child an independent clone — with zero Git submodule slowdown or pointer churn.
+
+4
+00:00:37.060 --> 00:00:48.740
+Public and private repos, personal forks, deferred references, and linked local agent-config or .agents folders all live cleanly in one panoramic view.
+
+5
+00:00:49.120 --> 00:00:58.560
+Pulling an upstream reference or personal fork takes one clone command with ref or fork to slot it cleanly into place.
+
+6
+00:00:58.700 --> 00:01:09.740
+Run status to scan dozens of repos in parallel in milliseconds, folding clean and deferred items so only actionable changes surface — with dry-run previews before any write.
+
+7
+00:01:10.120 --> 00:01:19.960
+Launch agent-repos tui for a two-pane Control Tower: folded status and runtime groups on the left, live diffs, commits, scripts, and linked folders on the right.
+
+8
+00:01:20.100 --> 00:01:26.740
+Navigate with Vim keys or native mouse click and scroll, and hit g to drop straight into lazygit.
+
+9
+00:01:27.120 --> 00:01:35.680
+Select multiple repos with Space or V for batch pull and push, or press Shift X to fuzzy-run scripts across the entire workspace.
+
+10
+00:01:35.820 --> 00:01:45.260
+Hit Ctrl+F for streaming cross-repo Live Grep with inline code previews, then Ctrl+E to jump straight to that line in your editor.
+
+11
+00:01:45.640 --> 00:01:55.080
+With sync skip-blocked, clean repos fast-forward smoothly while dirty or conflicted ones route into structured attention items — never silently overwritten.
+
+12
+00:01:55.220 --> 00:02:02.820
+Stable JSON contracts and a thin built-in skill let humans and coding agents share the exact same Control Tower.
+
+13
+00:02:03.200 --> 00:02:11.840
+Shipped as a single zero-dependency Go binary via Homebrew, Scoop, or verified install scripts, complete with the short repos alias.
+
+14
+00:02:11.980 --> 00:02:19.260
+Visit GitHub or the bilingual docs site to bring your entire multi-repo workspace under one Control Tower in minutes.

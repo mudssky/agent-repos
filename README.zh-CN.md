@@ -6,6 +6,8 @@
 
 ![agent-repos 多仓控制塔 TUI 演示](docs/assets/tui-demo-zh.gif)
 
+> **中英双语产品介绍片（约 2 分钟）**：[在线观看（中文版）](https://mudssky.github.io/agent-repos/zh-cn/#video-tour) · [Watch Online (English)](https://mudssky.github.io/agent-repos/#video-tour) · [下载中文 MP4（720p，6.1 MB）](https://github.com/mudssky/agent-repos/releases/download/v0.12.0/agent-repos-intro-zh-720p.mp4) · [Download EN MP4 (720p, 6.3 MB)](https://github.com/mudssky/agent-repos/releases/download/v0.12.0/agent-repos-intro-en-720p.mp4)
+
 ## 为什么在 Agent 时代需要多仓工作区架构？
 
 在编程 Agent 时代，日常开发上下文早已不止单个独立仓库：活跃业务应用、公共基础库、供 Agent 查阅的第三方上游源码、个人 Fork，乃至本机的 AI Agent 运行配置仓（`~/.claude`、`~/.codex` 等）与共享技能目录（`~/.agents`），本质上都同属一个工作台。
