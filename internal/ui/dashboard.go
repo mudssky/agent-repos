@@ -62,6 +62,12 @@ type Dashboard struct {
 	browserHelp                   bool
 	browserActionOpen             bool
 	browserActionIdx              int
+	browserConfirm                browserConfirmState
+	selectedPaths                 map[string]bool
+	scriptPicker                  scriptPickerState
+	liveGrep                      liveGrepState
+	bgFetch                       bgFetchState
+	bgRescanning                  bool
 	browserStatus                 string
 	pendingKey                    string
 	chordSeq                      int
@@ -310,6 +316,12 @@ func (m *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.repoFilterReady {
 			m.repoFilter.Width = max(1, m.Width-12)
 		}
+	case tea.MouseMsg:
+		if m.Page == "repos" {
+			cmd := m.handleBrowserMouse(v)
+			return m, cmd
+		}
+		return m, nil
 	case tea.KeyMsg:
 		key := v.String()
 		if key == "ctrl+c" {
@@ -1021,7 +1033,11 @@ func TUIAsync(cmd *cobra.Command, root string, verbose, noFetch bool, discoverCf
 
 func runMenuDashboard(m *Dashboard, root string, verbose bool) error {
 	out := m.Cmd.OutOrStdout()
-	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+	progOpts := []tea.ProgramOption{tea.WithAltScreen()}
+	if m.TUIConfig.MouseEnabled() {
+		progOpts = append(progOpts, tea.WithMouseCellMotion())
+	}
+	if _, err := tea.NewProgram(m, progOpts...).Run(); err != nil {
 		return err
 	}
 	if m.Err != nil {

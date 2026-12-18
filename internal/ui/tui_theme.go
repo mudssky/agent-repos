@@ -204,11 +204,36 @@ func buildTitledTopBorder(
 		drawBorder(strings.Repeat("─", rightDash)+"╮")
 }
 
-// compositeCenteredModal overlays a centered rounded popup directly on top of the dimmed
-// background view so the user retains spatial context instead of seeing a blank screen.
-func compositeCenteredModal(baseView, title, footer string, contentLines []string, termW, termH int, th tuiTheme) string {
+type uiRect struct {
+	x int
+	y int
+	w int
+	h int
+}
+
+func (r uiRect) contains(x, y int) bool {
+	return r.w > 0 && r.h > 0 && x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h
+}
+
+// modalInnerWidth returns the exact usable content width inside a centered modal
+// (matching computeModalBox's innerW - 2), ensuring dividers, rows, and highlight bars
+// stretch cleanly across the modal with zero right-side whitespace gap.
+func modalInnerWidth(termW, desiredModalW int, title, footer string) int {
+	maxW := max(24, termW-4)
+	w := max(36, desiredModalW)
+	if tw := lipgloss.Width(title) + 8; tw > w {
+		w = tw
+	}
+	if fw := lipgloss.Width(footer) + 4; fw > w {
+		w = fw
+	}
+	modalW := min(w, maxW)
+	return max(10, modalW-4)
+}
+
+func computeModalBox(title, footer string, contentLines []string, termW, termH int) (rect uiRect, bodyLines []string) {
 	maxContentW := lipgloss.Width(title) + 6
-	if w := lipgloss.Width(footer) + 4; w > maxContentW {
+	if w := lipgloss.Width(footer) + 2; w > maxContentW {
 		maxContentW = w
 	}
 	for _, line := range contentLines {
@@ -224,13 +249,26 @@ func compositeCenteredModal(baseView, title, footer string, contentLines []strin
 		body = append(body, " "+ansi.Truncate(line, max(1, innerW-2), "…"))
 	}
 	if footer != "" {
-		body = append(body, "", " "+th.style(th.keyDesc, ansi.Truncate(footer, max(1, innerW-2), "…")))
+		body = append(body, "", " "+ansi.Truncate(footer, max(1, innerW-2), "…"))
 	}
 	modalH := min(len(body)+2, max(6, termH-2))
-	panelLines := renderTitledPanel(title, "", body, modalW, modalH, true, th)
+	topRow := max(0, (termH-modalH)/2)
+	leftCol := max(0, (termW-modalW)/2)
+	return uiRect{x: leftCol, y: topRow, w: modalW, h: modalH}, body
+}
+
+// compositeCenteredModal overlays a centered rounded popup directly on top of the dimmed
+// background view so the user retains spatial context instead of seeing a blank screen.
+func compositeCenteredModal(baseView, title, footer string, contentLines []string, termW, termH int, th tuiTheme) string {
+	rect, body := computeModalBox(title, footer, contentLines, termW, termH)
+	if footer != "" && len(body) > 0 {
+		innerW := max(10, rect.w-2)
+		body[len(body)-1] = " " + th.style(th.keyDesc, ansi.Truncate(footer, max(1, innerW-2), "…"))
+	}
+	panelLines := renderTitledPanel(title, "", body, rect.w, rect.h, true, th)
 
 	if strings.TrimSpace(baseView) == "" {
-		return renderModalStandalone(panelLines, modalW, termW, termH)
+		return renderModalStandalone(panelLines, rect.w, termW, termH)
 	}
 
 	bgLines := strings.Split(baseView, "\n")
@@ -241,9 +279,9 @@ func compositeCenteredModal(baseView, title, footer string, contentLines []strin
 		bgLines = bgLines[:termH]
 	}
 
-	topRow := max(0, (termH-len(panelLines))/2)
-	leftCol := max(0, (termW-modalW)/2)
-	rightCol := leftCol + modalW
+	topRow := rect.y
+	leftCol := rect.x
+	rightCol := leftCol + rect.w
 
 	out := make([]string, termH)
 	for y := range termH {

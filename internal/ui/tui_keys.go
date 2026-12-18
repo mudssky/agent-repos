@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/i18n"
@@ -26,22 +27,31 @@ type TUIKeyMap struct {
 	OpenAllFolds  key.Binding
 	CloseAllFolds key.Binding
 	SwitchPane    key.Binding
+	ToggleSelect  key.Binding
+	SelectGroup   key.Binding
 	Search        key.Binding
+	LiveGrep      key.Binding
 	ToggleDirty   key.Binding
 	ToggleMissing key.Binding
 	OpenGitTool   key.Binding
 	OpenActions   key.Binding
+	RunScript     key.Binding
+	RunScriptAll  key.Binding
 	SyncRepo      key.Binding
 	SyncAll       key.Binding
 	InitRepo      key.Binding
 	RescanRepo    key.Binding
+	RescanAll     key.Binding
+	FetchRepo     key.Binding
 	FetchAll      key.Binding
+	CancelTask    key.Binding
 	Help          key.Binding
 	Back          key.Binding
 	Quit          key.Binding
 }
 
 // DefaultTUIKeyMap returns Neovim / LazyVim-aligned default bindings.
+// Single-repo actions use lowercase (r/f/s) while workspace-wide actions use uppercase (R/F/S).
 func DefaultTUIKeyMap() TUIKeyMap {
 	return TUIKeyMap{
 		Up:            key.NewBinding(key.WithKeys("k", "up")),
@@ -52,20 +62,28 @@ func DefaultTUIKeyMap() TUIKeyMap {
 		HalfPageUp:    key.NewBinding(key.WithKeys("ctrl+u", "pgup")),
 		Expand:        key.NewBinding(key.WithKeys("l", "right")),
 		Collapse:      key.NewBinding(key.WithKeys("h", "left")),
-		ToggleFold:    key.NewBinding(key.WithKeys("enter", " ", "za")),
+		ToggleFold:    key.NewBinding(key.WithKeys("enter", "za")),
 		OpenAllFolds:  key.NewBinding(key.WithKeys("zR")),
 		CloseAllFolds: key.NewBinding(key.WithKeys("zM")),
 		SwitchPane:    key.NewBinding(key.WithKeys("tab", "ctrl+l", "ctrl+h")),
+		ToggleSelect:  key.NewBinding(key.WithKeys(" ")),
+		SelectGroup:   key.NewBinding(key.WithKeys("V")),
 		Search:        key.NewBinding(key.WithKeys("/")),
+		LiveGrep:      key.NewBinding(key.WithKeys("ctrl+f")),
 		ToggleDirty:   key.NewBinding(key.WithKeys("d")),
 		ToggleMissing: key.NewBinding(key.WithKeys("m")),
 		OpenGitTool:   key.NewBinding(key.WithKeys("g")),
 		OpenActions:   key.NewBinding(key.WithKeys("a")),
+		RunScript:     key.NewBinding(key.WithKeys("x")),
+		RunScriptAll:  key.NewBinding(key.WithKeys("X")),
 		SyncRepo:      key.NewBinding(key.WithKeys("s")),
 		SyncAll:       key.NewBinding(key.WithKeys("S")),
 		InitRepo:      key.NewBinding(key.WithKeys("i")),
 		RescanRepo:    key.NewBinding(key.WithKeys("r")),
-		FetchAll:      key.NewBinding(key.WithKeys("f")),
+		RescanAll:     key.NewBinding(key.WithKeys("R")),
+		FetchRepo:     key.NewBinding(key.WithKeys("f")),
+		FetchAll:      key.NewBinding(key.WithKeys("F")),
+		CancelTask:    key.NewBinding(key.WithKeys("ctrl+x")),
 		Help:          key.NewBinding(key.WithKeys("?")),
 		Back:          key.NewBinding(key.WithKeys("b")),
 		Quit:          key.NewBinding(key.WithKeys("q")),
@@ -86,16 +104,24 @@ func (km *TUIKeyMap) bindingMap() map[string]*key.Binding {
 		"openAllFolds":  &km.OpenAllFolds,
 		"closeAllFolds": &km.CloseAllFolds,
 		"switchPane":    &km.SwitchPane,
+		"toggleSelect":  &km.ToggleSelect,
+		"selectGroup":   &km.SelectGroup,
 		"search":        &km.Search,
+		"liveGrep":      &km.LiveGrep,
 		"toggleDirty":   &km.ToggleDirty,
 		"toggleMissing": &km.ToggleMissing,
 		"openGitTool":   &km.OpenGitTool,
 		"openActions":   &km.OpenActions,
+		"runScript":     &km.RunScript,
+		"runScriptAll":  &km.RunScriptAll,
 		"syncRepo":      &km.SyncRepo,
 		"syncAll":       &km.SyncAll,
 		"initRepo":      &km.InitRepo,
 		"rescanRepo":    &km.RescanRepo,
+		"rescanAll":     &km.RescanAll,
+		"fetchRepo":     &km.FetchRepo,
 		"fetchAll":      &km.FetchAll,
+		"cancelTask":    &km.CancelTask,
 		"help":          &km.Help,
 		"back":          &km.Back,
 		"quit":          &km.Quit,
@@ -237,21 +263,20 @@ func RenderKeyHelpOverlay(l i18n.Language, km TUIKeyMap, gitTool string, pal uiP
 	return RenderKeyHelpModal("", l, km, gitTool, th, width, 28)
 }
 
-// RenderKeyHelpModal renders a centered rounded lazygit/which-key popup overlaid on dimmed baseView.
-func RenderKeyHelpModal(baseView string, l i18n.Language, km TUIKeyMap, gitTool string, th tuiTheme, termW, termH int) string {
+func buildKeyHelpModalParts(l i18n.Language, km TUIKeyMap, gitTool string, th tuiTheme) (title, closeHint string, lines []string) {
 	if gitTool == "" {
 		gitTool = config.DefaultTUIGitTool
 	}
 	isZH := l == i18n.Language("zh-CN")
-	title := "Keybindings · which-key"
-	closeHint := "? / Esc / q close · customize via tui.keys in agent-repos.local.yaml"
+	title = "Keybindings · which-key"
+	closeHint = "? / Esc / q close · customize via tui.keys in agent-repos.local.yaml"
 	if isZH {
 		title = "控制塔快捷键速查 · which-key"
 		closeHint = "按 ? / Esc / q 关闭 · 可在 agent-repos.local.yaml 的 tui.keys 中自定义"
 	}
 
 	sections := buildKeyHelpSections(isZH, km, gitTool)
-	lines := make([]string, 0, 24)
+	lines = make([]string, 0, 24)
 	for i, sec := range sections {
 		if i > 0 {
 			lines = append(lines, "")
@@ -262,6 +287,12 @@ func RenderKeyHelpModal(baseView string, l i18n.Language, km TUIKeyMap, gitTool 
 			lines = append(lines, "  "+th.style(th.keyCap, keyCol)+" "+item.desc)
 		}
 	}
+	return title, closeHint, lines
+}
+
+// RenderKeyHelpModal renders a centered rounded lazygit/which-key popup overlaid on dimmed baseView.
+func RenderKeyHelpModal(baseView string, l i18n.Language, km TUIKeyMap, gitTool string, th tuiTheme, termW, termH int) string {
+	title, closeHint, lines := buildKeyHelpModalParts(l, km, gitTool, th)
 	return compositeCenteredModal(baseView, title, closeHint, lines, termW, termH, th)
 }
 
@@ -292,17 +323,19 @@ func buildKeyHelpSections(isZH bool, km TUIKeyMap, gitTool string) []keyHelpSect
 				},
 			},
 			{
-				heading: "搜索、筛选与多仓操作",
+				heading: "搜索、多选、脚本与刷新",
 				entries: []keyHelpEntry{
 					{formatBindingKeys(km.Search), "实时搜索路径、描述、标签或远端（自动展开命中组）"},
-					{formatBindingKeys(km.ToggleDirty), "仅看有改动/待处理仓库"},
-					{formatBindingKeys(km.ToggleMissing), "显示或隐藏未克隆（missing）分组"},
+					{formatBindingKeys(km.LiveGrep), "跨仓实时代码搜索（rg · Tab 切当前仓/全工作区 · Ctrl+e 跳转 $EDITOR）"},
+					{formatBindingKeys(km.ToggleSelect) + " · " + formatBindingKeys(km.SelectGroup), "勾选/取消当前仓或分组 · 整组全选（Esc 清空）"},
+					{formatBindingKeys(km.RunScript) + " · " + formatBindingKeys(km.RunScriptAll), "脚本选择器：当前仓(多选) / 全工作区所有仓（弹窗内 Tab 切范围）"},
+					{formatBindingKeys(km.OpenActions), "打开单仓 / 批量操作菜单弹窗"},
 					{formatBindingKeys(km.OpenGitTool), fmt.Sprintf("用外部工具（%s，未装则自动降级 gitui/tig/shell）打开仓库", gitTool)},
-					{formatBindingKeys(km.OpenActions), "打开当前仓库操作菜单弹窗（同步/拉取/推送/Shell/克隆）"},
-					{formatBindingKeys(km.SyncRepo) + " · " + formatBindingKeys(km.SyncAll), "安全快进当前仓 / 全量 sync --skip-blocked"},
-					{formatBindingKeys(km.InitRepo), "按需克隆（init）当前未检出仓库"},
-					{formatBindingKeys(km.RescanRepo) + " · " + formatBindingKeys(km.FetchAll), "重扫当前仓 / 刷新全部远端跟踪分支"},
-					{formatBindingKeys(km.Back) + " · " + formatBindingKeys(km.Quit), "返回概览菜单 / 退出"},
+					{formatBindingKeys(km.SyncRepo) + " · " + formatBindingKeys(km.SyncAll), "快进当前仓 / 全工作区安全同步（需确认）"},
+					{formatBindingKeys(km.RescanRepo) + " · " + formatBindingKeys(km.RescanAll), "重扫当前仓 / 全工作区本地重扫（绕过缓存、不联网）"},
+					{formatBindingKeys(km.FetchRepo) + " · " + formatBindingKeys(km.FetchAll), "拉取当前仓 / 全工作区后台异步 fetch（需确认，Ctrl+x 取消）"},
+					{formatBindingKeys(km.InitRepo) + " · " + formatBindingKeys(km.ToggleMissing), "按需克隆当前仓 / 显隐未克隆分组"},
+					{formatBindingKeys(km.ToggleDirty) + " · " + formatBindingKeys(km.Quit), "仅看有改动 / 退出"},
 				},
 			},
 		}
@@ -327,17 +360,19 @@ func buildKeyHelpSections(isZH bool, km TUIKeyMap, gitTool string) []keyHelpSect
 			},
 		},
 		{
-			heading: "Search, Filter & Actions",
+			heading: "Search, Batch, Scripts & Refresh",
 			entries: []keyHelpEntry{
 				{formatBindingKeys(km.Search), "Live search path, description, tags, or remote"},
-				{formatBindingKeys(km.ToggleDirty), "Toggle attention/dirty repositories only"},
-				{formatBindingKeys(km.ToggleMissing), "Toggle missing/uncloned repositories group"},
+				{formatBindingKeys(km.LiveGrep), "Cross-repo live code grep (rg · Tab scope · Ctrl+e $EDITOR)"},
+				{formatBindingKeys(km.ToggleSelect) + " · " + formatBindingKeys(km.SelectGroup), "Toggle selection / select whole group (Esc clears)"},
+				{formatBindingKeys(km.RunScript) + " · " + formatBindingKeys(km.RunScriptAll), "Script picker: current/selected vs all workspace repos (Tab toggles)"},
+				{formatBindingKeys(km.OpenActions), "Open single-repo or batch actions modal"},
 				{formatBindingKeys(km.OpenGitTool), fmt.Sprintf("Open repo in %s (auto-falls back to gitui/tig/shell)", gitTool)},
-				{formatBindingKeys(km.OpenActions), "Open repository actions popup (sync/fetch/push/shell/init)"},
-				{formatBindingKeys(km.SyncRepo) + " · " + formatBindingKeys(km.SyncAll), "Fast-forward current repo / workspace sync --skip-blocked"},
-				{formatBindingKeys(km.InitRepo), "Initialize/clone selected missing repository"},
-				{formatBindingKeys(km.RescanRepo) + " · " + formatBindingKeys(km.FetchAll), "Rescan current repo / fetch all remotes"},
-				{formatBindingKeys(km.Back) + " · " + formatBindingKeys(km.Quit), "Return to dashboard / quit"},
+				{formatBindingKeys(km.SyncRepo) + " · " + formatBindingKeys(km.SyncAll), "Fast-forward repo / workspace sync --skip-blocked (confirm)"},
+				{formatBindingKeys(km.RescanRepo) + " · " + formatBindingKeys(km.RescanAll), "Rescan repo / full local rescan (bypass cache, offline)"},
+				{formatBindingKeys(km.FetchRepo) + " · " + formatBindingKeys(km.FetchAll), "Fetch repo / async workspace fetch (confirm, Ctrl+x cancel)"},
+				{formatBindingKeys(km.InitRepo) + " · " + formatBindingKeys(km.ToggleMissing), "Clone missing repo / toggle missing group"},
+				{formatBindingKeys(km.ToggleDirty) + " · " + formatBindingKeys(km.Quit), "Toggle dirty-only / quit"},
 			},
 		},
 	}
@@ -371,16 +406,111 @@ func RenderBrowserFooter(l i18n.Language, km TUIKeyMap, gitTool string) string {
 }
 
 type browserFooterContext struct {
-	inPreview bool
-	onGroup   bool
-	onMissing bool
-	onRuntime bool
-	onRepo    bool
+	inPreview     bool
+	onGroup       bool
+	onMissing     bool
+	onRuntime     bool
+	onRepo        bool
+	selectedCount int
+	bgRunning     bool
 }
 
-// RenderStyledBrowserFooter builds a context-aware lazygit-style footer bar that hides
-// shortcuts inapplicable to the currently focused row or pane.
-func RenderStyledBrowserFooter(l i18n.Language, km TUIKeyMap, gitTool string, ctx browserFooterContext, th tuiTheme) string {
+type footerAction uint8
+
+const (
+	footerActionNone footerAction = iota
+	footerActionOpenActions
+	footerActionRunScript
+	footerActionToggleSelect
+	footerActionClearSelect
+	footerActionRescanAll
+	footerActionFocusTree
+	footerActionOpenGitTool
+	footerActionToggleFold
+	footerActionCollapse
+	footerActionSearch
+	footerActionLiveGrep
+	footerActionInitRepo
+	footerActionRescanRepo
+	footerActionCancelTask
+	footerActionHelp
+	footerActionQuit
+)
+
+type footerKeyPair struct {
+	k      string
+	d      string
+	action footerAction
+}
+
+func buildFooterContextPairs(km TUIKeyMap, gitTool string, ctx browserFooterContext, lbl func(zh, en string) string) []footerKeyPair {
+	switch {
+	case ctx.selectedCount > 0:
+		return []footerKeyPair{
+			{k: primaryKey(km.OpenActions), d: lbl(fmt.Sprintf("批量操作(%d)", ctx.selectedCount), fmt.Sprintf("batch(%d)", ctx.selectedCount)), action: footerActionOpenActions},
+			{k: primaryKey(km.RunScript) + "/" + primaryKey(km.RunScriptAll), d: lbl("脚本", "scripts"), action: footerActionRunScript},
+			{k: primaryKey(km.ToggleSelect), d: lbl("勾选", "select"), action: footerActionToggleSelect},
+			{k: "Esc", d: lbl("清空选择", "clear"), action: footerActionClearSelect},
+			{k: primaryKey(km.RescanAll), d: lbl("全量重扫", "rescan-all"), action: footerActionRescanAll},
+		}
+	case ctx.inPreview:
+		items := []footerKeyPair{
+			{k: primaryKey(km.Down) + "/" + primaryKey(km.Up), d: lbl("滚动预览", "scroll")},
+			{k: primaryKey(km.Collapse) + "/1", d: lbl("回左栏", "tree"), action: footerActionFocusTree},
+		}
+		if ctx.onRepo && !ctx.onMissing {
+			items = append(items, footerKeyPair{k: primaryKey(km.OpenGitTool), d: gitTool, action: footerActionOpenGitTool})
+		}
+		if ctx.onRepo {
+			items = append(items, footerKeyPair{k: primaryKey(km.OpenActions), d: lbl("操作", "actions"), action: footerActionOpenActions})
+		}
+		return items
+	case ctx.onGroup:
+		return []footerKeyPair{
+			{k: primaryKey(km.Down) + "/" + primaryKey(km.Up), d: lbl("移动", "move")},
+			{k: primaryKey(km.Collapse) + "/" + primaryKey(km.Expand), d: lbl("折叠/展开", "fold"), action: footerActionToggleFold},
+			{k: primaryKey(km.ToggleSelect), d: lbl("全选组", "select-group"), action: footerActionToggleSelect},
+			{k: primaryKey(km.RunScript) + "/" + primaryKey(km.RunScriptAll), d: lbl("脚本", "scripts"), action: footerActionRunScript},
+			{k: primaryKey(km.RescanAll) + "/" + primaryKey(km.FetchAll), d: lbl("重扫/拉取", "rescan/fetch"), action: footerActionRescanAll},
+			{k: primaryKey(km.Search), d: lbl("搜索", "search"), action: footerActionSearch},
+		}
+	case ctx.onMissing:
+		return []footerKeyPair{
+			{k: primaryKey(km.Down) + "/" + primaryKey(km.Up), d: lbl("移动", "move")},
+			{k: primaryKey(km.InitRepo), d: lbl("克隆", "init"), action: footerActionInitRepo},
+			{k: primaryKey(km.ToggleSelect), d: lbl("勾选", "select"), action: footerActionToggleSelect},
+			{k: primaryKey(km.OpenActions), d: lbl("操作", "actions"), action: footerActionOpenActions},
+			{k: primaryKey(km.Collapse), d: lbl("回父组", "parent"), action: footerActionCollapse},
+			{k: primaryKey(km.Search), d: lbl("搜索", "search"), action: footerActionSearch},
+		}
+	case ctx.onRuntime:
+		return []footerKeyPair{
+			{k: primaryKey(km.Down) + "/" + primaryKey(km.Up), d: lbl("移动", "move")},
+			{k: primaryKey(km.OpenGitTool), d: gitTool, action: footerActionOpenGitTool},
+			{k: primaryKey(km.OpenActions), d: lbl("操作", "actions"), action: footerActionOpenActions},
+			{k: primaryKey(km.RescanRepo) + "/" + primaryKey(km.FetchRepo), d: lbl("重扫/拉取", "rescan/fetch"), action: footerActionRescanRepo},
+			{k: primaryKey(km.Search), d: lbl("搜索", "search"), action: footerActionSearch},
+		}
+	case ctx.onRepo:
+		return []footerKeyPair{
+			{k: primaryKey(km.Down) + "/" + primaryKey(km.Up), d: lbl("移动", "move")},
+			{k: primaryKey(km.OpenGitTool), d: gitTool, action: footerActionOpenGitTool},
+			{k: primaryKey(km.OpenActions), d: lbl("操作", "actions"), action: footerActionOpenActions},
+			{k: primaryKey(km.RunScript) + "/" + primaryKey(km.RunScriptAll), d: lbl("脚本", "scripts"), action: footerActionRunScript},
+			{k: primaryKey(km.ToggleSelect), d: lbl("勾选", "select"), action: footerActionToggleSelect},
+			{k: primaryKey(km.RescanRepo) + "/" + primaryKey(km.RescanAll), d: lbl("刷新", "refresh"), action: footerActionRescanRepo},
+			{k: primaryKey(km.Search), d: lbl("筛仓", "filter"), action: footerActionSearch},
+			{k: primaryKey(km.LiveGrep), d: lbl("搜代码", "grep"), action: footerActionLiveGrep},
+		}
+	default:
+		return []footerKeyPair{
+			{k: primaryKey(km.Search), d: lbl("搜索", "search"), action: footerActionSearch},
+			{k: primaryKey(km.LiveGrep), d: lbl("搜代码", "grep"), action: footerActionLiveGrep},
+		}
+	}
+}
+
+func buildAllFooterItems(l i18n.Language, km TUIKeyMap, gitTool string, ctx browserFooterContext) []footerKeyPair {
 	if gitTool == "" {
 		gitTool = config.DefaultTUIGitTool
 	}
@@ -391,65 +521,43 @@ func RenderStyledBrowserFooter(l i18n.Language, km TUIKeyMap, gitTool string, ct
 		}
 		return en
 	}
-	type pair struct{ k, d string }
-	var items []pair
-	switch {
-	case ctx.inPreview:
-		items = append(items,
-			pair{primaryKey(km.Down) + "/" + primaryKey(km.Up), lbl("滚动预览", "scroll")},
-			pair{primaryKey(km.Collapse) + "/1", lbl("回左栏", "tree")},
-		)
-		if ctx.onRepo && !ctx.onMissing {
-			items = append(items, pair{primaryKey(km.OpenGitTool), gitTool})
-		}
-		if ctx.onRepo {
-			items = append(items, pair{primaryKey(km.OpenActions), lbl("操作", "actions")})
-		}
-	case ctx.onGroup:
-		items = append(items,
-			pair{primaryKey(km.Down) + "/" + primaryKey(km.Up), lbl("移动", "move")},
-			pair{primaryKey(km.Collapse) + "/" + primaryKey(km.Expand), lbl("折叠/展开", "fold")},
-			pair{primaryKey(km.OpenAllFolds) + "/" + primaryKey(km.CloseAllFolds), lbl("全展/全折", "all folds")},
-			pair{primaryKey(km.Search), lbl("搜索", "search")},
-			pair{primaryKey(km.SyncAll), lbl("全量同步", "sync-all")},
-		)
-	case ctx.onMissing:
-		items = append(items,
-			pair{primaryKey(km.Down) + "/" + primaryKey(km.Up), lbl("移动", "move")},
-			pair{primaryKey(km.InitRepo), lbl("克隆", "init")},
-			pair{primaryKey(km.OpenActions), lbl("操作", "actions")},
-			pair{primaryKey(km.Collapse), lbl("回父组", "parent")},
-			pair{primaryKey(km.Search), lbl("搜索", "search")},
-		)
-	case ctx.onRuntime:
-		items = append(items,
-			pair{primaryKey(km.Down) + "/" + primaryKey(km.Up), lbl("移动", "move")},
-			pair{primaryKey(km.OpenGitTool), gitTool},
-			pair{primaryKey(km.OpenActions), lbl("操作", "actions")},
-			pair{primaryKey(km.RescanRepo), lbl("重扫", "rescan")},
-			pair{"1/2", lbl("切栏", "pane")},
-			pair{primaryKey(km.Search), lbl("搜索", "search")},
-		)
-	case ctx.onRepo:
-		items = append(items,
-			pair{primaryKey(km.Down) + "/" + primaryKey(km.Up), lbl("移动", "move")},
-			pair{primaryKey(km.OpenGitTool), gitTool},
-			pair{primaryKey(km.OpenActions), lbl("操作", "actions")},
-			pair{primaryKey(km.SyncRepo), lbl("同步", "sync")},
-			pair{primaryKey(km.SyncAll), lbl("全量", "sync-all")},
-			pair{"1/2", lbl("切栏", "pane")},
-			pair{primaryKey(km.Search), lbl("搜索", "search")},
-		)
-	default:
-		items = append(items, pair{primaryKey(km.Search), lbl("搜索", "search")})
+	items := buildFooterContextPairs(km, gitTool, ctx, lbl)
+	if ctx.bgRunning {
+		items = append(items, footerKeyPair{k: primaryKey(km.CancelTask), d: lbl("取消后台任务", "cancel"), action: footerActionCancelTask})
 	}
 	items = append(items,
-		pair{primaryKey(km.Help), lbl("速查", "help")},
-		pair{primaryKey(km.Quit), lbl("退出", "quit")},
+		footerKeyPair{k: primaryKey(km.Help), d: lbl("速查", "help"), action: footerActionHelp},
+		footerKeyPair{k: primaryKey(km.Quit), d: lbl("退出", "quit"), action: footerActionQuit},
 	)
+	return items
+}
+
+// RenderStyledBrowserFooter builds a context-aware lazygit-style footer bar that hides
+// shortcuts inapplicable to the currently focused row, pane, or selection state.
+func RenderStyledBrowserFooter(l i18n.Language, km TUIKeyMap, gitTool string, ctx browserFooterContext, th tuiTheme) string {
+	items := buildAllFooterItems(l, km, gitTool, ctx)
 	parts := make([]string, len(items))
 	for i, it := range items {
 		parts[i] = renderKeyCapPair(it.k, it.d, th)
 	}
 	return " " + strings.Join(parts, "  ")
+}
+
+func footerActionAtX(l i18n.Language, km TUIKeyMap, gitTool string, ctx browserFooterContext, maxW, clickX int) footerAction {
+	if clickX < 1 || clickX >= maxW {
+		return footerActionNone
+	}
+	items := buildAllFooterItems(l, km, gitTool, ctx)
+	col := 1
+	for _, it := range items {
+		w := lipgloss.Width(it.k) + 1 + lipgloss.Width(it.d)
+		if clickX >= col && clickX < col+w {
+			return it.action
+		}
+		col += w + 2
+		if col >= maxW {
+			break
+		}
+	}
+	return footerActionNone
 }

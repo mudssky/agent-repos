@@ -252,6 +252,15 @@ func (m *Dashboard) repoBrowserKey(msg tea.Msg, keyStr string) tea.Cmd {
 		}
 		return nil
 	}
+	if m.browserConfirm.open {
+		return m.handleConfirmModalKey(keyStr)
+	}
+	if m.liveGrep.open {
+		return m.handleLiveGrepKey(msg, keyStr)
+	}
+	if m.scriptPicker.open {
+		return m.handleScriptPickerKey(msg, keyStr)
+	}
 	if m.browserActionOpen {
 		return m.handleRepoActionMenuKey(keyStr)
 	}
@@ -329,6 +338,10 @@ func (m *Dashboard) handleBrowserEsc() tea.Cmd {
 		m.RepoCursor, m.RepoScroll = 0, 0
 		return m.scheduleSelectedPreview()
 	}
+	if m.selectedCount() > 0 {
+		m.clearSelections()
+		return nil
+	}
 	if m.RepoDirtyOnly {
 		m.RepoDirtyOnly = false
 		m.RepoCursor, m.RepoScroll = 0, 0
@@ -377,6 +390,8 @@ func (m *Dashboard) dispatchBrowserAction(km TUIKeyMap, seq string) (tea.Cmd, bo
 		m.repoFilter.Width = max(1, m.Width-12)
 		m.repoFilter.SetValue(m.RepoQuery)
 		return m.repoFilter.Focus(), true
+	case MatchKey(seq, km.LiveGrep):
+		return m.openLiveGrep(), true
 	case MatchKey(seq, km.ToggleDirty):
 		m.RepoDirtyOnly = !m.RepoDirtyOnly
 		m.RepoCursor, m.RepoScroll = 0, 0
@@ -453,6 +468,16 @@ func (m *Dashboard) dispatchBrowserMotion(km TUIKeyMap, seq string) (tea.Cmd, bo
 
 func (m *Dashboard) dispatchBrowserRepoAction(km TUIKeyMap, seq string) (tea.Cmd, bool) {
 	switch {
+	case MatchKey(seq, km.ToggleSelect):
+		m.toggleCurrentSelection()
+		return nil, true
+	case MatchKey(seq, km.SelectGroup):
+		m.toggleCurrentGroupSelection()
+		return nil, true
+	case MatchKey(seq, km.RunScript):
+		return m.openScriptPickerMode(false), true
+	case MatchKey(seq, km.RunScriptAll):
+		return m.openScriptPickerMode(true), true
 	case MatchKey(seq, km.OpenGitTool):
 		return m.triggerOpenGitTool(), true
 	case MatchKey(seq, km.OpenActions):
@@ -461,16 +486,37 @@ func (m *Dashboard) dispatchBrowserRepoAction(km TUIKeyMap, seq string) (tea.Cmd
 	case MatchKey(seq, km.SyncRepo):
 		return m.triggerSyncSelectedRepo(), true
 	case MatchKey(seq, km.SyncAll):
-		return m.triggerSyncWorkspace(), true
+		return m.promptSyncAllConfirm(), true
 	case MatchKey(seq, km.InitRepo):
 		return m.triggerInitSelectedRepo(), true
 	case MatchKey(seq, km.RescanRepo):
 		return m.triggerRescanSelectedRepo(), true
+	case MatchKey(seq, km.RescanAll):
+		return m.triggerRescanWorkspace(), true
+	case MatchKey(seq, km.FetchRepo):
+		return m.triggerFetchSelectedRepo(), true
 	case MatchKey(seq, km.FetchAll):
-		return m.StartRefresh(), true
+		m.promptFetchAllConfirm()
+		return nil, true
+	case MatchKey(seq, km.CancelTask):
+		m.cancelBackgroundTask()
+		return nil, true
 	default:
 		return nil, false
 	}
+}
+
+func (m *Dashboard) triggerFetchSelectedRepo() tea.Cmd {
+	r, ok := m.selectedRepo()
+	if !ok {
+		return nil
+	}
+	if r.Missing || r.IsLazyUncloned() || r.Dir == "" {
+		m.browserStatus = m.L.Tf("dashboard.browser.not_cloned_hint", r.Path)
+		return nil
+	}
+	m.browserStatus = m.L.Tf("dashboard.browser.fetching_repo", r.Path)
+	return fetchSingleRepoCmd(r)
 }
 
 func (m *Dashboard) browserExpand(rows []browserRow) tea.Cmd {
@@ -656,19 +702,6 @@ func (m *Dashboard) triggerSyncSelectedRepo() tea.Cmd {
 	return syncSingleRepoCmd(r)
 }
 
-func (m *Dashboard) triggerSyncWorkspace() tea.Cmd {
-	if m.W != nil && len(m.W.IncompleteRepos()) > 0 {
-		m.browserStatus = m.L.T("dashboard.browser.write_locked")
-		return nil
-	}
-	all := m.browserSourceRepos()
-	if len(all) == 0 {
-		return nil
-	}
-	m.browserStatus = m.L.T("dashboard.browser.syncing_all")
-	return syncWorkspaceSkipBlockedCmd(all)
-}
-
 func (m *Dashboard) triggerInitSelectedRepo() tea.Cmd {
 	r, ok := m.selectedRepo()
 	if !ok {
@@ -721,10 +754,37 @@ func (m *Dashboard) findRepoByPath(p string) (workspace.Repository, bool) {
 	return workspace.Repository{}, false
 }
 
+func (m *Dashboard) rescanRepoIfFound(path string) tea.Cmd {
+	if r, ok := m.findRepoByPath(path); ok {
+		return rescanSingleRepoCmd(r, m.ScanTimeout)
+	}
+	return nil
+}
+
+func (m *Dashboard) finishSingleRepoOp(path string, err error, errPrefix, okKey string) tea.Cmd {
+	if err != nil {
+		m.browserStatus = fmt.Sprintf("%s %s: %v", errPrefix, path, err)
+	} else {
+		m.browserStatus = m.L.Tf(okKey, path)
+	}
+	return m.rescanRepoIfFound(path)
+}
+
 func (m *Dashboard) handleBrowserAsyncMsg(msg tea.Msg) (tea.Cmd, bool) {
 	switch v := msg.(type) {
 	case chordTimeoutMsg:
 		return m.handleChordTimeout(v), true
+	case liveGrepDebounceMsg:
+		return m.handleLiveGrepDebounce(v), true
+	case liveGrepStreamMsg:
+		return m.handleLiveGrepStream(v), true
+	case grepEditorDoneMsg:
+		if v.err != nil {
+			m.browserStatus = m.L.Tf("dashboard.grep.editor_failed", v.err.Error())
+		} else {
+			m.browserStatus = m.L.Tf("dashboard.grep.editor_done", v.editor, v.file, v.line)
+		}
+		return m.rescanRepoIfFound(v.repoPath), true
 	case previewDebounceMsg:
 		if v.seq != m.previewSeq || m.Page != pageRepos {
 			return nil, true
@@ -739,6 +799,21 @@ func (m *Dashboard) handleBrowserAsyncMsg(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		m.previewCache[v.data.Path] = v.data
 		return nil, true
+	case bgFetchTickMsg:
+		return m.handleBgFetchTick(v), true
+	case bgRescanAllMsg:
+		return m.handleBgRescanAll(v), true
+	case bgBatchInitMsg:
+		return m.handleBgBatchInit(v), true
+	case bgBatchSyncMsg:
+		return m.handleBgBatchSync(v), true
+	default:
+		return m.handleBrowserRepoOpMsg(msg)
+	}
+}
+
+func (m *Dashboard) handleBrowserRepoOpMsg(msg tea.Msg) (tea.Cmd, bool) {
+	switch v := msg.(type) {
 	case gitToolDoneMsg:
 		delete(m.previewCache, v.path)
 		if v.err != nil {
@@ -746,10 +821,7 @@ func (m *Dashboard) handleBrowserAsyncMsg(msg tea.Msg) (tea.Cmd, bool) {
 		} else {
 			m.browserStatus = m.L.Tf("dashboard.browser.returned_rescan", v.path)
 		}
-		if r, ok := m.findRepoByPath(v.path); ok {
-			return rescanSingleRepoCmd(r, m.ScanTimeout), true
-		}
-		return nil, true
+		return m.rescanRepoIfFound(v.path), true
 	case repoRescanMsg:
 		if v.err != nil {
 			m.browserStatus = fmt.Sprintf("%s: %v", v.path, v.err)
@@ -768,30 +840,18 @@ func (m *Dashboard) handleBrowserAsyncMsg(msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		m.browserStatus = m.L.Tf("dashboard.browser.inited_repo", v.path)
-		if r, ok := m.findRepoByPath(v.path); ok {
-			return rescanSingleRepoCmd(r, m.ScanTimeout), true
-		}
-		return nil, true
+		return m.rescanRepoIfFound(v.path), true
 	case repoFetchMsg:
-		if v.err != nil {
-			m.browserStatus = fmt.Sprintf("fetch %s: %v", v.path, v.err)
-		} else {
-			m.browserStatus = m.L.Tf("dashboard.browser.fetched_repo", v.path)
-		}
-		if r, ok := m.findRepoByPath(v.path); ok {
-			return rescanSingleRepoCmd(r, m.ScanTimeout), true
-		}
-		return nil, true
+		return m.finishSingleRepoOp(v.path, v.err, "fetch", "dashboard.browser.fetched_repo"), true
 	case repoPushMsg:
+		return m.finishSingleRepoOp(v.path, v.err, "push", "dashboard.browser.pushed_repo"), true
+	case scriptExecDoneMsg:
 		if v.err != nil {
-			m.browserStatus = fmt.Sprintf("push %s: %v", v.path, v.err)
+			m.browserStatus = m.L.Tf("dashboard.scripts.exec_failed", v.name, v.err.Error())
 		} else {
-			m.browserStatus = m.L.Tf("dashboard.browser.pushed_repo", v.path)
+			m.browserStatus = m.L.Tf("dashboard.scripts.exec_done", v.name)
 		}
-		if r, ok := m.findRepoByPath(v.path); ok {
-			return rescanSingleRepoCmd(r, m.ScanTimeout), true
-		}
-		return nil, true
+		return m.triggerRescanWorkspace(), true
 	default:
 		return nil, false
 	}
@@ -856,7 +916,9 @@ func (m *Dashboard) tuiTheme() tuiTheme {
 
 func (m *Dashboard) footerContextForRows(rows []browserRow) browserFooterContext {
 	ctx := browserFooterContext{
-		inPreview: m.browserPane == browserPanePreview,
+		inPreview:     m.browserPane == browserPanePreview,
+		selectedCount: m.selectedCount(),
+		bgRunning:     m.bgFetch.active,
 	}
 	row, ok := m.selectedBrowserRow(rows)
 	if !ok {
@@ -875,13 +937,65 @@ func (m *Dashboard) footerContextForRows(rows []browserRow) browserFooterContext
 	return ctx
 }
 
-// ReposView renders the lazygit-style rounded two-pane interactive control tower
-// (gracefully degrading to stacked rounded panels on narrow terminals), with dimmed-background
-// modal overlays for help (`?`) and repository actions (`a`).
-func (m *Dashboard) ReposView() string {
-	l := m.L
+type browserLayout struct {
+	width       int
+	height      int
+	twoPane     bool
+	treeRect    uiRect
+	previewRect uiRect
+	footerY     int
+}
+
+func (m *Dashboard) browserTopLineCount() int {
+	n := 1
+	if m.filtering || m.RepoQuery != "" {
+		n++
+	}
+	if m.formatBgStatusLine() != "" {
+		n++
+	}
+	return n
+}
+
+func (m *Dashboard) computeBrowserLayout() browserLayout {
 	width := max(26, m.Width-1)
 	height := max(12, m.Height)
+	topCount := m.browserTopLineCount()
+	bodyHeight := max(6, height-topCount-1)
+	if width >= twoPaneMinWidth {
+		leftW := max(34, width*45/100)
+		rightW := max(26, width-leftW-1)
+		return browserLayout{
+			width:       width,
+			height:      height,
+			twoPane:     true,
+			treeRect:    uiRect{x: 0, y: topCount, w: leftW, h: bodyHeight},
+			previewRect: uiRect{x: leftW + 1, y: topCount, w: rightW, h: bodyHeight},
+			footerY:     topCount + bodyHeight,
+		}
+	}
+	treeH := max(5, bodyHeight*55/100)
+	prevH := max(5, bodyHeight-treeH)
+	if treeH+prevH > bodyHeight {
+		prevH = max(3, bodyHeight-treeH)
+	}
+	return browserLayout{
+		width:       width,
+		height:      height,
+		twoPane:     false,
+		treeRect:    uiRect{x: 0, y: topCount, w: width, h: treeH},
+		previewRect: uiRect{x: 0, y: topCount + treeH, w: width, h: prevH},
+		footerY:     topCount + treeH + prevH,
+	}
+}
+
+// ReposView renders the lazygit-style rounded two-pane interactive control tower
+// (gracefully degrading to stacked rounded panels on narrow terminals), with dimmed-background
+// modal overlays for help (`?`), confirm prompts, script picker (`x`), and actions (`a`).
+func (m *Dashboard) ReposView() string {
+	l := m.L
+	lay := m.computeBrowserLayout()
+	width, height := lay.width, lay.height
 	th := m.tuiTheme()
 	km := m.effectiveKeyMap()
 	fit := func(s string) string { return ansi.Truncate(s, width, "…") }
@@ -896,27 +1010,33 @@ func (m *Dashboard) ReposView() string {
 	} else if m.RepoQuery != "" {
 		topLines = append(topLines, th.style(th.searchBar, fit(" "+l.Tf("dashboard.repos.search_active", m.RepoQuery))))
 	}
-	if m.browserStatus != "" {
-		topLines = append(topLines, th.style(th.toastOK, fit(" ● "+m.browserStatus)))
+	if statusLine := m.formatBgStatusLine(); statusLine != "" {
+		topLines = append(topLines, th.style(th.toastOK, fit(" ● "+statusLine)))
 	}
 	footerCtx := m.footerContextForRows(rows)
 	footer := fit(RenderStyledBrowserFooter(l, km, m.gitToolDisplayName(), footerCtx, th))
-	bodyHeight := max(6, height-len(topLines)-1)
 
 	var body string
-	if width >= twoPaneMinWidth {
-		body = m.renderTwoPaneBody(l, rows, width, bodyHeight, th)
+	if lay.twoPane {
+		body = m.renderTwoPaneBody(l, rows, lay, th)
 	} else {
-		body = m.renderStackedBody(l, rows, width, bodyHeight, th)
+		body = m.renderStackedBody(l, rows, lay, th)
 	}
 	baseView := strings.Join(append(topLines, body, footer), "\n")
-	if m.browserHelp {
+	switch {
+	case m.browserHelp:
 		return RenderKeyHelpModal(baseView, l, km, m.gitToolDisplayName(), th, width, height)
-	}
-	if m.browserActionOpen {
+	case m.browserConfirm.open:
+		return m.renderConfirmModal(baseView, width, height, th)
+	case m.liveGrep.open:
+		return m.renderLiveGrepModal(baseView, width, height, th)
+	case m.scriptPicker.open:
+		return m.renderScriptPickerModal(baseView, width, height, th)
+	case m.browserActionOpen:
 		return m.renderRepoActionModal(baseView, width, height, th)
+	default:
+		return baseView
 	}
-	return baseView
 }
 
 func (m *Dashboard) renderBrowserHeader(l i18n.Language, width int, th tuiTheme) string {
@@ -932,6 +1052,9 @@ func (m *Dashboard) renderBrowserHeader(l i18n.Language, width int, th tuiTheme)
 	left := th.style(th.appBadge, " "+wsName+" ") + " " + th.style(th.pal.title, l.T("dashboard.repos.title"))
 	if m.RepoDirtyOnly {
 		left += " " + th.style(th.attentionCall, l.T("dashboard.repos.dirty_badge"))
+	}
+	if n := m.selectedCount(); n > 0 {
+		left += " " + th.style(th.tagChip, fmt.Sprintf(" ✓%d ", n))
 	}
 	var pills []string
 	if n := counts[browserGroupAttention]; n > 0 {
@@ -976,9 +1099,10 @@ func (m *Dashboard) panelTitles(l i18n.Language, rows []browserRow) (leftTitle, 
 	return leftTitle, leftMeta, rightTitle, rightMeta
 }
 
-func (m *Dashboard) renderTwoPaneBody(l i18n.Language, rows []browserRow, width, bodyHeight int, th tuiTheme) string {
-	leftW := max(34, width*45/100)
-	rightW := max(26, width-leftW-1)
+func (m *Dashboard) renderTwoPaneBody(l i18n.Language, rows []browserRow, lay browserLayout, th tuiTheme) string {
+	leftW := lay.treeRect.w
+	rightW := lay.previewRect.w
+	bodyHeight := lay.treeRect.h
 	leftTitle, leftMeta, rightTitle, rightMeta := m.panelTitles(l, rows)
 
 	leftBody := m.renderTreePaneBody(l, rows, leftW-2, bodyHeight-2, th)
@@ -994,12 +1118,10 @@ func (m *Dashboard) renderTwoPaneBody(l i18n.Language, rows []browserRow, width,
 	return strings.Join(combined, "\n")
 }
 
-func (m *Dashboard) renderStackedBody(l i18n.Language, rows []browserRow, width, bodyHeight int, th tuiTheme) string {
-	treeH := max(5, bodyHeight*55/100)
-	prevH := max(5, bodyHeight-treeH)
-	if treeH+prevH > bodyHeight {
-		prevH = max(3, bodyHeight-treeH)
-	}
+func (m *Dashboard) renderStackedBody(l i18n.Language, rows []browserRow, lay browserLayout, th tuiTheme) string {
+	treeH := lay.treeRect.h
+	prevH := lay.previewRect.h
+	width := lay.width
 	leftTitle, leftMeta, rightTitle, rightMeta := m.panelTitles(l, rows)
 	leftBody := m.renderTreePaneBody(l, rows, width-2, max(1, treeH-2), th)
 	rightBody := m.renderPreviewPaneBody(l, rows, width-2, max(1, prevH-2), th)
@@ -1059,9 +1181,13 @@ func (m *Dashboard) renderTreeRow(l i18n.Language, row browserRow, selected, has
 	}
 	state := repoBriefState(l, row.repo)
 	stateW := lipgloss.Width(state)
-	prefix := "   "
+	mark := " "
+	if m.isPathSelected(row.repo.Path) {
+		mark = "✓"
+	}
+	prefix := " " + mark + " "
 	if selected {
-		prefix = "▌  "
+		prefix = "▌" + mark + " "
 	}
 	// Reserve 1 space trailing margin inside rounded border so right-aligned status breathes cleanly.
 	availW := max(12, innerW-1)
@@ -1073,7 +1199,11 @@ func (m *Dashboard) renderTreeRow(l i18n.Language, row browserRow, selected, has
 		trail := max(0, innerW-lipgloss.Width(plainRow))
 		return th.style(th.selectedRow, plainRow+strings.Repeat(" ", trail))
 	}
-	colored := prefix + th.pal.stylePath(row.repo, nameDisp) + strings.Repeat(" ", gap) + th.pal.styleStatus(row.repo, state)
+	styledPrefix := prefix
+	if mark == "✓" {
+		styledPrefix = " " + th.style(th.pal.ok, mark) + " "
+	}
+	colored := styledPrefix + th.pal.stylePath(row.repo, nameDisp) + strings.Repeat(" ", gap) + th.pal.styleStatus(row.repo, state)
 	return ansi.Truncate(colored, innerW, "…")
 }
 
