@@ -5,6 +5,24 @@ description: 一分钟安装 agent-repos（附带短命令 repos），快速巡�
 
 `agent-repos` 是一个单一二进制的 Go CLI 与 TUI 工具，用于管理多仓 Git 工作区——无论是传统 Git Submodule、独立嵌套克隆、只读第三方参考仓，还是本机 AI Agent 配置目录，都能在同一套视图下安全管理。
 
+## 为什么在 Agent 时代需要多仓工作区架构？
+
+在编程 Agent 时代，日常开发上下文早已不止单个仓库：业务应用、公共库、第三方只读参考源码、个人 Fork，以及本机 AI Agent 运行配置仓（`~/.claude`、`~/.codex`）与共享技能目录（`~/.agents`）本质上同属一个工作台。
+
+与其把仓库散落在硬盘各处，或硬揉进巨型 Monorepo，`agent-repos` 提倡 **「一个普通 Git 根仓，一览全局」** 的推荐布局：
+
+```text
+my-workspace/                  # 普通 Git 根仓（托管 agent-repos.yaml 与工作区文档）
+├── agent-repos.yaml           # 跨机共享的声明式清单（随 Git 同步）
+├── agent-repos.local.yaml     # 本机专属覆盖（.gitignore 忽略，如外接盘路径特例）
+├── apps/ & libs/              # 日常活跃业务仓与公共库
+├── reference/github/*/*       # 供 Agent 查阅的第三方只读参考源码（lazy · clone --ref）
+├── forks/ & archive/          # 个人 Fork（clone --fork）与默认折叠的归档仓库
+└── live/                      # 通过 linkTemplates 挂载的本机运行目录（@runtime）
+    ├── agent-config/*         #   kind: repo → ~/.claude、~/.codex、~/.config/opencode
+    └── dot_agents/            #   kind: dir  → ~/.agents（非 Git 共享 Skills / 提示词）
+```
+
 ## 安装
 
 所有官方安装方式都会同时提供 **`agent-repos`** 与短命令 **`repos`**：

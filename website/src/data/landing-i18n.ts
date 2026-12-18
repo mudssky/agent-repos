@@ -46,6 +46,11 @@ export interface LandingCopy {
   topologyEyebrow: string;
   topologyTitle: string;
   topologySubtitle: string;
+  topologyPillars: Array<{ tag: string; title: string; desc: string }>;
+  topologyTreeTitle: string;
+  topologyTreeBadge: string;
+  topologyTreeCaption: string;
+  topologyTreeLines: Array<{ path: string; note: string; accent?: 'emerald' | 'cyan' | 'amber' | 'muted' }>;
   topologyLeftTitle: string;
   topologyLeftItems: Array<{ file: string; role: string }>;
   topologyEngineTitle: string;
@@ -157,10 +162,42 @@ export const LANDING_COPY: Record<LandingLang, LandingCopy> = {
       { key: 'g', label: 'Lazygit', detail: 'Jump straight into lazygit (or custom Git TUI) for the focused repo' },
       { key: 'a', label: 'Actions', detail: 'Open contextual action menu: sync, pull, status, open in $EDITOR' },
     ],
-    topologyEyebrow: 'WORKSPACE ARCHITECTURE',
-    topologyTitle: 'One declarative manifest. Every tier of your workspace.',
+    topologyEyebrow: 'AGENT-ERA MULTI-REPO ARCHITECTURE',
+    topologyTitle: 'One root workspace. Panoramic visibility across every repo & agent config.',
     topologySubtitle:
-      'Keep root repos independently committable while organizing active apps, lazy reference clones, local AI agent configs, and isolated Worktree views under one roof.',
+      'In the coding-agent era, apps, shared libs, upstream reference code, and local agent configs belong to one working context — without forcing them into a monolithic Git repo.',
+    topologyPillars: [
+      {
+        tag: 'NOT SCATTERED SILOS',
+        title: 'End blind cd loops for humans & agents',
+        desc: 'Scattered clones hide dirty state, break cross-repo search, and starve coding agents of workspace context.',
+      },
+      {
+        tag: 'NOT A FORCED MONOREPO',
+        title: 'Keep every repo independently committable',
+        desc: 'Each child keeps its own Git history, remotes, and permissions — no shared pool or lock file required.',
+      },
+      {
+        tag: 'ONE ROOT · FULL VIEW',
+        title: 'Include agent-config repos & non-Git .agents',
+        desc: 'Mount host-local ~/.claude, ~/.codex (kind: repo) and ~/.agents (kind: dir) into the same Control Tower.',
+      },
+    ],
+    topologyTreeTitle: 'Recommended Layout · One Root, Full Context',
+    topologyTreeBadge: 'agent-repos.yaml + linkTemplates',
+    topologyTreeCaption:
+      'Share the standard layout across machines via agent-repos.yaml; isolate single-machine path exceptions in git-ignored agent-repos.local.yaml.',
+    topologyTreeLines: [
+      { path: 'my-workspace/', note: '# Plain Git root (tracks agent-repos.yaml & docs)', accent: 'emerald' },
+      { path: '├── agent-repos.yaml', note: '# Shared manifest: repos, groups, remotes & linkTemplates', accent: 'cyan' },
+      { path: '├── agent-repos.local.yaml', note: '# Git-ignored per-machine path & scanExplicit overrides', accent: 'muted' },
+      { path: '├── apps/ & libs/', note: '# Active development clones (real-time status & diff)', accent: 'amber' },
+      { path: '├── reference/github/*/*', note: '# Read-only upstream source for agents (lazy · clone --ref)', accent: 'muted' },
+      { path: '├── forks/ & archive/', note: '# Personal forks (clone --fork) & folded archived repos', accent: 'muted' },
+      { path: '└── live/', note: '# Host-local runtime links (@runtime via linkTemplates)', accent: 'emerald' },
+      { path: '    ├── agent-config/*', note: '#   kind: repo → ~/.claude, ~/.codex, ~/.config/opencode', accent: 'emerald' },
+      { path: '    └── dot_agents/', note: '#   kind: dir  → ~/.agents (non-Git shared skills & prompts)', accent: 'cyan' },
+    ],
     topologyLeftTitle: 'Declarative Control Plane',
     topologyLeftItems: [
       { file: 'agent-repos.yaml', role: 'Shared repo catalog, groups, remotes, tags & linkTemplates' },
@@ -331,10 +368,42 @@ export const LANDING_COPY: Record<LandingLang, LandingCopy> = {
       { key: 'g', label: '直达 Lazygit', detail: '对当前聚焦仓库一键拉起 lazygit（或自定义 Git TUI）' },
       { key: 'a', label: '动作面板', detail: '打开上下文操作菜单：同步、刷新、打开编辑器或进入视图' },
     ],
-    topologyEyebrow: '工作区拓扑架构',
-    topologyTitle: '一份声明式清单，统一编排工作区里的每一层资产',
+    topologyEyebrow: 'AGENT 时代的多仓工作区架构',
+    topologyTitle: '一个普通 Git 根仓，一览全部仓库与 Agent 配置',
     topologySubtitle:
-      '根仓依然保持独立开发与提交，同时把活跃业务仓、只读参考仓、本机 AI 运行配置目录和多仓 Worktree 视图纳入同一套秩序。',
+      '在编程 Agent 时代，业务应用、公共库、第三方参考源码与本机 Agent 配置同属一个工作上下文——无需硬揉成巨型 Monorepo，也告别散落各处的盲区。',
+    topologyPillars: [
+      {
+        tag: '告别散落孤岛',
+        title: '让人与 Agent 不再反复 cd 摸黑',
+        desc: '仓库散落各地会隐藏脏改动、割裂跨仓搜代码，也让编程 Agent 难以看清全局上下文。',
+      },
+      {
+        tag: '不做侵入式 Monorepo',
+        title: '每个子仓保持独立 Git 边界',
+        desc: '根仓与子仓各自独立提交，不强绑仓库池与锁文件，只使用 Submodule 的项目也能零配置直接用。',
+      },
+      {
+        tag: '一个根仓 · 一览全局',
+        title: '连 agent-config 与 .agents 也统一纳管',
+        desc: '通过 linkTemplates 原位挂载 ~/.claude、~/.codex（kind: repo）及非 Git 的 ~/.agents（kind: dir）。',
+      },
+    ],
+    topologyTreeTitle: '推荐目录布局 · 一个根仓一览全局',
+    topologyTreeBadge: 'agent-repos.yaml + linkTemplates',
+    topologyTreeCaption:
+      '常规跨机路径写进 agent-repos.yaml 随 Git 同步；单机特例（如外接盘目录）留在 .gitignore 忽略的 agent-repos.local.yaml。',
+    topologyTreeLines: [
+      { path: 'my-workspace/', note: '# 普通 Git 根仓（托管 agent-repos.yaml 与工作区文档）', accent: 'emerald' },
+      { path: '├── agent-repos.yaml', note: '# 跨机共享清单：仓库、分组、远端别名与 linkTemplates', accent: 'cyan' },
+      { path: '├── agent-repos.local.yaml', note: '# 本机专属覆盖（不入库）：单机路径、scanExplicit 与 cacheTTL', accent: 'muted' },
+      { path: '├── apps/ & libs/', note: '# 日常活跃业务仓与公共库（实时状态与变更预览）', accent: 'amber' },
+      { path: '├── reference/github/*/*', note: '# 供 Agent 查阅的第三方只读参考源码（lazy · clone --ref）', accent: 'muted' },
+      { path: '├── forks/ & archive/', note: '# 个人 Fork（clone --fork）与默认折叠的归档仓库', accent: 'muted' },
+      { path: '└── live/', note: '# 本机运行态软链映射（@runtime · linkTemplates）', accent: 'emerald' },
+      { path: '    ├── agent-config/*', note: '#   kind: repo → ~/.claude、~/.codex、~/.config/opencode', accent: 'emerald' },
+      { path: '    └── dot_agents/', note: '#   kind: dir  → ~/.agents（非 Git 共享 Skills / 提示词）', accent: 'cyan' },
+    ],
     topologyLeftTitle: '声明式控制面',
     topologyLeftItems: [
       { file: 'agent-repos.yaml', role: '团队共享的仓库清单、分组、远端别名、标签与 linkTemplates' },

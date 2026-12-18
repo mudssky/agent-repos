@@ -12,6 +12,34 @@ host-local runtime repos or directories via `linkTemplates`, and let each
 child own its direct dependencies. There is no shared repository pool or
 required lock file.
 
+## Why Multi-Repo Workspace Architecture in the Agent Era?
+
+In the coding-agent era, real engineering context rarely lives inside one isolated repository. Your active apps, shared libraries, upstream third-party reference code, personal forks, and even your own AI agent configs & shared skill directories (`~/.claude`, `~/.codex`, `~/.agents`) all belong to one daily workspace context.
+
+- **Scattered clones break visibility**: leaving dozens of repos across unrelated directories forces both humans and coding agents into endless `cd` loops and blind edits.
+- **Forced monorepos break boundaries**: cramming unrelated projects, third-party upstream code, and machine-local configs into one Git history creates unnecessary coupling.
+- **One root, panoramic overview**: keep your workspace root as a plain Git repo with one `agent-repos.yaml` manifest, so every repo keeps independent Git history while humans (`agent-repos tui`) and coding agents (`--json` + Live Grep) see the entire ecosystem in one place.
+
+### Recommended Layout ("One Workspace Root, Panoramic Overview")
+
+```text
+my-workspace/                  # Ordinary Git root (tracks agent-repos.yaml & workspace docs)
+├── agent-repos.yaml           # Shared workspace manifest synced via Git across machines
+├── agent-repos.local.yaml     # Git-ignored per-machine overrides (e.g., external drive paths)
+├── apps/                      # Active application repositories (independent Git clones)
+├── libs/                      # Shared libraries & internal packages
+├── reference/                 # Read-only third-party source for agents (lazy + scanExplicit)
+│   └── github/<owner>/<repo>  #   populated via `agent-repos clone --ref <url>`
+├── forks/                     # Personal forks (`agent-repos clone --fork <url>`)
+├── archive/                   # Archived repositories (folded / deferred by default)
+└── live/                      # Host-local runtime links via `linkTemplates` (@runtime)
+    ├── agent-config/          #   kind: repo → ~/.claude, ~/.codex, ~/.config/opencode ...
+    └── dot_agents/            #   kind: dir  → ~/.agents (non-Git shared skills & prompts)
+```
+
+- **Daily noise stays folded**: `reference/`, `archive/`, and `@runtime` stay collapsed or explicitly scoped by default, so `agent-repos status` and `agent-repos tui` surface only actionable work first.
+- **Shared layout, local flexibility**: keep standard cross-platform paths in `agent-repos.yaml`, and place single-machine path overrides in git-ignored `agent-repos.local.yaml`.
+
 ## Quick start
 
 Keep Git on your PATH. Install via Homebrew (macOS/Linux), Scoop (Windows), one-line verified installer scripts (installs both `agent-repos` and the short `repos` alias), or download a binary from [GitHub Releases](https://github.com/mudssky/agent-repos/releases/latest):

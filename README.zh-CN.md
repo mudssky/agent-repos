@@ -6,6 +6,34 @@
 
 ![agent-repos 多仓控制塔 TUI 演示](docs/assets/tui-demo-zh.gif)
 
+## 为什么在 Agent 时代需要多仓工作区架构？
+
+在编程 Agent 时代，日常开发上下文早已不止单个独立仓库：活跃业务应用、公共基础库、供 Agent 查阅的第三方上游源码、个人 Fork，乃至本机的 AI Agent 运行配置仓（`~/.claude`、`~/.codex` 等）与共享技能目录（`~/.agents`），本质上都同属一个工作台。
+
+- **散落目录让视野碎片化**：几十个仓库分散在硬盘各处，人类与编程 Agent 都要反复 `cd`、排查脏状态，很难跨仓搜代码或统一执行脚本。
+- **强行合并 Monorepo 破坏边界**：把无关业务、第三方参考源码和本机运行配置硬塞进同一个 Git 历史，会带来沉重的历史与权限耦合。
+- **一个根仓，一览全局**：用一座普通 Git 根仓配合 `agent-repos.yaml` 清单统揽全局——每个子仓保留独立 Git 边界，同时人类（`agent-repos tui`）与编程 Agent（`--json` 与跨仓 Live Grep）都能在一个入口看清整个工作区。
+
+### 推荐目录布局（「一个根仓，一览全局」）
+
+```text
+my-workspace/                  # 普通 Git 根仓（托管 agent-repos.yaml 与工作区文档）
+├── agent-repos.yaml           # 跨机器共享的声明式工作区清单（随 Git 同步）
+├── agent-repos.local.yaml     # 本机专属覆盖（.gitignore 忽略，如外接盘路径特例）
+├── apps/                      # 日常活跃的业务应用仓库（独立 Git 克隆）
+├── libs/                      # 公共库与复用组件仓库
+├── reference/                 # 供人/Agent 查阅的第三方只读参考源码（默认 lazy + scanExplicit）
+│   └── github/<owner>/<repo>  #   通过 `agent-repos clone --ref <url>` 自动归位
+├── forks/                     # 个人 Fork 仓库（`agent-repos clone --fork <url>`）
+├── archive/                   # 归档仓库（默认折叠 / 延迟扫描，不打扰日常视线）
+└── live/                      # 通过 `linkTemplates` 挂载的本机运行目录（@runtime）
+    ├── agent-config/          #   kind: repo → ~/.claude、~/.codex、~/.config/opencode 等
+    └── dot_agents/            #   kind: dir  → ~/.agents（非 Git 共享 Skills / 提示词目录）
+```
+
+- **高信噪比默认折叠**：`reference/`、`archive/` 与 `@runtime` 默认折叠或按需显式扫描，日常运行 `status` / `tui` 第一屏只突出真正待处理的仓库。
+- **跨机一致、单机可覆盖**：通用路径写入 `agent-repos.yaml` 随 Git 同步，单机特例（如外接盘目录）写入未跟踪的 `agent-repos.local.yaml`。
+
 ## 快速开始
 
 支持通过 Homebrew（macOS/Linux）、Scoop（Windows）、一键 SHA-256 校验安装脚本（同时提供 `agent-repos` 与短命令 `repos`）或 [GitHub Releases](https://github.com/mudssky/agent-repos/releases/latest) 安装，也可在源码目录运行 `go build .`：

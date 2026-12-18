@@ -5,6 +5,24 @@ description: Install agent-repos (and the short repos alias) and inspect or init
 
 `agent-repos` is a single-binary Go CLI and TUI for managing multi-repo Git workspaces — whether you coordinate submodules, independent clones, third-party reference repos, or local AI agent configuration directories.
 
+## Why Multi-Repo Architecture in the Agent Era?
+
+In the coding-agent era, real work rarely stays inside one isolated repository. Active applications, shared libraries, read-only upstream reference repos, personal forks, and host-local AI agent configs & shared skill directories (`~/.claude`, `~/.codex`, `~/.agents`) all belong to one daily context.
+
+Instead of scattering clones across unrelated folders or forcing everything into a monolithic Git repo, `agent-repos` promotes a **"One Root, Panoramic Overview"** layout:
+
+```text
+my-workspace/                  # Ordinary Git root (tracks agent-repos.yaml & workspace docs)
+├── agent-repos.yaml           # Shared workspace manifest synced across machines
+├── agent-repos.local.yaml     # Git-ignored per-machine overrides (e.g., external drive paths)
+├── apps/ & libs/              # Active development clones
+├── reference/github/*/*       # Read-only upstream source for agents (lazy · clone --ref)
+├── forks/ & archive/          # Personal forks (clone --fork) & deferred archives
+└── live/                      # Host-local runtime links via linkTemplates (@runtime)
+    ├── agent-config/*         #   kind: repo → ~/.claude, ~/.codex, ~/.config/opencode
+    └── dot_agents/            #   kind: dir  → ~/.agents (non-Git shared skills & prompts)
+```
+
 ## Install
 
 Every official install method installs both **`agent-repos`** and the short command **`repos`**:
