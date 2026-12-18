@@ -12,16 +12,22 @@ description: 一分钟安装 agent-repos（附带短命令 repos），快速巡�
 与其把仓库散落在硬盘各处，或硬揉进巨型 Monorepo，`agent-repos` 提倡 **「一个普通 Git 根仓，一览全局」** 的推荐布局：
 
 ```text
-my-workspace/                  # 普通 Git 根仓（托管 agent-repos.yaml 与工作区文档）
+my-workspace/                  # 普通 Git 根仓（清单、根级 AGENTS.md 与工作区 Hooks）
+├── AGENTS.md                  # 统一的父仓 Agent 规范、共享 Skills 与 Hooks 配置
 ├── agent-repos.yaml           # 跨机共享的声明式清单（随 Git 同步）
 ├── agent-repos.local.yaml     # 本机专属覆盖（.gitignore 忽略，如外接盘路径特例）
-├── apps/ & libs/              # 日常活跃业务仓与公共库
+├── apps/ & libs/              # 活跃开源/闭源独立克隆（无 Submodule 性能负担）
 ├── reference/github/*/*       # 供 Agent 查阅的第三方只读参考源码（lazy · clone --ref）
 ├── forks/ & archive/          # 个人 Fork（clone --fork）与默认折叠的归档仓库
 └── live/                      # 通过 linkTemplates 挂载的本机运行目录（@runtime）
     ├── agent-config/*         #   kind: repo → ~/.claude、~/.codex、~/.config/opencode
     └── dot_agents/            #   kind: dir  → ~/.agents（非 Git 共享 Skills / 提示词）
 ```
+
+这套架构的核心红利：
+- **父仓统一 Agent 配置、Skill 与 Hook**：在根仓维护一份工作区级规约、Skills 与 Hooks，所有编程 Agent 会话天然共享上下文。
+- **开源仓、闭源私仓与 Fork 统一治理**：公开项目、私有仓库、个人 Fork 与只读参考仓同台编排，各自保持独立 Git 边界。
+- **彻底告别 Git Submodule 性能与指针泥潭**：独立克隆配合分层并发与扫描缓存，没有递归 submodule 卡顿与父仓指针噪音，跨仓并行操作与多仓 Worktree 视图更加流畅。
 
 ## 安装
 

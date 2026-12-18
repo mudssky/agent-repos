@@ -23,10 +23,11 @@ In the coding-agent era, real engineering context rarely lives inside one isolat
 ### Recommended Layout ("One Workspace Root, Panoramic Overview")
 
 ```text
-my-workspace/                  # Ordinary Git root (tracks agent-repos.yaml & workspace docs)
+my-workspace/                  # Ordinary Git root (tracks manifest, root AGENTS.md & workspace hooks)
+├── AGENTS.md                  # Unified workspace agent instructions, shared skills & hooks
 ├── agent-repos.yaml           # Shared workspace manifest synced via Git across machines
 ├── agent-repos.local.yaml     # Git-ignored per-machine overrides (e.g., external drive paths)
-├── apps/                      # Active application repositories (independent Git clones)
+├── apps/                      # Active public & private application repos (independent Git clones)
 ├── libs/                      # Shared libraries & internal packages
 ├── reference/                 # Read-only third-party source for agents (lazy + scanExplicit)
 │   └── github/<owner>/<repo>  #   populated via `agent-repos clone --ref <url>`
@@ -37,8 +38,13 @@ my-workspace/                  # Ordinary Git root (tracks agent-repos.yaml & wo
     └── dot_agents/            #   kind: dir  → ~/.agents (non-Git shared skills & prompts)
 ```
 
-- **Daily noise stays folded**: `reference/`, `archive/`, and `@runtime` stay collapsed or explicitly scoped by default, so `agent-repos status` and `agent-repos tui` surface only actionable work first.
-- **Shared layout, local flexibility**: keep standard cross-platform paths in `agent-repos.yaml`, and place single-machine path overrides in git-ignored `agent-repos.local.yaml`.
+**Why this pattern scales so well:**
+
+- **Unified root Agent config, Skills & Hooks**: maintain workspace-wide `AGENTS.md`, skills, and governance hooks once at the root so every coding agent starts with full cross-repo context.
+- **Public + private + forks in one place**: orchestrate open-source GitHub repos, private self-hosted repos, personal `forks/`, and read-only `reference/` checkouts together without leaking history across visibility boundaries.
+- **No Git submodule performance or pointer tax**: independent clones with tiered concurrency and scan caching avoid recursive submodule slowdowns, detached HEAD traps, and noisy parent pointer commits—while existing `.gitmodules` repos still work out of the box.
+- **Parallel cross-repo operations**: run concurrent status/fetch/sync/exec/scripts across explicit scopes (`@group`, `--dirty`, `--since 30d`) or spin up coordinated multi-repo Worktree views (`agent-repos view`).
+- **Signal over noise & portable overrides**: `reference/`, `archive/`, and `@runtime` stay folded by default; shared paths live in `agent-repos.yaml` while single-machine path exceptions stay in git-ignored `agent-repos.local.yaml`.
 
 ## Quick start
 

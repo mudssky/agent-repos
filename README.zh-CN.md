@@ -17,10 +17,11 @@
 ### 推荐目录布局（「一个根仓，一览全局」）
 
 ```text
-my-workspace/                  # 普通 Git 根仓（托管 agent-repos.yaml 与工作区文档）
+my-workspace/                  # 普通 Git 根仓（托管清单、根级 AGENTS.md 与工作区 Hooks）
+├── AGENTS.md                  # 统一的工作区 Agent 规范、父仓共享 Skills 与 Hooks 配置
 ├── agent-repos.yaml           # 跨机器共享的声明式工作区清单（随 Git 同步）
 ├── agent-repos.local.yaml     # 本机专属覆盖（.gitignore 忽略，如外接盘路径特例）
-├── apps/                      # 日常活跃的业务应用仓库（独立 Git 克隆）
+├── apps/                      # 日常活跃的开源/闭源业务应用仓库（独立 Git 克隆）
 ├── libs/                      # 公共库与复用组件仓库
 ├── reference/                 # 供人/Agent 查阅的第三方只读参考源码（默认 lazy + scanExplicit）
 │   └── github/<owner>/<repo>  #   通过 `agent-repos clone --ref <url>` 自动归位
@@ -31,8 +32,13 @@ my-workspace/                  # 普通 Git 根仓（托管 agent-repos.yaml 与
     └── dot_agents/            #   kind: dir  → ~/.agents（非 Git 共享 Skills / 提示词目录）
 ```
 
-- **高信噪比默认折叠**：`reference/`、`archive/` 与 `@runtime` 默认折叠或按需显式扫描，日常运行 `status` / `tui` 第一屏只突出真正待处理的仓库。
-- **跨机一致、单机可覆盖**：通用路径写入 `agent-repos.yaml` 随 Git 同步，单机特例（如外接盘目录）写入未跟踪的 `agent-repos.local.yaml`。
+**这套架构带来的核心红利：**
+
+- **父仓统一 Agent 配置、Skill 与 Hook**：在根仓统一维护 `AGENTS.md`、工作区级 Skills 与校验 Hooks，让所有编程 Agent 会话天然共享全局规约与跨仓导航能力。
+- **开源仓、闭源私仓与 Fork 统一编排**：GitHub 开源项目、自托管闭源私仓、个人 `forks/` 与只读 `reference/` 在同一套视图下协同管理，互不污染提交历史与可见性边界。
+- **彻底避开 Git Submodule 的性能与指针负担**：子仓全部保持独立克隆，结合分层并发与两级扫描缓存，没有递归 submodule 卡顿、Detached HEAD 陷阱与频繁父仓指针噪音（已有 `.gitmodules` 项目仍可零配置兼容）。
+- **跨仓并行操作与联动视图**：按显式范围（`@分组`、`--dirty`、`--since 30d`）并发执行巡检、拉取、脚本与同步，或一键拉起多仓联动 Worktree 视图（`agent-repos view`）。
+- **高信噪比默认折叠 + 跨机可覆盖**：`reference/`、`archive/` 与 `@runtime` 默认折叠不打扰视线；通用路径写进 `agent-repos.yaml` 随 Git 同步，单机特例留在未跟踪的 `agent-repos.local.yaml`。
 
 ## 快速开始
 

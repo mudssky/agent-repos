@@ -12,16 +12,22 @@ In the coding-agent era, real work rarely stays inside one isolated repository. 
 Instead of scattering clones across unrelated folders or forcing everything into a monolithic Git repo, `agent-repos` promotes a **"One Root, Panoramic Overview"** layout:
 
 ```text
-my-workspace/                  # Ordinary Git root (tracks agent-repos.yaml & workspace docs)
+my-workspace/                  # Ordinary Git root (manifest, root AGENTS.md & workspace hooks)
+├── AGENTS.md                  # Unified root Agent instructions, shared skills & hooks
 ├── agent-repos.yaml           # Shared workspace manifest synced across machines
 ├── agent-repos.local.yaml     # Git-ignored per-machine overrides (e.g., external drive paths)
-├── apps/ & libs/              # Active development clones
+├── apps/ & libs/              # Active public & private independent clones (no submodule tax)
 ├── reference/github/*/*       # Read-only upstream source for agents (lazy · clone --ref)
 ├── forks/ & archive/          # Personal forks (clone --fork) & deferred archives
 └── live/                      # Host-local runtime links via linkTemplates (@runtime)
     ├── agent-config/*         #   kind: repo → ~/.claude, ~/.codex, ~/.config/opencode
     └── dot_agents/            #   kind: dir  → ~/.agents (non-Git shared skills & prompts)
 ```
+
+Key architectural benefits:
+- **Unified root Agent config, Skills & Hooks**: maintain shared rules and hooks once at the workspace root.
+- **Public + private + forks together**: manage open-source repos, private self-hosted repos, and personal forks in one view without crossing visibility boundaries.
+- **Zero Git submodule performance tax**: independent clones with tiered concurrency avoid recursive submodule slowdowns, detached HEAD traps, and parent pointer churn, while enabling parallel cross-repo operations.
 
 ## Install
 
