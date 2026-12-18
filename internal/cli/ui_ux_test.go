@@ -27,7 +27,7 @@ func TestOverviewAndStatusHeadersPrioritySortCleanDividerAndColors(t *testing.T)
 	w := &workspace.Workspace{Repos: repos}
 
 	// 1. Default OverviewWithOptions: includes table header, priority ordering (conflict > dirty > ahead),
-	//    clean count line, and hint; zero ANSI on non-TTY buffer.
+	//    folded missing summary line, clean count line, and hint; zero ANSI on non-TTY buffer.
 	var ovBuf bytes.Buffer
 	if err := ui.OverviewWithOptions(l, &ovBuf, w, false, ui.DisplayOptions{
 		ShowHint: true,
@@ -39,17 +39,33 @@ func TestOverviewAndStatusHeadersPrioritySortCleanDividerAndColors(t *testing.T)
 	if strings.Contains(ov, "\x1b") {
 		t.Fatalf("expected zero ANSI escapes on non-TTY buffer:\n%s", ov)
 	}
-	for _, want := range []string{"路径", "分支", "状态", "其余 2 个仓库", "repos menu"} {
+	for _, want := range []string{"路径", "分支", "状态", "其余 2 个仓库", "未检出 (1)", "repos menu"} {
 		if !strings.Contains(ov, want) {
 			t.Fatalf("missing %q in overview:\n%s", want, ov)
 		}
 	}
+	if strings.Contains(ov, "apps/missing-m") {
+		t.Fatalf("expected missing repo to be folded by default in overview:\n%s", ov)
+	}
 	idxConflict := strings.Index(ov, "apps/conflict-d")
 	idxDirty := strings.Index(ov, "apps/dirty-c")
 	idxAhead := strings.Index(ov, "apps/ahead-b")
-	idxMissing := strings.Index(ov, "apps/missing-m")
-	if idxConflict < 0 || idxDirty < 0 || idxAhead < 0 || idxMissing < 0 || idxConflict >= idxDirty || idxDirty >= idxAhead || idxAhead >= idxMissing {
-		t.Fatalf("expected priority order conflict < dirty < ahead < missing in overview:\n%s", ov)
+	if idxConflict < 0 || idxDirty < 0 || idxAhead < 0 || idxConflict >= idxDirty || idxDirty >= idxAhead {
+		t.Fatalf("expected priority order conflict < dirty < ahead in overview:\n%s", ov)
+	}
+
+	// 1b. With ShowMissing="all", missing repo is expanded and placed after ahead.
+	var ovAllBuf bytes.Buffer
+	if err := ui.OverviewWithOptions(l, &ovAllBuf, w, false, ui.DisplayOptions{
+		ShowMissing: "all",
+		Width:       100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ovAll := ovAllBuf.String()
+	idxMissing := strings.Index(ovAll, "apps/missing-m")
+	if idxMissing < 0 || strings.Index(ovAll, "apps/ahead-b") >= idxMissing {
+		t.Fatalf("expected priority order conflict < dirty < ahead < missing when ShowMissing=all:\n%s", ovAll)
 	}
 
 	// 2. --plain hides bottom hint; ForceColor emits ANSI when non-plain and non-mono.

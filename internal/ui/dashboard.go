@@ -27,7 +27,7 @@ import (
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
-// Dashboard implements the Bubble Tea interactive menu model.
+// Dashboard implements the Bubble Tea interactive menu and two-pane control tower model.
 type Dashboard struct {
 	Cmd                           *cobra.Command
 	Setting, Option               int
@@ -40,6 +40,10 @@ type Dashboard struct {
 	Notice, Problem               string
 	Root                          string
 	W                             *workspace.Workspace
+	AllRepos                      []workspace.Repository
+	TUIConfig                     config.TUIConfig
+	keyMap                        TUIKeyMap
+	keyMapLoaded                  bool
 	L                             i18n.Language
 	Prefs                         map[string]string
 	Verbose                       bool
@@ -51,7 +55,18 @@ type Dashboard struct {
 	RepoExpanded                  bool
 	repoFilter                    textinput.Model
 	filtering                     bool
+	groupCollapsed                map[string]bool
+	cleanFoldTouched              bool
+	browserPane                   int
+	browserHelp                   bool
+	browserStatus                 string
+	pendingKey                    string
+	chordSeq                      int
+	previewScroll                 int
+	previewSeq                    int
+	previewCache                  map[string]repoPreviewData
 	Page, Action                  string
+	StandaloneTUI                 bool
 	field                         textinput.Model
 	Delivery                      workspace.Delivery
 	Err                           error
@@ -71,8 +86,10 @@ func scanProgressTick() tea.Cmd {
 }
 
 const (
-	pageScan = "scan"
-	keyEsc   = "esc"
+	pageScan  = "scan"
+	pageRepos = "repos"
+	keyEsc    = "esc"
+	keyEnter  = "enter"
 )
 
 // StartScan starts a cancellable background workspace discovery with live progress tracking.
@@ -222,8 +239,11 @@ func (m *Dashboard) choose() tea.Cmd {
 	return tea.Quit
 }
 
-// Update handles Bubble Tea messages for navigation, refresh, settings, and input forms.
+// Update handles Bubble Tea messages for navigation, refresh, settings, control tower, and input forms.
 func (m *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if cmd, handled := m.handleBrowserAsyncMsg(msg); handled {
+		return m, cmd
+	}
 	switch v := msg.(type) {
 	case updateTag:
 		m.Notice = string(v)
@@ -243,10 +263,15 @@ func (m *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.Err = v.err
 			return m, tea.Quit
 		}
+		m.AllRepos = append([]workspace.Repository(nil), v.w.Repos...)
 		opW := *v.w
 		opW.Repos = workspace.FilterOperationalRepos(v.w.Repos)
 		m.W = &opW
 		if cmd := m.resetChoices(); cmd != nil {
+			return m, cmd
+		}
+		if m.StandaloneTUI || m.TUIConfig.StartView == config.TUIStartBrowser {
+			cmd := m.openRepoBrowser()
 			return m, cmd
 		}
 		if !m.NoFetch && m.Prefs["sync.fetchOnStart"] == "true" && len(m.W.IncompleteRepos()) == 0 {
@@ -335,8 +360,8 @@ func (m *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.Page = "settings"
 				m.SelectSetting(0)
 			case "tab", "b":
-				m.openRepoBrowser()
-				return m, nil
+				cmd := m.openRepoBrowser()
+				return m, cmd
 			case "r":
 				return m, m.StartRefresh()
 			case "q":
@@ -584,6 +609,13 @@ func renderDashboardRepoRows(
 		}
 		rows = append(rows, row)
 	}
+	if len(s.Missing) > 0 {
+		row := l.Tf("dashboard.missing_uncloned", len(s.Missing))
+		if verbose {
+			row += "   " + strings.Join(s.Missing, " · ")
+		}
+		rows = append(rows, pal.render(pal.dim, row))
+	}
 	if len(s.Lazy) > 0 {
 		row := l.Tf("dashboard.lazy_uncloned", len(s.Lazy))
 		if verbose {
@@ -599,135 +631,6 @@ func renderDashboardRepoRows(
 		rows = append(rows, pal.render(pal.dim, row))
 	}
 	return rows
-}
-
-func (m *Dashboard) openRepoBrowser() {
-	m.Page = "repos"
-	m.filtering = false
-	if m.repoFilter.Width <= 0 {
-		m.repoFilter = textinput.New()
-		m.repoFilter.Width = max(1, m.Width-12)
-	}
-	repos := m.FilteredRepos()
-	if m.RepoCursor >= len(repos) {
-		m.RepoCursor = max(0, len(repos)-1)
-	}
-}
-
-// FilteredRepos returns workspace repositories ordered by priority and matching the
-// active browser dirty-only toggle and search query across path, description, tags, remote, branch, and kind.
-func (m *Dashboard) FilteredRepos() []workspace.Repository {
-	if m.W == nil {
-		return nil
-	}
-	ordered := SortReposByPriority(m.W.Repos)
-	q := strings.ToLower(strings.TrimSpace(m.RepoQuery))
-	var out []workspace.Repository
-	for _, r := range ordered {
-		if m.RepoDirtyOnly && !IsNoteworthyRepo(r) {
-			continue
-		}
-		if q != "" && !repoMatchesBrowserQuery(r, q) {
-			continue
-		}
-		out = append(out, r)
-	}
-	return out
-}
-
-func repoMatchesBrowserQuery(r workspace.Repository, q string) bool {
-	if strings.Contains(strings.ToLower(r.Path), q) ||
-		strings.Contains(strings.ToLower(r.Desc), q) ||
-		strings.Contains(strings.ToLower(r.Remote), q) ||
-		strings.Contains(strings.ToLower(r.Branch), q) ||
-		strings.Contains(strings.ToLower(r.Kind), q) {
-		return true
-	}
-	for _, tag := range r.Tags {
-		if strings.Contains(strings.ToLower(tag), q) {
-			return true
-		}
-	}
-	return false
-}
-
-func (m *Dashboard) repoBrowserKey(msg tea.Msg, key string) tea.Cmd {
-	if m.filtering {
-		switch key {
-		case "enter":
-			m.filtering = false
-			m.repoFilter.Blur()
-			return nil
-		case "esc":
-			m.filtering = false
-			m.RepoQuery = ""
-			m.repoFilter.SetValue("")
-			m.repoFilter.Blur()
-			m.RepoCursor, m.RepoScroll = 0, 0
-			return nil
-		default:
-			var cmd tea.Cmd
-			m.repoFilter, cmd = m.repoFilter.Update(msg)
-			m.RepoQuery = strings.TrimSpace(m.repoFilter.Value())
-			m.RepoCursor, m.RepoScroll = 0, 0
-			return cmd
-		}
-	}
-	repos := m.FilteredRepos()
-	switch key {
-	case "tab", "b":
-		m.Page = ""
-		return nil
-	case "esc":
-		if m.RepoQuery != "" {
-			m.RepoQuery = ""
-			m.repoFilter.SetValue("")
-			m.RepoCursor, m.RepoScroll = 0, 0
-			return nil
-		}
-		if m.RepoDirtyOnly {
-			m.RepoDirtyOnly = false
-			m.RepoCursor, m.RepoScroll = 0, 0
-			return nil
-		}
-		m.Page = ""
-		return nil
-	case "d":
-		m.RepoDirtyOnly = !m.RepoDirtyOnly
-		m.RepoCursor, m.RepoScroll = 0, 0
-		return nil
-	case "enter":
-		if len(repos) > 0 {
-			m.RepoExpanded = !m.RepoExpanded
-		}
-		return nil
-	case "/":
-		m.filtering = true
-		m.repoFilter.Width = max(1, m.Width-12)
-		m.repoFilter.SetValue(m.RepoQuery)
-		return m.repoFilter.Focus()
-	case "r":
-		return m.StartRefresh()
-	case "q":
-		return tea.Quit
-	case "down", "j":
-		if len(repos) > 0 {
-			m.RepoCursor = (m.RepoCursor + 1) % len(repos)
-		}
-	case "up", "k":
-		if len(repos) > 0 {
-			m.RepoCursor = (m.RepoCursor + len(repos) - 1) % len(repos)
-		}
-	case "pgdown":
-		if len(repos) > 0 {
-			m.RepoCursor = min(len(repos)-1, m.RepoCursor+5)
-		}
-	case "pgup":
-		if len(repos) > 0 {
-			m.RepoCursor = max(0, m.RepoCursor-5)
-		}
-	}
-	return nil
 }
 
 func repoBriefState(l i18n.Language, r workspace.Repository) string {
@@ -828,205 +731,6 @@ func buildExpandedRepoDetails(l i18n.Language, sel workspace.Repository, fit fun
 	return extra
 }
 
-func (m *Dashboard) buildRepoDetailPanel(l i18n.Language, repos []workspace.Repository, width int, fit, wrap func(string) string, pal uiPalette) []string {
-	detailLines := []string{pal.render(pal.dim, strings.Repeat("─", min(width, 76)))}
-	if len(repos) == 0 {
-		return append(detailLines, fit(l.T("display.no_matches")))
-	}
-	sel := repos[m.RepoCursor]
-	name := sel.Path
-	if name == "." {
-		name = l.T("common.root")
-	}
-	meta := fmt.Sprintf("%s  [%s]", name, sel.Kind)
-	if sel.Branch != "" {
-		meta += "  " + sel.Branch
-		if sel.Upstream != "" {
-			meta += " → " + sel.Upstream
-		}
-	} else if sel.Target != "" {
-		meta += "  " + sel.Target
-	}
-	meta += "  ·  " + repoBriefState(l, sel)
-	detailLines = append(detailLines, m.accent(fit(meta)))
-	if urlStr := sel.EffectiveURL(); urlStr != "" || sel.Remote != "" {
-		rem := sel.Remote
-		if urlStr != "" {
-			if rem != "" {
-				rem += " (" + urlStr + ")"
-			} else {
-				rem = urlStr
-			}
-		}
-		detailLines = append(detailLines, fit("remote: "+rem))
-	}
-	if len(sel.Tags) > 0 {
-		detailLines = append(detailLines, fit("tags: "+strings.Join(sel.Tags, ", ")))
-	}
-	if desc := strings.TrimSpace(sel.Desc); desc != "" {
-		detailLines = append(detailLines, strings.Split(wrap(desc), "\n")...)
-	} else {
-		detailLines = append(detailLines, pal.render(pal.dim, fit(l.T("dashboard.repos.no_desc"))))
-	}
-	if m.RepoExpanded {
-		detailLines = append(detailLines, buildExpandedRepoDetails(l, sel, fit)...)
-	}
-	return detailLines
-}
-
-// ReposView renders the full repository browser with instant search, dirty-only toggle,
-// frozen table header, and an unwrapped bottom detail panel.
-func (m *Dashboard) ReposView() string {
-	l := m.L
-	width := max(20, m.Width-1)
-	height := max(10, m.Height)
-	fit := func(s string) string { return ansi.Truncate(s, width, "…") }
-	wrap := func(s string) string { return ansi.Hardwrap(s, width, false) }
-	pal := m.palette()
-
-	repos := m.FilteredRepos()
-	if m.RepoCursor >= len(repos) {
-		m.RepoCursor = max(0, len(repos)-1)
-	}
-	cols := ResolveColumns(m.Prefs["ui.columns"], m.W.Repos)
-	showRemote := hasColumn(cols, "remote")
-	showBranch := hasColumn(cols, "branch")
-	showDesc := hasColumn(cols, "desc")
-	iconMode := ResolveIconMode(m.Prefs["ui.icons"], os.Stdout, false)
-
-	header := fmt.Sprintf("%s  /  %s (%d/%d)", filepath.Base(m.Root), l.T("dashboard.repos.title"), len(repos), len(m.W.Repos))
-	if m.RepoDirtyOnly {
-		header += "  " + l.T("dashboard.repos.dirty_badge")
-	}
-	lines := []string{m.accent(fit(header))}
-	if m.filtering {
-		lines = append(lines, fit(l.T("dashboard.repos.filter_prefix")+m.repoFilter.View()))
-	} else if m.RepoQuery != "" {
-		lines = append(lines, fit(l.T("dashboard.repos.filter_prefix")+m.RepoQuery))
-	}
-
-	detailLines := m.buildRepoDetailPanel(l, repos, width, fit, wrap, pal)
-	footer := pal.render(pal.dim, fit(l.T("dashboard.repos.footer")))
-	// Reserve 1 line for the frozen table header when repositories are present.
-	headerReserve := 0
-	if len(repos) > 0 {
-		headerReserve = 1
-	}
-	listSpace := max(1, height-len(lines)-len(detailLines)-1-headerReserve)
-	if len(repos) > 0 {
-		if m.RepoCursor < m.RepoScroll {
-			m.RepoScroll = m.RepoCursor
-		}
-		if m.RepoCursor >= m.RepoScroll+listSpace {
-			m.RepoScroll = m.RepoCursor - listSpace + 1
-		}
-		maxScroll := max(0, len(repos)-listSpace)
-		if m.RepoScroll > maxScroll {
-			m.RepoScroll = maxScroll
-		}
-		end := min(len(repos), m.RepoScroll+listSpace)
-		visibleSlice := repos[m.RepoScroll:end]
-
-		hPath, hRem, hBr, hSt, hDesc := ColumnHeader(l, colPath), ColumnHeader(l, "remote"), ColumnHeader(l, "branch"), ColumnHeader(l, "status"), ColumnHeader(l, "desc")
-		paths, remotes, branches, states := lipgloss.Width(hPath), lipgloss.Width(hRem), lipgloss.Width(hBr), lipgloss.Width(hSt)
-		remoteCells := make([]string, len(visibleSlice))
-		stateCells := make([]string, len(visibleSlice))
-		for i, r := range visibleSlice {
-			name := r.Path
-			if name == "." {
-				name = l.T("common.root")
-			}
-			paths = max(paths, lipgloss.Width(name))
-			br := r.Branch
-			if br == "" {
-				br = r.Target
-			}
-			branches = max(branches, lipgloss.Width(br))
-			st := repoBriefState(l, r)
-			stateCells[i] = st
-			states = max(states, lipgloss.Width(st))
-			if showRemote {
-				rc := FormatRemoteCell(r, iconMode)
-				remoteCells[i] = rc
-				remotes = max(remotes, lipgloss.Width(rc))
-			}
-		}
-		column := func(value string, size int) string {
-			value = ansi.Truncate(value, size, "…")
-			return value + strings.Repeat(" ", max(0, size-lipgloss.Width(value)))
-		}
-		pathW := min(paths, width*2/5)
-		remW := min(remotes, 8)
-		brW := min(branches, max(6, width/6))
-		stW := min(states, max(8, width/5))
-
-		headerRow := "  " + column(hPath, pathW)
-		if showRemote && width >= 44 {
-			headerRow += "  " + column(hRem, remW)
-		}
-		if showBranch && width >= 54 {
-			headerRow += "  " + column(hBr, brW)
-		}
-		headerRow += "  " + column(hSt, stW)
-		if showDesc && width >= 68 {
-			headerRow += "  " + hDesc
-		}
-		lines = append(lines, pal.render(pal.header, fit(headerRow)))
-
-		for i, r := range visibleSlice {
-			idx := m.RepoScroll + i
-			selected := idx == m.RepoCursor
-			prefix := "  "
-			if selected {
-				prefix = "› "
-			}
-			name := r.Path
-			if name == "." {
-				name = l.T("common.root")
-			}
-			br := r.Branch
-			if br == "" {
-				br = r.Target
-			}
-			row := prefix + column(name, pathW)
-			if showRemote && width >= 44 {
-				row += "  " + column(remoteCells[i], remW)
-			}
-			if showBranch && width >= 54 {
-				row += "  " + column(br, brW)
-			}
-			stCell := column(stateCells[i], stW)
-			if selected {
-				row += "  " + stCell
-			} else {
-				row += "  " + pal.styleStatus(r, stCell)
-			}
-			if showDesc {
-				if desc := SingleLineDesc(r.Desc); desc != "" {
-					if avail := width - lipgloss.Width(row) - 2; avail >= 12 {
-						descText := TruncateDisplay(desc, avail)
-						if !selected {
-							descText = pal.render(pal.dim, descText)
-						}
-						row += "  " + descText
-					}
-				}
-			}
-			row = fit(row)
-			if selected {
-				row = m.accent(row)
-			}
-			lines = append(lines, row)
-		}
-	}
-	for len(lines)+len(detailLines)+1 < height {
-		lines = append(lines, "")
-	}
-	lines = append(lines, detailLines...)
-	lines = append(lines, footer)
-	return strings.Join(lines, "\n")
-}
-
 var menuSettings = []string{"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns", "sync.fetchOnStart"}
 
 func settingValues(key string) []string {
@@ -1117,7 +821,33 @@ func Menu(cmd *cobra.Command, root string, w *workspace.Workspace, verbose, noFe
 	if err != nil {
 		return err
 	}
-	m := &Dashboard{Cmd: cmd, Root: root, L: l, W: w, Choices: choices, Verbose: verbose, NoFetch: noFetch, Prefs: prefs, Width: 80, Height: 24}
+	tuiCfg, err := config.LoadTUIConfig(root)
+	if err != nil {
+		return err
+	}
+	km, err := ResolveTUIKeyMap(tuiCfg)
+	if err != nil {
+		return err
+	}
+	m := &Dashboard{
+		Cmd:          cmd,
+		Root:         root,
+		L:            l,
+		W:            w,
+		AllRepos:     append([]workspace.Repository(nil), w.Repos...),
+		TUIConfig:    tuiCfg,
+		keyMap:       km,
+		keyMapLoaded: true,
+		Choices:      choices,
+		Verbose:      verbose,
+		NoFetch:      noFetch,
+		Prefs:        prefs,
+		Width:        80,
+		Height:       24,
+	}
+	if tuiCfg.StartView == config.TUIStartBrowser {
+		m.openRepoBrowser()
+	}
 	for _, name := range []string{"style", "theme"} {
 		if err := config.ValidatePref("ui."+name, m.appearance(name)); err != nil {
 			return err
@@ -1141,10 +871,21 @@ func MenuAsync(cmd *cobra.Command, root string, verbose, noFetch bool, discoverC
 	if err != nil {
 		return err
 	}
+	tuiCfg, err := config.LoadTUIConfig(root)
+	if err != nil {
+		return err
+	}
+	km, err := ResolveTUIKeyMap(tuiCfg)
+	if err != nil {
+		return err
+	}
 	m := &Dashboard{
 		Cmd:             cmd,
 		Root:            root,
 		L:               l,
+		TUIConfig:       tuiCfg,
+		keyMap:          km,
+		keyMapLoaded:    true,
 		Verbose:         verbose,
 		NoFetch:         noFetch,
 		Prefs:           prefs,
@@ -1178,6 +919,69 @@ func MenuAsync(cmd *cobra.Command, root string, verbose, noFetch bool, discoverC
 			return err
 		}
 		return workspace.CheckReadOnlyScanHealth(opW.Repos)
+	}
+	return runMenuDashboard(m, root, verbose)
+}
+
+// TUIAsync launches the standalone Neovim-style two-pane interactive control tower immediately
+// in a live scan progress view, keeping its lifecycle separate from the quick-action `menu`.
+func TUIAsync(cmd *cobra.Command, root string, verbose, noFetch bool, discoverCfg workspace.DiscoverConfig) error {
+	l := CommandLanguage(cmd)
+	out := cmd.OutOrStdout()
+	prefs, err := config.Settings(root)
+	if err != nil {
+		return err
+	}
+	tuiCfg, err := config.LoadTUIConfig(root)
+	if err != nil {
+		return err
+	}
+	km, err := ResolveTUIKeyMap(tuiCfg)
+	if err != nil {
+		return err
+	}
+	m := &Dashboard{
+		Cmd:             cmd,
+		Root:            root,
+		L:               l,
+		TUIConfig:       tuiCfg,
+		keyMap:          km,
+		keyMapLoaded:    true,
+		StandaloneTUI:   true,
+		Verbose:         verbose,
+		NoFetch:         noFetch,
+		Prefs:           prefs,
+		ScanConcurrency: discoverCfg.Concurrency,
+		ScanTimeout:     discoverCfg.Timeout,
+		Page:            pageScan,
+		Width:           80,
+		Height:          24,
+	}
+	if err := config.ValidatePref("ui.theme", m.appearance("theme")); err != nil {
+		return err
+	}
+	if !interactive(cmd) {
+		ctx := context.Background()
+		if cmd != nil && cmd.Context() != nil {
+			ctx = cmd.Context()
+		}
+		w, err := workspace.DiscoverWithConfig(ctx, root, discoverCfg)
+		if err != nil {
+			return err
+		}
+		dispOpts := DisplayOptions{
+			Columns:     prefs["ui.columns"],
+			Icons:       prefs["ui.icons"],
+			Theme:       m.appearance("theme"),
+			ShowMissing: prefs["ui.showMissing"],
+			ShowClean:   prefs["ui.showClean"],
+			ShowAll:     discoverCfg.IncludeDeferred,
+			Plain:       true,
+		}
+		if err := DisplayWithOptions(l, out, workspace.FilterOperationalRepos(w.Repos), false, verbose, dispOpts); err != nil {
+			return err
+		}
+		return workspace.CheckReadOnlyScanHealth(w.Repos)
 	}
 	return runMenuDashboard(m, root, verbose)
 }

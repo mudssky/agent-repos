@@ -13,6 +13,7 @@ import (
 
 const (
 	menuAction   = "menu"
+	tuiAction    = "tui"
 	initAction   = "init"
 	searchAction = "search"
 )

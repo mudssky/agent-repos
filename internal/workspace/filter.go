@@ -20,6 +20,7 @@ type Filter struct {
 	Since           string `json:"since,omitempty"`
 	Dirty           bool   `json:"dirty,omitempty"`
 	Clean           bool   `json:"clean,omitempty"`
+	Missing         bool   `json:"missing,omitempty"`
 	Staged          bool   `json:"staged,omitempty"`
 	Behind          bool   `json:"behind,omitempty"`
 	Ahead           bool   `json:"ahead,omitempty"`
@@ -32,7 +33,7 @@ type Filter struct {
 
 // HasDynamic reports whether any dynamic filter flag is set.
 func (f Filter) HasDynamic() bool {
-	return f.Since != "" || f.Dirty || f.Clean || f.Staged || f.Behind || f.Ahead || f.Branch != "" || f.Kind != "" || f.Remote != "" || f.Tag != ""
+	return f.Since != "" || f.Dirty || f.Clean || f.Missing || f.Staged || f.Behind || f.Ahead || f.Branch != "" || f.Kind != "" || f.Remote != "" || f.Tag != ""
 }
 
 // RequiresInspect reports whether evaluating f requires live Git status inspection.
@@ -54,6 +55,9 @@ func (f Filter) CLIFlags() []string {
 	}
 	if f.Clean {
 		args = append(args, "--clean")
+	}
+	if f.Missing {
+		args = append(args, "--missing")
 	}
 	if f.Staged {
 		args = append(args, "--staged")
@@ -83,6 +87,9 @@ func (f Filter) CLIFlags() []string {
 func (f Filter) Validate() error {
 	if f.Dirty && f.Clean {
 		return errors.New("--dirty and --clean cannot be combined")
+	}
+	if f.Missing && (f.Dirty || f.Clean || f.Staged) {
+		return errors.New("--missing cannot be combined with --dirty, --clean, or --staged")
 	}
 	if f.Kind != "" && f.Kind != "root" && f.Kind != "clone" && f.Kind != "submodule" && f.Kind != "linked" && f.Kind != "discovered" {
 		return fmt.Errorf("--kind: expected root, clone, submodule, linked, or discovered, got %q", f.Kind)
@@ -377,6 +384,9 @@ func applyDynamicFilter(ctx context.Context, repos []Repository, rf Filter, loca
 			continue
 		}
 		if rf.Clean && (r.Missing || r.IsScanDeferred() || r.HasInspectProblem() || r.HasLinkProblem() || r.Changes > 0 || r.Staged || r.Conflicts > 0 || r.Operation != "") {
+			continue
+		}
+		if rf.Missing && !r.Missing {
 			continue
 		}
 		if rf.Staged && !r.Staged {

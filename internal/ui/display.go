@@ -17,18 +17,35 @@ import (
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
-// DisplayOptions controls column layout, icon mode, sorting, theme, terminal width, and lazy-repo visibility.
+// DisplayOptions controls column layout, icon mode, sorting, theme, terminal width, and visibility of missing/clean/lazy repos.
 type DisplayOptions struct {
 	Columns       string
 	Icons         string
 	Theme         string
 	Sort          string // "priority" (default) or "path"
+	ShowMissing   string // "summary" (default), "all", or "hide"
+	ShowClean     string // "all" (default), "summary", or "hide"
 	Plain         bool
 	ShowAll       bool
 	ShowHint      bool
 	ExplicitScope bool
 	ForceColor    bool
 	Width         int
+}
+
+const (
+	showModeSummary = "summary"
+	showModeAll     = "all"
+	showModeHide    = "hide"
+)
+
+func resolveShowMode(raw, fallback string) string {
+	switch strings.TrimSpace(strings.ToLower(raw)) {
+	case showModeSummary, showModeAll, showModeHide:
+		return strings.TrimSpace(strings.ToLower(raw))
+	default:
+		return fallback
+	}
 }
 
 // SummaryRow holds one formatted repository row for overview and dashboard views.
@@ -39,11 +56,12 @@ type SummaryRow struct {
 	Repo   workspace.Repository
 }
 
-// Summary aggregates counts, noteworthy rows, clean count, snapshot differences, lazy, deferred, and cached metadata.
+// Summary aggregates counts, noteworthy rows, clean count, snapshot differences, missing, lazy, deferred, and cached metadata.
 type Summary struct {
 	Title, Counts  string
 	Rows           []SummaryRow
 	CleanCount     int
+	Missing        []string
 	Pins           []string
 	Lazy           []string
 	Deferred       []string
@@ -161,9 +179,29 @@ func appendSyncSummaryParts(l i18n.Language, r workspace.Repository, upstreams b
 	return state
 }
 
-// SummarizeWithSort condenses workspace state using the requested sort order ("priority" or "path").
+// SummarizeWithSort condenses workspace state using the requested sort order ("priority" or "path"),
+// collapsing non-lazy uncloned repositories into Summary.Missing by default.
 func SummarizeWithSort(l i18n.Language, w *workspace.Workspace, filenames, upstreams bool, sortMode string) Summary {
-	var pins, lazy, deferred []string
+	return SummarizeWithOptions(l, w, filenames, upstreams, sortMode, showModeSummary)
+}
+
+func recordSummaryCacheAge(r workspace.Repository, now time.Time, cachedCount *int, oldestCacheAge *time.Duration) {
+	if !r.ScanCached {
+		return
+	}
+	*cachedCount++
+	if !r.ScanCachedAt.IsZero() {
+		if age := max(0, now.Sub(r.ScanCachedAt)); age > *oldestCacheAge {
+			*oldestCacheAge = age
+		}
+	}
+}
+
+// SummarizeWithOptions condenses workspace state while applying the requested missing-repo display mode
+// ("summary", "all", or "hide").
+func SummarizeWithOptions(l i18n.Language, w *workspace.Workspace, filenames, upstreams bool, sortMode, showMissing string) Summary {
+	mode := resolveShowMode(showMissing, showModeSummary)
+	var pins, missing, lazy, deferred []string
 	var lines []SummaryRow
 	var counts repoSummaryCounts
 	cleanCount := 0
@@ -171,38 +209,36 @@ func SummarizeWithSort(l i18n.Language, w *workspace.Workspace, filenames, upstr
 	var oldestCacheAge time.Duration
 	now := time.Now()
 	for _, r := range w.Repos {
-		if r.IsLazyUncloned() {
+		switch {
+		case r.IsLazyUncloned():
 			lazy = append(lazy, r.Path)
 			continue
-		}
-		if r.IsScanDeferred() {
+		case r.IsScanDeferred():
 			deferred = append(deferred, r.Path)
 			continue
-		}
-		if r.ScanCached {
-			cachedCount++
-			if !r.ScanCachedAt.IsZero() {
-				if age := max(0, now.Sub(r.ScanCachedAt)); age > oldestCacheAge {
-					oldestCacheAge = age
-				}
+		case r.Missing && mode != showModeAll:
+			if mode == showModeSummary {
+				missing = append(missing, r.Path)
 			}
+			continue
 		}
+		recordSummaryCacheAge(r, now, &cachedCount, &oldestCacheAge)
 		state := summarizeRepoParts(l, r, filenames, upstreams, &counts)
 		if r.PointerChanged {
 			pins = append(pins, r.Path)
 		}
-		if len(state) > 0 {
-			if r.ScanCached {
-				state = append(state, formatCachedAgeLabel(l, r.ScanCachedAt, now))
-			}
-			name := r.Path
-			if name == "." {
-				name = l.T("common.root")
-			}
-			lines = append(lines, SummaryRow{Name: name, Branch: r.Branch, State: strings.Join(state, " · "), Repo: r})
-		} else {
+		if len(state) == 0 {
 			cleanCount++
+			continue
 		}
+		if r.ScanCached {
+			state = append(state, formatCachedAgeLabel(l, r.ScanCachedAt, now))
+		}
+		name := r.Path
+		if name == "." {
+			name = l.T("common.root")
+		}
+		lines = append(lines, SummaryRow{Name: name, Branch: r.Branch, State: strings.Join(state, " · "), Repo: r})
 	}
 	if sortMode != SortPath {
 		SortSummaryRows(lines)
@@ -216,6 +252,7 @@ func SummarizeWithSort(l i18n.Language, w *workspace.Workspace, filenames, upstr
 		Counts:         l.Tf("menu.summary.counts", counts.conflicts, counts.staged, counts.changed, counts.ahead, counts.behind),
 		Rows:           lines,
 		CleanCount:     cleanCount,
+		Missing:        missing,
 		Pins:           pins,
 		Lazy:           lazy,
 		Deferred:       deferred,
@@ -763,23 +800,56 @@ func writeStyledTable(out io.Writer, cols []string, colWidths []int, rows []disp
 	return nil
 }
 
-// DisplayWithOptions renders the customizable repository status or tree table.
-func DisplayWithOptions(l i18n.Language, out io.Writer, repos []workspace.Repository, tree, verbose bool, opts DisplayOptions) error {
-	visible := make([]workspace.Repository, 0, len(repos))
-	hiddenLazy := 0
-	hiddenDeferred := 0
-	for _, r := range repos {
-		if r.IsLazyUncloned() && !verbose && !opts.ShowAll && !opts.ExplicitScope {
-			hiddenLazy++
-			continue
+type displayHiddenCounts struct {
+	clean    int
+	missing  int
+	lazy     int
+	deferred int
+}
+
+func shouldHideDisplayRepo(r workspace.Repository, showMissing, showClean string, hidden *displayHiddenCounts) bool {
+	switch {
+	case r.IsLazyUncloned():
+		hidden.lazy++
+		return true
+	case r.IsScanDeferred():
+		hidden.deferred++
+		return true
+	case r.Missing && showMissing != showModeAll:
+		if showMissing == showModeSummary {
+			hidden.missing++
 		}
-		if r.IsScanDeferred() && !verbose && !opts.ShowAll && !opts.ExplicitScope {
-			hiddenDeferred++
+		return true
+	case showClean != showModeAll && RepoPriority(r) == priorityClean:
+		if showClean == showModeSummary {
+			hidden.clean++
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func filterDisplayRepos(repos []workspace.Repository, verbose bool, opts DisplayOptions) ([]workspace.Repository, displayHiddenCounts) {
+	visible := make([]workspace.Repository, 0, len(repos))
+	var hidden displayHiddenCounts
+	expandAll := verbose || opts.ShowAll || opts.ExplicitScope
+	showMissing := resolveShowMode(opts.ShowMissing, showModeSummary)
+	showClean := resolveShowMode(opts.ShowClean, showModeAll)
+
+	for _, r := range repos {
+		if !expandAll && shouldHideDisplayRepo(r, showMissing, showClean, &hidden) {
 			continue
 		}
 		visible = append(visible, r)
 	}
-	if len(visible) == 0 && hiddenLazy == 0 && hiddenDeferred == 0 {
+	return visible, hidden
+}
+
+// DisplayWithOptions renders the customizable repository status or tree table.
+func DisplayWithOptions(l i18n.Language, out io.Writer, repos []workspace.Repository, tree, verbose bool, opts DisplayOptions) error {
+	visible, hidden := filterDisplayRepos(repos, verbose, opts)
+	if len(visible) == 0 && hidden.clean == 0 && hidden.missing == 0 && hidden.lazy == 0 && hidden.deferred == 0 {
 		fmt.Fprintln(out, l.T("display.no_matches"))
 		return nil
 	}
@@ -808,11 +878,17 @@ func DisplayWithOptions(l i18n.Language, out io.Writer, repos []workspace.Reposi
 			return err
 		}
 	}
-	if hiddenLazy > 0 {
-		fmt.Fprintf(out, l.T("display.hidden_lazy"), hiddenLazy)
+	if hidden.clean > 0 {
+		fmt.Fprintf(out, l.T("display.hidden_clean"), hidden.clean)
 	}
-	if hiddenDeferred > 0 {
-		fmt.Fprintf(out, l.T("display.hidden_deferred"), hiddenDeferred)
+	if hidden.missing > 0 {
+		fmt.Fprintf(out, l.T("display.hidden_missing"), hidden.missing)
+	}
+	if hidden.lazy > 0 {
+		fmt.Fprintf(out, l.T("display.hidden_lazy"), hidden.lazy)
+	}
+	if hidden.deferred > 0 {
+		fmt.Fprintf(out, l.T("display.hidden_deferred"), hidden.deferred)
 	}
 	return nil
 }
@@ -859,7 +935,11 @@ func OverviewWithOptions(l i18n.Language, out io.Writer, w *workspace.Workspace,
 	if sortMode == "" {
 		sortMode = SortPriority
 	}
-	s := SummarizeWithSort(l, w, true, false, sortMode)
+	showMissing := resolveShowMode(opts.ShowMissing, showModeSummary)
+	if opts.ShowAll || opts.ExplicitScope {
+		showMissing = showModeAll
+	}
+	s := SummarizeWithOptions(l, w, true, false, sortMode, showMissing)
 	cols := ResolveColumns(opts.Columns, w.Repos)
 	autoCols := strings.TrimSpace(opts.Columns) == "" || strings.TrimSpace(opts.Columns) == "auto"
 	showRemote := hasColumn(cols, colRemote)
@@ -897,6 +977,13 @@ func OverviewWithOptions(l i18n.Language, out io.Writer, w *workspace.Workspace,
 			}
 			fmt.Fprintln(out, "    "+pin)
 		}
+	}
+	if len(s.Missing) > 0 {
+		fmt.Fprintf(out, "%s", pal.render(pal.dim, l.Tf("menu.overview.missing", len(s.Missing))))
+		if verbose {
+			fmt.Fprint(out, "  ", workspace.Names(s.Missing))
+		}
+		fmt.Fprintln(out)
 	}
 	if len(s.Lazy) > 0 {
 		fmt.Fprintf(out, "%s", pal.render(pal.dim, l.Tf("menu.overview.lazy", len(s.Lazy))))

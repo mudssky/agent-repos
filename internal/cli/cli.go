@@ -66,6 +66,7 @@ func NewCommand() *cobra.Command {
 	var addBranch, addRemote, addDesc string
 	var addTags []string
 	var addLazy bool
+	var cloneOpts cloneFlags
 	var catalogWrite string
 	var execAllowExit []string
 	var searchFilesOnly, searchIgnoreCase bool
@@ -288,6 +289,13 @@ func NewCommand() *cobra.Command {
 			}
 			return ops.RenderAddReport(l, cmd.OutOrStdout(), rep, asJSON)
 		}
+		if action == "clone" {
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			return executeCloneCommand(ctx, l, cmd, root, args, cloneOpts, runDryRun, asJSON)
+		}
 		if action == "doctor" {
 			concurrencyChanged := cmd.Flags().Changed("concurrency")
 			scanSettings, err := resolveEffectiveScanSettings(root, scanTimeout, cmd.Flags().Changed("scan-timeout"), concurrency, concurrencyChanged)
@@ -414,6 +422,14 @@ func NewCommand() *cobra.Command {
 		}
 		if action == menuAction && !asJSON {
 			return ui.MenuAsync(cmd, root, verbose, noFetch, workspace.DiscoverConfig{
+				Concurrency:     localLimit,
+				Timeout:         effectiveScanTimeout,
+				IncludeDeferred: showAll,
+				WakePaths:       wakePaths,
+			})
+		}
+		if action == tuiAction && !asJSON {
+			return ui.TUIAsync(cmd, root, verbose, noFetch, workspace.DiscoverConfig{
 				Concurrency:     localLimit,
 				Timeout:         effectiveScanTimeout,
 				IncludeDeferred: showAll,
@@ -856,6 +872,8 @@ func NewCommand() *cobra.Command {
 			dispOpts.Columns = resolvedSettings.Value("ui.columns")
 			dispOpts.Icons = resolvedSettings.Value("ui.icons")
 			dispOpts.Theme = resolvedSettings.Value("ui.theme")
+			dispOpts.ShowMissing = resolvedSettings.Value("ui.showMissing")
+			dispOpts.ShowClean = resolvedSettings.Value("ui.showClean")
 		}
 		if action == cli.Name() && !asJSON {
 			if err := ui.OverviewWithOptions(l, out, w, verbose, dispOpts); err != nil {
@@ -958,12 +976,14 @@ func NewCommand() *cobra.Command {
 		{"status", "Show local Git status without fetching"},
 		{"list", "Print matching repository paths, one per line"},
 		{"plan", "Preview recommended actions and sync blockers without fetching"},
+		{"tui", "Open the Neovim-style interactive two-pane control tower TUI"},
 		{"menu", "Open the interactive quick-action menu for sync, commit, push, and conflicts"},
 		{"tree", "Show nested repository paths and branches"},
 		{"init", "Clone missing repositories and initialize submodules from trusted manifests"},
 		{"relocate", "Preview or move external checkouts into declared manifest paths"},
 		{"adopt", "Scan unmanaged local Git repositories and add them to agent-repos.yaml and .gitignore"},
 		{"add", "Clone or adopt a single repository and record it in agent-repos.yaml and .gitignore"},
+		{"clone", "Clone a multi-platform repository into reference/<platform>/<owner>/<repo> or forks/<repo>"},
 		{"mv", "Move or archive a manifest-declared repository and update agent-repos.yaml and .gitignore"},
 		{"catalog", "Generate a Markdown or JSON workspace repository catalog from manifests"},
 		{"sync", "Fetch and fast-forward clean tracking branches"},
@@ -1072,6 +1092,9 @@ func NewCommand() *cobra.Command {
 			sub.Flags().BoolVar(&addLazy, "lazy", false, "mark the added repository as lazy (do not clone now)")
 			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview manifest and clone changes without modifying files")
 		}
+		if item.name == "clone" {
+			bindCloneFlags(sub, &cloneOpts, &runDryRun)
+		}
 		if item.name == "catalog" {
 			sub.Example = "  agent-repos catalog\n  agent-repos catalog --write README.md\n  agent-repos catalog --tag go --json"
 			sub.Flags().StringVar(&catalogWrite, "write", "", "update or append the generated catalog block in a Markdown file (e.g. README.md)")
@@ -1101,11 +1124,11 @@ func NewCommand() *cobra.Command {
 			sub.Flags().BoolVar(&initScan, "scan", false, "scan and adopt unmanaged local Git repositories into agent-repos.yaml (same as adopt)")
 			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview scan/adopt changes without writing (used with --scan)")
 		}
-		if item.name == "menu" || item.name == "doctor" || item.name == "root" {
+		if item.name == tuiAction || item.name == "menu" || item.name == "doctor" || item.name == "root" {
 			sub.Use = item.name
 			sub.Args = cobra.NoArgs
 		}
-		if item.name != "config" && item.name != "init" && item.name != "adopt" && item.name != "add" && item.name != "mv" && item.name != "relocate" && item.name != "menu" && item.name != "doctor" && item.name != "root" && item.name != "skill" && item.name != "logs" && item.name != linksAction {
+		if item.name != "config" && item.name != "init" && item.name != "adopt" && item.name != "add" && item.name != "clone" && item.name != "mv" && item.name != "relocate" && item.name != tuiAction && item.name != "menu" && item.name != "doctor" && item.name != "root" && item.name != "skill" && item.name != "logs" && item.name != linksAction {
 			if item.name == "run" {
 				sub.ValidArgsFunction = completeRunArgs
 			} else {
@@ -1115,6 +1138,7 @@ func NewCommand() *cobra.Command {
 			sub.Flags().StringVar(&rf.Since, "since", "", "include only repositories with commits since duration/date (e.g. 30d, 2w, 2026-11-16)")
 			sub.Flags().BoolVar(&rf.Dirty, "dirty", false, "include only repositories with unstaged, untracked, staged, or conflicted changes")
 			sub.Flags().BoolVar(&rf.Clean, "clean", false, "include only clean repositories")
+			sub.Flags().BoolVar(&rf.Missing, "missing", false, "include only uncloned/missing repositories")
 			sub.Flags().BoolVar(&rf.Staged, "staged", false, "include only repositories with staged changes")
 			sub.Flags().BoolVar(&rf.Ahead, "ahead", false, "include only repositories ahead of upstream")
 			branchHelp := "include only repositories whose branch matches pattern (exact or glob)"
@@ -1140,6 +1164,11 @@ func NewCommand() *cobra.Command {
 		}
 		if item.name == "status" {
 			sub.Flags().StringVar(&sortOrder, "sort", ui.SortPriority, "sort repositories: priority (conflicts/dirty/ahead first) or path")
+		}
+		if item.name == tuiAction {
+			sub.Flags().String("theme", "", "color theme: auto, light, dark, mono")
+			sub.Flags().BoolVar(&noFetch, "no-fetch", false, "skip automatic remote and version checks in the menu")
+			sub.Flags().BoolVar(&showAll, "all", false, "include lazy and deferred explicit-scan repositories")
 		}
 		if item.name == "menu" {
 			sub.Flags().String("style", "", "menu style: dashboard, compact, plain")

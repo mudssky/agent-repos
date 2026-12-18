@@ -1,0 +1,227 @@
+package ui
+
+import (
+	"context"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/mudssky/agent-repos/internal/config"
+	"github.com/mudssky/agent-repos/internal/gitx"
+	"github.com/mudssky/agent-repos/internal/manifest"
+	"github.com/mudssky/agent-repos/internal/workspace"
+)
+
+const (
+	previewDebounceInterval = 90 * time.Millisecond
+	previewCommitLimit      = 8
+	previewFileLimit        = 20
+	previewTimeout          = 4 * time.Second
+)
+
+type repoPreviewData struct {
+	Path     string
+	Head     string
+	Files    []string
+	Commits  []string
+	Scripts  []string
+	LoadedAt time.Time
+	Err      string
+}
+
+type previewDebounceMsg struct {
+	seq  int
+	path string
+}
+
+type previewLoadedMsg struct {
+	seq  int
+	data repoPreviewData
+}
+
+type gitToolDoneMsg struct {
+	path string
+	err  error
+}
+
+type repoRescanMsg struct {
+	path string
+	repo workspace.Repository
+	err  error
+}
+
+type repoSyncMsg struct {
+	path   string
+	report workspace.ExecutionReport
+	err    error
+}
+
+type workspaceSyncMsg struct {
+	report workspace.ExecutionReport
+	err    error
+}
+
+type repoInitMsg struct {
+	path string
+	err  error
+}
+
+// schedulePreview schedules a debounced asynchronous preview fetch for the selected repository.
+func (m *Dashboard) schedulePreview(r *workspace.Repository) tea.Cmd {
+	if r == nil || r.Dir == "" || r.Missing || r.IsLazyUncloned() {
+		return nil
+	}
+	if m.previewCache != nil {
+		if cached, ok := m.previewCache[r.Path]; ok && cached.Head == r.Head && !cached.LoadedAt.IsZero() {
+			return nil
+		}
+	}
+	m.previewSeq++
+	seq := m.previewSeq
+	repoPath := r.Path
+	return tea.Tick(previewDebounceInterval, func(time.Time) tea.Msg {
+		return previewDebounceMsg{seq: seq, path: repoPath}
+	})
+}
+
+func loadRepoPreviewCmd(seq int, r workspace.Repository) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), previewTimeout)
+		defer cancel()
+		data := fetchRepoPreviewData(ctx, r)
+		return previewLoadedMsg{seq: seq, data: data}
+	}
+}
+
+func fetchRepoPreviewData(ctx context.Context, r workspace.Repository) repoPreviewData {
+	data := repoPreviewData{
+		Path:     r.Path,
+		Head:     r.Head,
+		LoadedAt: time.Now(),
+	}
+	if r.Dir == "" || r.Missing {
+		return data
+	}
+	if raw, err := gitx.GitReadContext(ctx, r.Dir, "status", "--porcelain=v1", "-z"); err == nil && raw != "" {
+		data.Files = parsePreviewStatusFiles(raw, previewFileLimit)
+	}
+	if logOut, err := gitx.GitReadContext(ctx, r.Dir, "log", "-n", strconv.Itoa(previewCommitLimit), "--oneline"); err == nil && strings.TrimSpace(logOut) != "" {
+		for line := range strings.SplitSeq(strings.TrimSpace(logOut), "\n") {
+			if trimmed := strings.TrimSpace(line); trimmed != "" {
+				data.Commits = append(data.Commits, trimmed)
+			}
+		}
+	}
+	if scripts, err := manifest.EffectiveScripts(r.Dir); err == nil && len(scripts) > 0 {
+		names := make([]string, 0, len(scripts))
+		for k := range scripts {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		data.Scripts = names
+	}
+	return data
+}
+
+func parsePreviewStatusFiles(raw string, limit int) []string {
+	entries := strings.Split(raw, "\x00")
+	var files []string
+	for i := 0; i < len(entries); i++ {
+		e := entries[i]
+		if len(e) < 4 {
+			continue
+		}
+		xy, file := e[:2], e[3:]
+		if xy[0] == 'R' || xy[0] == 'C' || xy[1] == 'R' || xy[1] == 'C' {
+			i++
+		}
+		files = append(files, fmt.Sprintf("%s %s", xy, file))
+		if limit > 0 && len(files) >= limit {
+			break
+		}
+	}
+	return files
+}
+
+// buildGitToolCommand builds an exec.Cmd for launching an external Git TUI (default lazygit)
+// against dir, returning an error if the configured binary is not found in PATH.
+func buildGitToolCommand(toolArgs []string, dir string) (*exec.Cmd, string, error) {
+	if len(toolArgs) == 0 {
+		toolArgs = []string{config.DefaultTUIGitTool}
+	}
+	bin := toolArgs[0]
+	resolved, err := exec.LookPath(bin)
+	if err != nil {
+		return nil, bin, fmt.Errorf("%s not found in PATH (configure tui.gitTool in %s)", bin, config.LocalName)
+	}
+	args := append([]string(nil), toolArgs[1:]...)
+	base := strings.ToLower(strings.TrimSuffix(filepath.Base(bin), ".exe"))
+	switch base {
+	case "lazygit":
+		args = append(args, "-p", dir)
+	case "gitui":
+		args = append(args, "-d", dir)
+	}
+	cmd := exec.CommandContext(context.Background(), resolved, args...)
+	cmd.Dir = dir
+	return cmd, base, nil
+}
+
+func rescanSingleRepoCmd(r workspace.Repository, timeout time.Duration) tea.Cmd {
+	return func() tea.Msg {
+		ctx := context.Background()
+		var cancel context.CancelFunc
+		if timeout > 0 {
+			ctx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
+		updated := r
+		updated.Missing = !gitx.Exists(filepath.Join(r.Dir, ".git"))
+		updated.ScanDeferred = false
+		updated.ScanCached = false
+		if updated.Missing {
+			return repoRescanMsg{path: r.Path, repo: updated}
+		}
+		err := updated.InspectContext(ctx)
+		return repoRescanMsg{path: r.Path, repo: updated, err: err}
+	}
+}
+
+func syncSingleRepoCmd(r workspace.Repository) tea.Cmd {
+	return func() tea.Msg {
+		ctx := context.Background()
+		rep, err := workspace.SyncSkipBlockedWithOptions(ctx, []workspace.Repository{r}, workspace.SyncSkipBlockedOptions{
+			AllRepos: []workspace.Repository{r},
+		})
+		return repoSyncMsg{path: r.Path, report: rep, err: err}
+	}
+}
+
+func syncWorkspaceSkipBlockedCmd(allRepos []workspace.Repository) tea.Cmd {
+	return func() tea.Msg {
+		ctx := context.Background()
+		opRepos := workspace.FilterOperationalRepos(allRepos)
+		rep, err := workspace.SyncSkipBlockedWithOptions(ctx, opRepos, workspace.SyncSkipBlockedOptions{
+			AllRepos: allRepos,
+		})
+		return workspaceSyncMsg{report: rep, err: err}
+	}
+}
+
+func initSingleRepoCmd(root string, r workspace.Repository) tea.Cmd {
+	return func() tea.Msg {
+		child := manifest.Child{
+			Path:   r.Path,
+			URL:    r.EffectiveURL(),
+			Branch: r.Target,
+		}
+		err := workspace.Initialize(root, child)
+		return repoInitMsg{path: r.Path, err: err}
+	}
+}
