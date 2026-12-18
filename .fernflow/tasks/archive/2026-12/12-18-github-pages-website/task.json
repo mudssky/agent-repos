@@ -1,0 +1,31 @@
+{
+  "id": "github-pages-website",
+  "name": "github-pages-website",
+  "title": "搭建 agent-repos 中英双语 GitHub Pages 官网与在线演示页",
+  "description": "为 agent-repos 搭建中英双语 GitHub Pages 官网（自动部署），包含核心能力展示、一键复制安装命令、脱敏 TUI 交互 GIF 演示、中英双语介绍视频（PV-008）在线播放器（含 WebVTT 字幕与语言切换）以及文档/Release 导航入口。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-18",
+  "completedAt": "2026-12-18",
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": "b16c48b",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    ".github/workflows/",
+    "website/",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "notes": "参考 sitehub GitHub Pages 双语在线播放页实践；可先搭建官网骨架与 GIF 展示，待 PV-008 成片输出后接入双语视频流与 WebVTT 字幕。",
+  "meta": {}
+}
