@@ -351,7 +351,7 @@ func (m *Dashboard) buildRepoActionModalState(width int, th tuiTheme) repoAction
 		state.batch = batch
 		state.items = m.buildBatchActionMenu(batch)
 		state.title = l.Tf("dashboard.batch.title", len(batch))
-		subtitle = l.Tf("dashboard.batch.subtitle", len(batch))
+		subtitle = l.T("dashboard.batch.subtitle")
 	} else {
 		r, ok := m.selectedRepo()
 		if !ok {
