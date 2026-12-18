@@ -87,7 +87,7 @@ agent-repos add github.com/acme/beacon-api apps/beacon-api --tag app,go --desc "
 # Clone a read-only third-party reference repo into reference/<host>/<owner>/<repo>
 agent-repos clone --ref https://github.com/org/framework
 
-# Clone a personal fork into forks/<host>/<owner>/<repo>
+# Clone a personal fork into forks/<repo>
 agent-repos clone --fork https://github.com/you/framework
 ```
 

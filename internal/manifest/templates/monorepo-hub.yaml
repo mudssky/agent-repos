@@ -9,14 +9,17 @@ defaults:
 remotes: {}
 
 lazy:
-  - "archive/*"
+  - "archive/**"
+
+scanExplicit:
+  - "archive/**"
 
 repos: {}
 
 groups:
   services: ["services/*"]
   packages: ["packages/*"]
-  archive: ["archive/*"]
+  archive: ["archive"]
 
 scripts:
   test:

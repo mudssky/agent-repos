@@ -29,7 +29,20 @@ func TestInitTemplatesAndGitInit(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	for _, want := range []string{"version: 1", "remotes:", "lazy:", "archive/*", "sync-active:"} {
+	for _, want := range []string{
+		"version: 1",
+		"remotes:",
+		"lazy:",
+		"scanExplicit:",
+		"archive/**",
+		"reference/**",
+		"discover:",
+		"reference/*/*/*",
+		"forks/*",
+		"linkTemplates:",
+		"kind: dir",
+		"sync-active:",
+	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("workspace template missing %q:\n%s", want, text)
 		}

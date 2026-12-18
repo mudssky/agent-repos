@@ -1,25 +1,53 @@
 version: 1
 desc: Multi-repo workspace manifest
-# Local-only preferences and external cross-directory links belong in untracked agent-repos.local.yaml.
+# Local-only preferences, per-machine linkOverrides, and cross-directory links belong in untracked agent-repos.local.yaml.
 # Search note: child repos are anchored in .gitignore so root `rg`/`fd` won't scan every repo by accident.
 # Use `agent-repos search` or pass an exact repo path (`rg <pat> apps/foo`). To allow root `rg`/`fd`
 # to traverse specific child repos while still honoring each repo's own .gitignore, add `!/<path>/` in `.ignore`.
 defaults:
-  remote: gitea
+  remote: github
   branch: main
 
 remotes:
-  gitea: ssh://git@git.internal:32222/owner
   github: https://github.com/owner
+  # gitlab: git@gitlab.example.com:group
+  # gitea: ssh://git@git.example.com:22/owner
 
 lazy:
-  - "archive/*"
+  - "archive/**"
+  - "reference/**"
 
-# Optional pnpm-workspace-style glob patterns to auto-discover existing local Git repos without listing each one:
-# discover:
-#   - "labs/*"
+scanExplicit:
+  - "archive/**"
+  - "reference/**"
+
+# Auto-discover read-only third-party reference repos (`clone --ref`) and personal forks (`clone --fork`):
+discover:
+  - "reference/*/*/*"
+  - "forks/*"
+
+# Optional workspace-wide lefthook policies (apply with `agent-repos hooks install`; preserves repo-owned Husky/.githooks):
+# hookPolicies:
+#   - name: staged-secrets
+#     match:
+#       all: true
+#     lefthook: .hooks/staged-secrets.lefthook.yml
 
 repos: {}
+
+# Optional host-local runtime mounts (activate per machine with `agent-repos links apply`; ignored via .git/info/exclude):
+# linkTemplates:
+#   live/dot_agents:
+#     kind: dir
+#     path:
+#       default: "~/.agents"
+#     desc: Shared non-Git global Agent skills directory
+#     tags: [runtime, agent, skills]
+#   live/agent-config/claude-config:
+#     path:
+#       default: "~/.claude"
+#     desc: Host-local Claude Code configuration repo
+#     tags: [runtime, agent]
 
 groups:
   apps: ["apps/*"]
@@ -27,12 +55,15 @@ groups:
   libs: ["libs/*"]
   infra: ["infra/*"]
   labs: ["labs/*"]
-  archive: ["archive/*"]
+  forks: ["forks"]
+  reference: ["reference"]
+  archive: ["archive"]
+  # runtime: ["live/dot_agents", "live/agent-config/*"]
 
 scripts:
   sync-active:
     desc: Fast-forward active repositories updated in the last 30 days
-    cmd: "agent-repos sync --behind --since 30d '!@archive'"
+    cmd: "agent-repos sync --behind --since 30d '!@archive' '!@reference'"
   check:
     desc: Run read-only workspace diagnostics
     cmd: ["agent-repos", "doctor"]

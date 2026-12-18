@@ -87,7 +87,7 @@ agent-repos add github.com/acme/beacon-api apps/beacon-api --tag app,go --desc "
 # 将第三方只读参考仓规范克隆到 reference/<host>/<owner>/<repo>
 agent-repos clone --ref https://github.com/org/framework
 
-# 将个人 Fork 克隆到 forks/<host>/<owner>/<repo>
+# 将个人 Fork 克隆到 forks/<repo>
 agent-repos clone --fork https://github.com/you/framework
 ```
 
