@@ -1,0 +1,30 @@
+{
+  "id": "bilingual-intro-video",
+  "name": "bilingual-intro-video",
+  "title": "基于 apps/media-kit 制作 agent-repos 中英双语产品介绍视频（PV-008）",
+  "description": "在 apps/media-kit 管线中立项 PV-008，为 agent-repos 制作中文版与英文版两支产品介绍视频：分别撰写双语口播脚本与分镜、合成独立中英文配音与配乐、结合脱敏 TUI/CLI 实机录屏完成 Remotion 渲染与 -16 LUFS 响度母带，输出双语 720p MP4 及 .srt/WebVTT 字幕。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-18",
+  "completedAt": "2026-12-18",
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "f1d3e40",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "/home/mudssky/projects/dev-workspace/apps/media-kit/WORKS.md",
+    "/home/mudssky/projects/dev-workspace/apps/media-kit/apps/video/src/Root.tsx",
+    "docs/assets/"
+  ],
+  "notes": "复用 PV-001 V5（sitehub）双语成片工作流；前置依赖 12-18-tui-demo-gif-and-readme-refresh 的脱敏演示工作区与录屏素材。",
+  "meta": {}
+}
