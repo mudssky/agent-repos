@@ -37,33 +37,52 @@ var TUIKeyActionNames = []string{
 	"openAllFolds",
 	"closeAllFolds",
 	"switchPane",
+	"toggleSelect",
+	"selectGroup",
 	"search",
+	"liveGrep",
 	"toggleDirty",
 	"toggleMissing",
 	"openGitTool",
 	"openActions",
+	"runScript",
+	"runScriptAll",
 	"syncRepo",
 	"syncAll",
 	"initRepo",
 	"rescanRepo",
+	"rescanAll",
+	"fetchRepo",
 	"fetchAll",
+	"cancelTask",
 	"help",
 	"back",
 	"quit",
 }
 
-// TUIConfig holds machine-local / user-global TUI preferences (git tool command, initial view, and custom key overrides).
+// TUIConfig holds machine-local / user-global TUI preferences (git tool command, initial view, mouse toggle, and custom key overrides).
 type TUIConfig struct {
 	GitTool   []string            `json:"gitTool,omitempty"`
 	StartView string              `json:"startView,omitempty"`
+	Mouse     *bool               `json:"mouse,omitempty"`
 	Keys      map[string][]string `json:"keys,omitempty"`
+}
+
+// MouseEnabled reports whether TUI mouse support is enabled (defaults to true).
+func (c TUIConfig) MouseEnabled() bool {
+	if c.Mouse == nil {
+		return true
+	}
+	return *c.Mouse
 }
 
 // DefaultTUIConfig returns the default TUI settings before applying global or workspace-local overrides.
 func DefaultTUIConfig() TUIConfig {
+	enabled := true
 	return TUIConfig{
 		GitTool:   []string{DefaultTUIGitTool},
 		StartView: TUIStartDashboard,
+		Mouse:     &enabled,
 		Keys:      map[string][]string{},
 	}
 }
@@ -119,6 +138,10 @@ func mergeTUIConfig(dst *TUIConfig, src TUIConfig) {
 	if src.StartView != "" {
 		dst.StartView = src.StartView
 	}
+	if src.Mouse != nil {
+		v := *src.Mouse
+		dst.Mouse = &v
+	}
 	if dst.Keys == nil {
 		dst.Keys = map[string][]string{}
 	}
@@ -155,6 +178,12 @@ func parseTUINode(file string, node *yaml.Node) (TUIConfig, error) {
 				return out, err
 			}
 			out.StartView = sv
+		case "mouse":
+			mv, err := parseTUIMouseNode(file, v)
+			if err != nil {
+				return out, err
+			}
+			out.Mouse = mv
 		case "keys":
 			keys, err := parseTUIKeysNode(file, v)
 			if err != nil {
@@ -221,6 +250,17 @@ func parseTUIStartViewNode(file string, node *yaml.Node) (string, error) {
 		return "", fmt.Errorf("%s: invalid tui.startView %q (expected %q or %q)", file, node.Value, TUIStartDashboard, TUIStartBrowser)
 	}
 	return v, nil
+}
+
+func parseTUIMouseNode(file string, node *yaml.Node) (*bool, error) {
+	if node.Kind == yaml.ScalarNode && node.Tag == yamlTagNull {
+		return nil, nil
+	}
+	if node.Kind != yaml.ScalarNode || node.Tag != "!!bool" {
+		return nil, fmt.Errorf("%s: tui.mouse must be a boolean (true or false)", file)
+	}
+	v := strings.EqualFold(strings.TrimSpace(node.Value), "true")
+	return &v, nil
 }
 
 func parseTUIKeysNode(file string, node *yaml.Node) (map[string][]string, error) {

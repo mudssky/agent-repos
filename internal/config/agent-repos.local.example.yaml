@@ -33,13 +33,23 @@ syncPrompt:
 # tui:
 #   gitTool: lazygit # external Git TUI launched by 'g' (e.g. lazygit, gitui, or ["lazygit", "-ucd", "..."])
 #   startView: dashboard # dashboard (default) or browser (open two-pane control tower directly)
+#   mouse: true # enable mouse clicks and wheel scrolling in TUI (set false to keep terminal native text drag-select)
 #   keys: # override only the actions you want to customize (Neovim/LazyVim defaults apply otherwise)
 #     expand: ["l", "right"]
 #     collapse: ["h", "left"]
-#     toggleFold: ["enter", "space", "za"]
+#     toggleFold: ["enter", "za"]
+#     toggleSelect: ["space"]
+#     selectGroup: ["V"]
+#     runScript: ["x"]
+#     runScriptAll: ["X"]
+#     liveGrep: ["ctrl+f"]
 #     openGitTool: ["g"]
 #     syncRepo: ["s"]
 #     syncAll: ["S"]
+#     rescanRepo: ["r"]
+#     rescanAll: ["R"]
+#     fetchRepo: ["f"]
+#     fetchAll: ["F"]
 #     initRepo: ["i"]
 #     help: ["?"]
 # view:

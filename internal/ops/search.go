@@ -16,6 +16,8 @@ import (
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
+const searchStatusCanceled = "canceled"
+
 // SearchOptions configures concurrent multi-repo ripgrep execution.
 type SearchOptions struct {
 	Args        []string
@@ -24,6 +26,7 @@ type SearchOptions struct {
 	Timeout     time.Duration
 	FilesOnly   bool
 	IgnoreCase  bool
+	OnResult    func(SearchResult) // Optional thread-safe callback invoked as each repository finishes searching
 }
 
 // SearchResult records the ripgrep outcome for one repository.
@@ -147,16 +150,22 @@ func RunSearchInRepos(parentCtx context.Context, repos []workspace.Repository, o
 
 	startedAt := time.Now()
 	env := gitx.CleanGitEnv()
+	emit := func(res SearchResult) SearchResult {
+		if opts.OnResult != nil {
+			opts.OnResult(res)
+		}
+		return res
+	}
 	results, _ := gitx.RunBounded(parentCtx, len(repos), limit, func(workerCtx context.Context, idx int) (SearchResult, error) {
 		r := repos[idx]
 		if r.IsLazyUncloned() {
-			return SearchResult{Path: r.Path, Status: "skipped", Error: "lazy (not cloned)"}, nil
+			return emit(SearchResult{Path: r.Path, Status: hookStatusSkipped, Error: "lazy (not cloned)"}), nil
 		}
 		if r.Missing {
-			return SearchResult{Path: r.Path, Status: "skipped", Error: "missing checkout"}, nil
+			return emit(SearchResult{Path: r.Path, Status: hookStatusSkipped, Error: hookReasonMissing}), nil
 		}
 		if workerCtx.Err() != nil {
-			return SearchResult{Path: r.Path, Status: "canceled", ExitCode: -1, Error: workerCtx.Err().Error()}, nil
+			return emit(SearchResult{Path: r.Path, Status: searchStatusCanceled, ExitCode: -1, Error: workerCtx.Err().Error()}), nil
 		}
 
 		repoCtx := workerCtx
@@ -194,7 +203,7 @@ func RunSearchInRepos(parentCtx context.Context, repos []workspace.Repository, o
 			if trimmed := strings.TrimSuffix(outStr, "\n"); trimmed != "" {
 				res.MatchLines = strings.Count(trimmed, "\n") + 1
 			}
-			return res, nil
+			return emit(res), nil
 		}
 		switch {
 		case errors.Is(repoCtx.Err(), context.DeadlineExceeded):
@@ -202,15 +211,15 @@ func RunSearchInRepos(parentCtx context.Context, repos []workspace.Repository, o
 			res.ExitCode = -1
 			res.Error = fmt.Sprintf("search timed out after %s", opts.Timeout)
 		case errors.Is(workerCtx.Err(), context.Canceled):
-			res.Status = "canceled"
+			res.Status = searchStatusCanceled
 			res.ExitCode = -1
-			res.Error = "canceled"
+			res.Error = searchStatusCanceled
 		default:
 			var exitErr *exec.ExitError
 			if errors.As(runErr, &exitErr) && exitErr.ExitCode() == 1 {
 				res.Status = "no_match"
 				res.ExitCode = 1
-				return res, nil
+				return emit(res), nil
 			}
 			res.Status = "failed"
 			if errors.As(runErr, &exitErr) {
@@ -220,7 +229,7 @@ func RunSearchInRepos(parentCtx context.Context, repos []workspace.Repository, o
 			}
 			res.Error = runErr.Error()
 		}
-		return res, nil
+		return emit(res), nil
 	})
 
 	if results == nil {
@@ -238,13 +247,13 @@ func RunSearchInRepos(parentCtx context.Context, repos []workspace.Repository, o
 			rep.Matched++
 		case "no_match":
 			rep.NoMatch++
-		case "skipped":
+		case hookStatusSkipped:
 			rep.Skipped++
 		case "failed":
 			rep.Failed++
 		case "timed_out":
 			rep.TimedOut++
-		case "canceled":
+		case searchStatusCanceled:
 			rep.Canceled++
 		}
 	}

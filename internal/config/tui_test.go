@@ -79,4 +79,36 @@ func TestLoadTUIConfigRejectsUnknownActionAndInvalidStartView(t *testing.T) {
 	if _, err := LoadTUIConfig(""); err == nil || !strings.Contains(err.Error(), "unknown tui.keys action") {
 		t.Fatalf("expected unknown action error, got %v", err)
 	}
+
+	if err := os.WriteFile(globalFile, []byte("tui:\n  mouse: \"yes\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadTUIConfig(""); err == nil || !strings.Contains(err.Error(), "tui.mouse") {
+		t.Fatalf("expected invalid tui.mouse error, got %v", err)
+	}
+}
+
+func TestLoadTUIConfigMouseDefaultAndOverride(t *testing.T) {
+	dir := t.TempDir()
+	globalFile := filepath.Join(dir, "global.yaml")
+	t.Setenv("AGENT_REPOS_CONFIG", globalFile)
+
+	cfg, err := LoadTUIConfig("")
+	if err != nil {
+		t.Fatalf("LoadTUIConfig default failed: %v", err)
+	}
+	if !cfg.MouseEnabled() {
+		t.Fatal("expected tui.mouse to default to true")
+	}
+
+	if err := os.WriteFile(globalFile, []byte("tui:\n  mouse: false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = LoadTUIConfig("")
+	if err != nil {
+		t.Fatalf("LoadTUIConfig false failed: %v", err)
+	}
+	if cfg.MouseEnabled() {
+		t.Fatal("expected tui.mouse=false to disable mouse")
+	}
 }
