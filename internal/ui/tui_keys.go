@@ -30,6 +30,7 @@ type TUIKeyMap struct {
 	ToggleDirty   key.Binding
 	ToggleMissing key.Binding
 	OpenGitTool   key.Binding
+	OpenActions   key.Binding
 	SyncRepo      key.Binding
 	SyncAll       key.Binding
 	InitRepo      key.Binding
@@ -59,6 +60,7 @@ func DefaultTUIKeyMap() TUIKeyMap {
 		ToggleDirty:   key.NewBinding(key.WithKeys("d")),
 		ToggleMissing: key.NewBinding(key.WithKeys("m")),
 		OpenGitTool:   key.NewBinding(key.WithKeys("g")),
+		OpenActions:   key.NewBinding(key.WithKeys("a")),
 		SyncRepo:      key.NewBinding(key.WithKeys("s")),
 		SyncAll:       key.NewBinding(key.WithKeys("S")),
 		InitRepo:      key.NewBinding(key.WithKeys("i")),
@@ -88,6 +90,7 @@ func (km *TUIKeyMap) bindingMap() map[string]*key.Binding {
 		"toggleDirty":   &km.ToggleDirty,
 		"toggleMissing": &km.ToggleMissing,
 		"openGitTool":   &km.OpenGitTool,
+		"openActions":   &km.OpenActions,
 		"syncRepo":      &km.SyncRepo,
 		"syncAll":       &km.SyncAll,
 		"initRepo":      &km.InitRepo,
@@ -230,30 +233,36 @@ type keyHelpEntry struct {
 
 // RenderKeyHelpOverlay renders a dynamic LazyVim which-key style help screen reflecting active custom bindings.
 func RenderKeyHelpOverlay(l i18n.Language, km TUIKeyMap, gitTool string, pal uiPalette, width int) string {
+	th := tuiTheme{enabled: pal.enabled, pal: pal}
+	return RenderKeyHelpModal("", l, km, gitTool, th, width, 28)
+}
+
+// RenderKeyHelpModal renders a centered rounded lazygit/which-key popup overlaid on dimmed baseView.
+func RenderKeyHelpModal(baseView string, l i18n.Language, km TUIKeyMap, gitTool string, th tuiTheme, termW, termH int) string {
 	if gitTool == "" {
 		gitTool = config.DefaultTUIGitTool
 	}
 	isZH := l == i18n.Language("zh-CN")
-	title := "Control Tower Keybindings (active)"
-	closeHint := "Press ? / Esc / q to close · customize via tui.keys in agent-repos.local.yaml"
+	title := "Keybindings · which-key"
+	closeHint := "? / Esc / q close · customize via tui.keys in agent-repos.local.yaml"
 	if isZH {
-		title = "控制塔快捷键速查（当前生效）"
+		title = "控制塔快捷键速查 · which-key"
 		closeHint = "按 ? / Esc / q 关闭 · 可在 agent-repos.local.yaml 的 tui.keys 中自定义"
 	}
 
 	sections := buildKeyHelpSections(isZH, km, gitTool)
-	lines := []string{
-		pal.render(pal.title, title),
-		pal.render(pal.dim, strings.Repeat("─", min(max(20, width), 76))),
-	}
-	for _, sec := range sections {
-		lines = append(lines, "", pal.render(pal.header, sec.heading))
+	lines := make([]string, 0, 24)
+	for i, sec := range sections {
+		if i > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, th.style(th.groupHeader, sec.heading))
 		for _, item := range sec.entries {
-			lines = append(lines, fmt.Sprintf("  %-18s %s", item.keys, item.desc))
+			keyCol := fmt.Sprintf("%-16s", item.keys)
+			lines = append(lines, "  "+th.style(th.keyCap, keyCol)+" "+item.desc)
 		}
 	}
-	lines = append(lines, "", pal.render(pal.dim, closeHint))
-	return strings.Join(lines, "\n")
+	return compositeCenteredModal(baseView, title, closeHint, lines, termW, termH, th)
 }
 
 type keyHelpSection struct {
@@ -288,7 +297,8 @@ func buildKeyHelpSections(isZH bool, km TUIKeyMap, gitTool string) []keyHelpSect
 					{formatBindingKeys(km.Search), "实时搜索路径、描述、标签或远端（自动展开命中组）"},
 					{formatBindingKeys(km.ToggleDirty), "仅看有改动/待处理仓库"},
 					{formatBindingKeys(km.ToggleMissing), "显示或隐藏未克隆（missing）分组"},
-					{formatBindingKeys(km.OpenGitTool), fmt.Sprintf("用外部工具（%s）打开当前仓库，退出后单仓秒刷", gitTool)},
+					{formatBindingKeys(km.OpenGitTool), fmt.Sprintf("用外部工具（%s，未装则自动降级 gitui/tig/shell）打开仓库", gitTool)},
+					{formatBindingKeys(km.OpenActions), "打开当前仓库操作菜单弹窗（同步/拉取/推送/Shell/克隆）"},
 					{formatBindingKeys(km.SyncRepo) + " · " + formatBindingKeys(km.SyncAll), "安全快进当前仓 / 全量 sync --skip-blocked"},
 					{formatBindingKeys(km.InitRepo), "按需克隆（init）当前未检出仓库"},
 					{formatBindingKeys(km.RescanRepo) + " · " + formatBindingKeys(km.FetchAll), "重扫当前仓 / 刷新全部远端跟踪分支"},
@@ -322,7 +332,8 @@ func buildKeyHelpSections(isZH bool, km TUIKeyMap, gitTool string) []keyHelpSect
 				{formatBindingKeys(km.Search), "Live search path, description, tags, or remote"},
 				{formatBindingKeys(km.ToggleDirty), "Toggle attention/dirty repositories only"},
 				{formatBindingKeys(km.ToggleMissing), "Toggle missing/uncloned repositories group"},
-				{formatBindingKeys(km.OpenGitTool), fmt.Sprintf("Open repository in %s (single-repo rescan on return)", gitTool)},
+				{formatBindingKeys(km.OpenGitTool), fmt.Sprintf("Open repo in %s (auto-falls back to gitui/tig/shell)", gitTool)},
+				{formatBindingKeys(km.OpenActions), "Open repository actions popup (sync/fetch/push/shell/init)"},
 				{formatBindingKeys(km.SyncRepo) + " · " + formatBindingKeys(km.SyncAll), "Fast-forward current repo / workspace sync --skip-blocked"},
 				{formatBindingKeys(km.InitRepo), "Initialize/clone selected missing repository"},
 				{formatBindingKeys(km.RescanRepo) + " · " + formatBindingKeys(km.FetchAll), "Rescan current repo / fetch all remotes"},
@@ -357,4 +368,88 @@ func RenderBrowserFooter(l i18n.Language, km TUIKeyMap, gitTool string) string {
 		primaryKey(km.InitRepo), primaryKey(km.Search),
 		primaryKey(km.ToggleMissing), primaryKey(km.Help), primaryKey(km.Quit),
 	)
+}
+
+type browserFooterContext struct {
+	inPreview bool
+	onGroup   bool
+	onMissing bool
+	onRuntime bool
+	onRepo    bool
+}
+
+// RenderStyledBrowserFooter builds a context-aware lazygit-style footer bar that hides
+// shortcuts inapplicable to the currently focused row or pane.
+func RenderStyledBrowserFooter(l i18n.Language, km TUIKeyMap, gitTool string, ctx browserFooterContext, th tuiTheme) string {
+	if gitTool == "" {
+		gitTool = config.DefaultTUIGitTool
+	}
+	isZH := l == i18n.Language("zh-CN")
+	lbl := func(zh, en string) string {
+		if isZH {
+			return zh
+		}
+		return en
+	}
+	type pair struct{ k, d string }
+	var items []pair
+	switch {
+	case ctx.inPreview:
+		items = append(items,
+			pair{primaryKey(km.Down) + "/" + primaryKey(km.Up), lbl("滚动预览", "scroll")},
+			pair{primaryKey(km.Collapse) + "/1", lbl("回左栏", "tree")},
+		)
+		if ctx.onRepo && !ctx.onMissing {
+			items = append(items, pair{primaryKey(km.OpenGitTool), gitTool})
+		}
+		if ctx.onRepo {
+			items = append(items, pair{primaryKey(km.OpenActions), lbl("操作", "actions")})
+		}
+	case ctx.onGroup:
+		items = append(items,
+			pair{primaryKey(km.Down) + "/" + primaryKey(km.Up), lbl("移动", "move")},
+			pair{primaryKey(km.Collapse) + "/" + primaryKey(km.Expand), lbl("折叠/展开", "fold")},
+			pair{primaryKey(km.OpenAllFolds) + "/" + primaryKey(km.CloseAllFolds), lbl("全展/全折", "all folds")},
+			pair{primaryKey(km.Search), lbl("搜索", "search")},
+			pair{primaryKey(km.SyncAll), lbl("全量同步", "sync-all")},
+		)
+	case ctx.onMissing:
+		items = append(items,
+			pair{primaryKey(km.Down) + "/" + primaryKey(km.Up), lbl("移动", "move")},
+			pair{primaryKey(km.InitRepo), lbl("克隆", "init")},
+			pair{primaryKey(km.OpenActions), lbl("操作", "actions")},
+			pair{primaryKey(km.Collapse), lbl("回父组", "parent")},
+			pair{primaryKey(km.Search), lbl("搜索", "search")},
+		)
+	case ctx.onRuntime:
+		items = append(items,
+			pair{primaryKey(km.Down) + "/" + primaryKey(km.Up), lbl("移动", "move")},
+			pair{primaryKey(km.OpenGitTool), gitTool},
+			pair{primaryKey(km.OpenActions), lbl("操作", "actions")},
+			pair{primaryKey(km.RescanRepo), lbl("重扫", "rescan")},
+			pair{"1/2", lbl("切栏", "pane")},
+			pair{primaryKey(km.Search), lbl("搜索", "search")},
+		)
+	case ctx.onRepo:
+		items = append(items,
+			pair{primaryKey(km.Down) + "/" + primaryKey(km.Up), lbl("移动", "move")},
+			pair{primaryKey(km.OpenGitTool), gitTool},
+			pair{primaryKey(km.OpenActions), lbl("操作", "actions")},
+			pair{primaryKey(km.SyncRepo), lbl("同步", "sync")},
+			pair{primaryKey(km.SyncAll), lbl("全量", "sync-all")},
+			pair{"1/2", lbl("切栏", "pane")},
+			pair{primaryKey(km.Search), lbl("搜索", "search")},
+		)
+	default:
+		items = append(items, pair{primaryKey(km.Search), lbl("搜索", "search")})
+	}
+	items = append(items,
+		pair{primaryKey(km.Help), lbl("速查", "help")},
+		pair{primaryKey(km.Quit), lbl("退出", "quit")},
+	)
+	parts := make([]string, len(items))
+	for i, it := range items {
+		parts[i] = renderKeyCapPair(it.k, it.d, th)
+	}
+	return " " + strings.Join(parts, "  ")
 }

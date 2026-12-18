@@ -69,17 +69,18 @@ func TestTUIControlTowerNeovimFoldsSearchCustomHelpAndLayouts(t *testing.T) {
 		return cmd
 	}
 
-	// 1. Tab enters two-pane control tower: Attention expanded, Clean/Missing/Deferred/Runtime folded by default.
+	// 1. Tab enters two-pane control tower: rounded panels, Attention expanded, Clean/Missing/Deferred/Runtime folded by default.
 	m.Update(tea.KeyMsg{Type: tea.KeyTab})
 	if m.Page != "repos" {
 		t.Fatalf("expected repos page, got %q", m.Page)
 	}
 	view := m.View()
-	for _, want := range []string{"│", "待处理 (1)", "干净 (1)", "未克隆 / missing (1)", "归档 / 延迟参考 (1)", "运行仓 / @runtime (1)", "父仓"} {
+	for _, want := range []string{"╭─", "[1] 仓库路径", "[2] 实时预览", "待处理 (1)", "干净 (1)", "未克隆 / missing (1)", "归档 / 延迟参考 (1)", "运行仓 / @runtime (1)", "父仓"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q in two-pane control tower:\n%s", want, view)
 		}
 	}
+	assertLinesFitWidth(t, "wide two-pane control tower", view, 112)
 	if strings.Contains(view, "apps/clean-svc") || strings.Contains(view, "apps/missing-svc") {
 		t.Fatalf("expected clean and missing groups to be folded by default:\n%s", view)
 	}
@@ -102,7 +103,7 @@ func TestTUIControlTowerNeovimFoldsSearchCustomHelpAndLayouts(t *testing.T) {
 	sendRune("z")
 	sendRune("R")
 	expandedView := m.View()
-	for _, want := range []string{"apps/clean-svc", "apps/missing-svc", "reference/github/org/big", "live/agent-config/pi-config"} {
+	for _, want := range []string{"apps/clean-svc", "apps/missing-svc", "org/big", "pi-config"} {
 		if !strings.Contains(expandedView, want) {
 			t.Fatalf("expected zR to reveal %q:\n%s", want, expandedView)
 		}
@@ -141,23 +142,81 @@ func TestTUIControlTowerNeovimFoldsSearchCustomHelpAndLayouts(t *testing.T) {
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyEsc}) // clear query
 
-	// 6. '?' opens dynamic which-key help reflecting custom gitTool ('gitui') and custom key ('o').
+	// 6. '?' opens centered rounded which-key modal reflecting custom gitTool ('gitui') and custom key ('o').
 	sendRune("?")
 	helpView := m.View()
-	for _, want := range []string{"控制塔快捷键速查", "gitui", "  o "} {
+	for _, want := range []string{"╭─", "控制塔快捷键速查", "gitui", "o "} {
 		if !strings.Contains(helpView, want) {
 			t.Fatalf("expected %q in dynamic help overlay:\n%s", want, helpView)
 		}
 	}
 	sendRune("?")
 
-	// 7. Narrow terminal gracefully degrades to stacked layout without vertical pane divider.
+	// 7. Narrow terminal gracefully degrades to stacked rounded panels without horizontal side-by-side border.
 	m.Update(tea.WindowSizeMsg{Width: 68, Height: 24})
 	narrowView := m.View()
-	if strings.Contains(narrowView, " │ ") {
-		t.Fatalf("narrow layout should stack panes instead of side-by-side:\n%s", narrowView)
+	if strings.Contains(narrowView, "│ │") {
+		t.Fatalf("narrow layout should stack panels vertically instead of side-by-side:\n%s", narrowView)
+	}
+	if !strings.Contains(narrowView, "╭─") || !strings.Contains(narrowView, "[1] 仓库路径") || !strings.Contains(narrowView, "[2] 实时预览") {
+		t.Fatalf("expected stacked rounded panels in narrow layout:\n%s", narrowView)
 	}
 	assertLinesFitWidth(t, "narrow control tower", narrowView, 68)
+}
+
+func TestTUIControlTowerAttentionNeverDisplaysClean(t *testing.T) {
+	d := setup(t)
+	root := seed(t, d, "root")
+	repos := []workspace.Repository{
+		{Path: "infra/self-hosted-compose/reference/bifrost", Kind: "submodule", Branch: "personal", Upstream: "origin/personal", PointerChanged: true, Desc: "Reference fork with snapshot pointer difference"},
+		{Path: "tools/no-upstream", Kind: "clone", Branch: "personal", Upstream: "", Desc: "No origin upstream"},
+		{Path: "tools/wrong-branch", Kind: "clone", Branch: "feat/x", Target: "main", Upstream: "origin/feat/x", Desc: "Different from target branch"},
+		{Path: "apps/timed-out", Kind: "clone", InspectStatus: workspace.InspectStatusTimedOut, InspectStep: "status", InspectDurationMs: 15000},
+	}
+
+	m := ui.Dashboard{
+		Root:          root,
+		W:             &workspace.Workspace{Repos: repos},
+		AllRepos:      repos,
+		L:             i18n.Language("zh-CN"),
+		StandaloneTUI: true,
+		Page:          "repos",
+		Prefs:         map[string]string{"ui.theme": "mono"},
+		Width:         116,
+		Height:        28,
+	}
+	// Cursor starts on Attention header; timed-out (priorityBlocked) is row 1, bifrost (prioritySync) is row 2.
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	view := m.View()
+	if !strings.Contains(view, "快照差异") {
+		t.Fatalf("expected bifrost with PointerChanged=true to display 快照差异 instead of 干净:\n%s", view)
+	}
+	if !strings.Contains(view, "⚠ 子模块提交与父仓记录的快照指针不同") {
+		t.Fatalf("expected right-pane attention callout for PointerChanged:\n%s", view)
+	}
+	if !strings.Contains(view, "无上游") {
+		t.Fatalf("expected tools/no-upstream to show 无上游 in Attention group:\n%s", view)
+	}
+	if !strings.Contains(view, "目标 main") {
+		t.Fatalf("expected tools/wrong-branch to show 目标 main in Attention group:\n%s", view)
+	}
+	// Verify none of the left-pane Attention rows show "干净" as their state label.
+	for line := range strings.SplitSeq(view, "\n") {
+		leftPane, _, _ := strings.Cut(line, "│ │")
+		if (strings.Contains(leftPane, "bifrost") || strings.Contains(leftPane, "no-upstream") || strings.Contains(leftPane, "wrong-branch") || strings.Contains(leftPane, "timed-out")) && strings.Contains(leftPane, "干净") {
+			t.Fatalf("Attention row must never display 干净: %q\nfull view:\n%s", leftPane, view)
+		}
+	}
+	// Pressing '2' focuses right preview panel, '1' returns to left tree panel.
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2")})
+	if !strings.Contains(m.View(), "● [2] 实时预览") {
+		t.Fatalf("expected '2' to focus right preview panel:\n%s", m.View())
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("1")})
+	if !strings.Contains(m.View(), "● [1] 仓库路径") {
+		t.Fatalf("expected '1' to focus left repositories panel:\n%s", m.View())
+	}
 }
 
 func TestTUIControlTowerInitMissingRepo(t *testing.T) {
@@ -259,5 +318,81 @@ func TestStandaloneTUICommandAndNonGitWorkspaceDiagnostic(t *testing.T) {
 	}
 	if _, isQuit := cmd().(tea.QuitMsg); !isQuit {
 		t.Fatalf("expected tea.QuitMsg from standalone TUI Esc, got %T", cmd())
+	}
+}
+
+func TestTUISlashSearchAfterResizeContextFooterActionModalAndOverlay(t *testing.T) {
+	d := setup(t)
+	root := seed(t, d, "root")
+	repos := []workspace.Repository{
+		{Path: "apps/demo", Dir: root, Kind: "clone", Branch: "main", Upstream: "origin/main", Ahead: 2, Desc: "Demo service"},
+		{Path: "apps/missing-one", Kind: "clone", URL: "https://example.com/a/b.git", Missing: true, Desc: "Uncloned app"},
+	}
+
+	m := ui.Dashboard{
+		Root:          root,
+		W:             &workspace.Workspace{Repos: repos},
+		AllRepos:      repos,
+		L:             i18n.Language("zh-CN"),
+		StandaloneTUI: true,
+		Page:          "repos",
+		Prefs:         map[string]string{"ui.theme": "mono"},
+	}
+
+	// 1. Reproduce real Bubble Tea startup order: WindowSizeMsg BEFORE first open/search must NOT panic on '/'.
+	m.Update(tea.WindowSizeMsg{Width: 112, Height: 28})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	for _, ch := range "demo" {
+		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{ch}})
+	}
+	searchView := m.View()
+	if !strings.Contains(searchView, "apps/demo") {
+		t.Fatalf("expected live slash search after resize to render without panic and show apps/demo:\n%s", searchView)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc}) // exit and clear search
+
+	// 2. Context-aware footer: on group header, hide 'lazygit' and 'i 克隆'.
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")}) // top group header
+	groupView := m.View()
+	groupLines := strings.Split(groupView, "\n")
+	groupFooter := groupLines[len(groupLines)-1]
+	if strings.Contains(groupFooter, "lazygit") || strings.Contains(groupFooter, "克隆") {
+		t.Fatalf("group header footer must hide repo-only shortcuts, got: %q", groupFooter)
+	}
+
+	// 3. Move to cloned ahead repo -> footer shows lazygit & actions; pressing 'a' overlays action popup on background.
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	repoView := m.View()
+	repoLines := strings.Split(repoView, "\n")
+	repoFooter := repoLines[len(repoLines)-1]
+	if !strings.Contains(repoFooter, "lazygit") || !strings.Contains(repoFooter, "操作") || strings.Contains(repoFooter, "克隆") {
+		t.Fatalf("cloned repo footer mismatch: %q", repoFooter)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	actionOverlay := m.View()
+	for _, want := range []string{"仓库操作 · apps/demo", "推送 2 个领先提交", "在子 Shell 中打开该仓库", "多仓控制塔"} {
+		if !strings.Contains(actionOverlay, want) {
+			t.Fatalf("expected %q in action modal overlaid on background:\n%s", want, actionOverlay)
+		}
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+
+	// 4. '?' help modal overlays on background (retains header '多仓控制塔' instead of blanking the screen).
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")})
+	helpOverlay := m.View()
+	if !strings.Contains(helpOverlay, "控制塔快捷键速查") || !strings.Contains(helpOverlay, "多仓控制塔") {
+		t.Fatalf("expected help modal overlaid on background view:\n%s", helpOverlay)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+
+	// 5. Move to missing repo -> footer shows '克隆' and hides 'lazygit'.
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")}) // expand missing group & focus header
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")}) // select apps/missing-one
+	missView := m.View()
+	missLines := strings.Split(missView, "\n")
+	missFooter := missLines[len(missLines)-1]
+	if !strings.Contains(missFooter, "克隆") || strings.Contains(missFooter, "lazygit") {
+		t.Fatalf("missing repo footer should show init and hide lazygit, got: %q", missFooter)
 	}
 }

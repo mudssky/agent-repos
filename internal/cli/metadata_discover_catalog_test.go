@@ -339,8 +339,11 @@ func TestDisplayDescTruncationAndTUI1RepoBrowser(t *testing.T) {
 		t.Fatalf("expected selected repo metadata in detail panel:\n%s", view)
 	}
 	// Bottom panel wraps longCJK across lines without truncating its ending.
-	flatView := strings.ReplaceAll(view, "\n", "")
-	if !strings.Contains(flatView, "不会把宽字符截断乱码并且能够在窄屏下自动折叠") {
+	var textOnly strings.Builder
+	for line := range strings.SplitSeq(view, "\n") {
+		textOnly.WriteString(strings.TrimSpace(strings.Trim(line, "│╭╮╰╯─")))
+	}
+	if !strings.Contains(textOnly.String(), "不会把宽字符截断乱码并且能够在窄屏下自动折叠") {
 		t.Fatalf("expected complete wrapped description in bottom detail panel:\n%s", view)
 	}
 

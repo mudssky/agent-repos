@@ -41,6 +41,7 @@ var TUIKeyActionNames = []string{
 	"toggleDirty",
 	"toggleMissing",
 	"openGitTool",
+	"openActions",
 	"syncRepo",
 	"syncAll",
 	"initRepo",

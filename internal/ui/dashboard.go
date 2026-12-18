@@ -54,11 +54,14 @@ type Dashboard struct {
 	RepoDirtyOnly                 bool
 	RepoExpanded                  bool
 	repoFilter                    textinput.Model
+	repoFilterReady               bool
 	filtering                     bool
 	groupCollapsed                map[string]bool
 	cleanFoldTouched              bool
 	browserPane                   int
 	browserHelp                   bool
+	browserActionOpen             bool
+	browserActionIdx              int
 	browserStatus                 string
 	pendingKey                    string
 	chordSeq                      int
@@ -90,6 +93,8 @@ const (
 	pageRepos = "repos"
 	keyEsc    = "esc"
 	keyEnter  = "enter"
+	keyUp     = "up"
+	keyDown   = "down"
 )
 
 // StartScan starts a cancellable background workspace discovery with live progress tracking.
@@ -302,7 +307,9 @@ func (m *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.Width, m.Height = v.Width, v.Height
 		m.field.Width = max(1, m.Width-5)
-		m.repoFilter.Width = max(1, m.Width-12)
+		if m.repoFilterReady {
+			m.repoFilter.Width = max(1, m.Width-12)
+		}
 	case tea.KeyMsg:
 		key := v.String()
 		if key == "ctrl+c" {
@@ -634,6 +641,15 @@ func renderDashboardRepoRows(
 }
 
 func repoBriefState(l i18n.Language, r workspace.Repository) string {
+	if r.IsScanDeferred() {
+		return l.T("common.deferred")
+	}
+	if r.HasInspectProblem() {
+		return formatInspectProblemLabel(r)
+	}
+	if r.HasLinkProblem() {
+		return "link " + r.LinkStatus
+	}
 	var parts []string
 	if r.IsLazyUncloned() {
 		parts = append(parts, l.T("common.lazy"))
@@ -659,6 +675,23 @@ func repoBriefState(l i18n.Language, r workspace.Repository) string {
 	}
 	if r.Behind > 0 {
 		parts = append(parts, fmt.Sprintf("↓%d", r.Behind))
+	}
+	if r.PointerChanged {
+		parts = append(parts, l.T("common.snapshot_differs"))
+	}
+	if len(parts) == 0 {
+		noUpstream := (r.Kind != "submodule" || r.Target != "") && r.Upstream == ""
+		wrongTarget := r.Target == "." || (r.Target != "" && r.Branch != r.Target)
+		switch {
+		case wrongTarget && r.Target != "" && r.Target != ".":
+			parts = append(parts, l.T("common.prefix_target")+r.Target)
+		case noUpstream:
+			parts = append(parts, l.T("common.no_upstream"))
+		default:
+			if reason := r.Blocker(); reason != "" {
+				parts = append(parts, l.Reason(reason))
+			}
+		}
 	}
 	if len(parts) == 0 {
 		return l.T("common.clean")

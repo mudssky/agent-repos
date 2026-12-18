@@ -80,9 +80,10 @@ func (m *Dashboard) ensureBrowserState() {
 	if m.previewCache == nil {
 		m.previewCache = map[string]repoPreviewData{}
 	}
-	if m.repoFilter.Width <= 0 {
+	if !m.repoFilterReady {
 		m.repoFilter = textinput.New()
 		m.repoFilter.Width = max(1, m.Width-12)
+		m.repoFilterReady = true
 	}
 }
 
@@ -251,6 +252,9 @@ func (m *Dashboard) repoBrowserKey(msg tea.Msg, keyStr string) tea.Cmd {
 		}
 		return nil
 	}
+	if m.browserActionOpen {
+		return m.handleRepoActionMenuKey(keyStr)
+	}
 	if m.filtering {
 		return m.handleBrowserFilterKey(msg, keyStr)
 	}
@@ -359,6 +363,14 @@ func (m *Dashboard) dispatchBrowserAction(km TUIKeyMap, seq string) (tea.Cmd, bo
 			}
 		}
 		return nil, true
+	case seq == "1":
+		m.browserPane = browserPaneTree
+		return nil, true
+	case seq == "2":
+		if m.Width >= twoPaneMinWidth {
+			m.browserPane = browserPanePreview
+		}
+		return nil, true
 	case MatchKey(seq, km.Search):
 		m.filtering = true
 		m.browserPane = browserPaneTree
@@ -443,6 +455,9 @@ func (m *Dashboard) dispatchBrowserRepoAction(km TUIKeyMap, seq string) (tea.Cmd
 	switch {
 	case MatchKey(seq, km.OpenGitTool):
 		return m.triggerOpenGitTool(), true
+	case MatchKey(seq, km.OpenActions):
+		m.openRepoActionMenu()
+		return nil, true
 	case MatchKey(seq, km.SyncRepo):
 		return m.triggerSyncSelectedRepo(), true
 	case MatchKey(seq, km.SyncAll):
@@ -757,6 +772,26 @@ func (m *Dashboard) handleBrowserAsyncMsg(msg tea.Msg) (tea.Cmd, bool) {
 			return rescanSingleRepoCmd(r, m.ScanTimeout), true
 		}
 		return nil, true
+	case repoFetchMsg:
+		if v.err != nil {
+			m.browserStatus = fmt.Sprintf("fetch %s: %v", v.path, v.err)
+		} else {
+			m.browserStatus = m.L.Tf("dashboard.browser.fetched_repo", v.path)
+		}
+		if r, ok := m.findRepoByPath(v.path); ok {
+			return rescanSingleRepoCmd(r, m.ScanTimeout), true
+		}
+		return nil, true
+	case repoPushMsg:
+		if v.err != nil {
+			m.browserStatus = fmt.Sprintf("push %s: %v", v.path, v.err)
+		} else {
+			m.browserStatus = m.L.Tf("dashboard.browser.pushed_repo", v.path)
+		}
+		if r, ok := m.findRepoByPath(v.path); ok {
+			return rescanSingleRepoCmd(r, m.ScanTimeout), true
+		}
+		return nil, true
 	default:
 		return nil, false
 	}
@@ -815,206 +850,299 @@ func browserGroupTitle(l i18n.Language, gid string, count int) string {
 	}
 }
 
-// ReposView renders the Neovim-style two-pane interactive control tower (or single-pane stacked layout on narrow terminals).
+func (m *Dashboard) tuiTheme() tuiTheme {
+	return resolveTUITheme(os.Stdout, m.appearance("theme"))
+}
+
+func (m *Dashboard) footerContextForRows(rows []browserRow) browserFooterContext {
+	ctx := browserFooterContext{
+		inPreview: m.browserPane == browserPanePreview,
+	}
+	row, ok := m.selectedBrowserRow(rows)
+	if !ok {
+		return ctx
+	}
+	if row.isGroup {
+		ctx.onGroup = true
+		return ctx
+	}
+	ctx.onRepo = true
+	if row.repo.Missing || row.repo.IsLazyUncloned() {
+		ctx.onMissing = true
+	} else if row.repo.IsExplicitOnly() {
+		ctx.onRuntime = true
+	}
+	return ctx
+}
+
+// ReposView renders the lazygit-style rounded two-pane interactive control tower
+// (gracefully degrading to stacked rounded panels on narrow terminals), with dimmed-background
+// modal overlays for help (`?`) and repository actions (`a`).
 func (m *Dashboard) ReposView() string {
 	l := m.L
-	width := max(24, m.Width-1)
-	height := max(10, m.Height)
-	pal := m.palette()
+	width := max(26, m.Width-1)
+	height := max(12, m.Height)
+	th := m.tuiTheme()
 	km := m.effectiveKeyMap()
-	if m.browserHelp {
-		return ansi.Hardwrap(RenderKeyHelpOverlay(l, km, m.gitToolDisplayName(), pal, width), width, false)
-	}
 	fit := func(s string) string { return ansi.Truncate(s, width, "…") }
 	rows := m.buildBrowserRows()
 	if m.RepoCursor >= len(rows) {
 		m.RepoCursor = max(0, len(rows)-1)
 	}
 
-	header := m.renderBrowserHeader(l, width)
-	topLines := []string{header}
+	topLines := []string{m.renderBrowserHeader(l, width, th)}
 	if m.filtering {
-		topLines = append(topLines, fit(fmt.Sprintf("%s %s", l.T("dashboard.repos.search_prompt"), m.repoFilter.View())))
+		topLines = append(topLines, fit(" "+th.style(th.searchBar, l.T("dashboard.repos.search_prompt"))+" "+m.repoFilter.View()))
 	} else if m.RepoQuery != "" {
-		topLines = append(topLines, pal.render(pal.dim, fit(l.Tf("dashboard.repos.search_active", m.RepoQuery))))
+		topLines = append(topLines, th.style(th.searchBar, fit(" "+l.Tf("dashboard.repos.search_active", m.RepoQuery))))
 	}
 	if m.browserStatus != "" {
-		topLines = append(topLines, pal.render(pal.ok, fit("  "+m.browserStatus)))
+		topLines = append(topLines, th.style(th.toastOK, fit(" ● "+m.browserStatus)))
 	}
-	footer := pal.render(pal.dim, fit(RenderBrowserFooter(l, km, m.gitToolDisplayName())))
-	bodyHeight := max(4, height-len(topLines)-1)
+	footerCtx := m.footerContextForRows(rows)
+	footer := fit(RenderStyledBrowserFooter(l, km, m.gitToolDisplayName(), footerCtx, th))
+	bodyHeight := max(6, height-len(topLines)-1)
 
 	var body string
 	if width >= twoPaneMinWidth {
-		body = m.renderTwoPaneBody(l, rows, width, bodyHeight, pal)
+		body = m.renderTwoPaneBody(l, rows, width, bodyHeight, th)
 	} else {
-		body = m.renderStackedBody(l, rows, width, bodyHeight, pal)
+		body = m.renderStackedBody(l, rows, width, bodyHeight, th)
 	}
-	return strings.Join(append(topLines, body, footer), "\n")
+	baseView := strings.Join(append(topLines, body, footer), "\n")
+	if m.browserHelp {
+		return RenderKeyHelpModal(baseView, l, km, m.gitToolDisplayName(), th, width, height)
+	}
+	if m.browserActionOpen {
+		return m.renderRepoActionModal(baseView, width, height, th)
+	}
+	return baseView
 }
 
-func (m *Dashboard) renderBrowserHeader(l i18n.Language, width int) string {
+func (m *Dashboard) renderBrowserHeader(l i18n.Language, width int, th tuiTheme) string {
 	all := m.browserSourceRepos()
 	counts := map[string]int{}
 	for _, r := range all {
 		counts[classifyBrowserGroup(r)]++
 	}
-	header := fmt.Sprintf("%s  /  %s (%d)", filepath.Base(m.Root), l.T("dashboard.repos.title"), len(all))
-	if counts[browserGroupAttention] > 0 {
-		header += fmt.Sprintf(" · !%d", counts[browserGroupAttention])
+	wsName := filepath.Base(m.Root)
+	if wsName == "" || wsName == "." {
+		wsName = "workspace"
 	}
-	if counts[browserGroupMissing] > 0 {
-		header += fmt.Sprintf(" · missing:%d", counts[browserGroupMissing])
-	}
+	left := th.style(th.appBadge, " "+wsName+" ") + " " + th.style(th.pal.title, l.T("dashboard.repos.title"))
 	if m.RepoDirtyOnly {
-		header += "  " + l.T("dashboard.repos.dirty_badge")
+		left += " " + th.style(th.attentionCall, l.T("dashboard.repos.dirty_badge"))
 	}
-	return m.accent(ansi.Truncate(header, width, "…"))
+	var pills []string
+	if n := counts[browserGroupAttention]; n > 0 {
+		pills = append(pills, th.style(th.pal.warn, fmt.Sprintf("!%d", n)))
+	}
+	if n := counts[browserGroupClean]; n > 0 {
+		pills = append(pills, th.style(th.pal.ok, fmt.Sprintf("✓%d", n)))
+	}
+	if n := counts[browserGroupMissing]; n > 0 {
+		pills = append(pills, th.style(th.pal.dim, fmt.Sprintf("missing:%d", n)))
+	}
+	if n := counts[browserGroupDeferred]; n > 0 {
+		pills = append(pills, th.style(th.pal.dim, fmt.Sprintf("deferred:%d", n)))
+	}
+	if n := counts[browserGroupRuntime]; n > 0 {
+		pills = append(pills, th.style(th.pal.sync, fmt.Sprintf("@runtime:%d", n)))
+	}
+	right := strings.Join(pills, "  ")
+	gap := width - lipgloss.Width(left) - lipgloss.Width(right)
+	if gap >= 2 && right != "" {
+		return left + strings.Repeat(" ", gap) + right
+	}
+	if right != "" {
+		return ansi.Truncate(left+"  "+right, width, "…")
+	}
+	return ansi.Truncate(left, width, "…")
 }
 
-func (m *Dashboard) renderTwoPaneBody(l i18n.Language, rows []browserRow, width, bodyHeight int, pal uiPalette) string {
-	leftW := max(30, width*44/100)
-	rightW := max(24, width-leftW-3)
-	leftLines := m.renderTreePane(l, rows, leftW, bodyHeight, pal)
-	rightLines := m.renderPreviewPane(l, rows, rightW, bodyHeight, pal)
+func (m *Dashboard) panelTitles(l i18n.Language, rows []browserRow) (leftTitle, leftMeta, rightTitle, rightMeta string) {
+	leftTitle = fmt.Sprintf("[1] %s", l.T("dashboard.panel.repos"))
+	if len(rows) > 0 {
+		leftMeta = fmt.Sprintf("%d/%d", m.RepoCursor+1, len(rows))
+	}
+	rightTitle = fmt.Sprintf("[2] %s", l.T("dashboard.panel.preview"))
+	if row, ok := m.selectedBrowserRow(rows); ok && !row.isGroup {
+		br := row.repo.Branch
+		if br == "" {
+			br = row.repo.Target
+		}
+		rightMeta = br
+	}
+	return leftTitle, leftMeta, rightTitle, rightMeta
+}
 
-	sep := pal.render(pal.dim, " │ ")
+func (m *Dashboard) renderTwoPaneBody(l i18n.Language, rows []browserRow, width, bodyHeight int, th tuiTheme) string {
+	leftW := max(34, width*45/100)
+	rightW := max(26, width-leftW-1)
+	leftTitle, leftMeta, rightTitle, rightMeta := m.panelTitles(l, rows)
+
+	leftBody := m.renderTreePaneBody(l, rows, leftW-2, bodyHeight-2, th)
+	rightBody := m.renderPreviewPaneBody(l, rows, rightW-2, bodyHeight-2, th)
+
+	leftPanel := renderTitledPanel(leftTitle, leftMeta, leftBody, leftW, bodyHeight, m.browserPane == browserPaneTree, th)
+	rightPanel := renderTitledPanel(rightTitle, rightMeta, rightBody, rightW, bodyHeight, m.browserPane == browserPanePreview, th)
+
 	combined := make([]string, bodyHeight)
 	for i := range bodyHeight {
-		lLine := ""
-		if i < len(leftLines) {
-			lLine = leftLines[i]
-		}
-		rLine := ""
-		if i < len(rightLines) {
-			rLine = rightLines[i]
-		}
-		lPad := max(0, leftW-lipgloss.Width(lLine))
-		combined[i] = lLine + strings.Repeat(" ", lPad) + sep + rLine
+		combined[i] = leftPanel[i] + " " + rightPanel[i]
 	}
 	return strings.Join(combined, "\n")
 }
 
-func (m *Dashboard) renderStackedBody(l i18n.Language, rows []browserRow, width, bodyHeight int, pal uiPalette) string {
-	treeH := max(3, bodyHeight*55/100)
-	prevH := max(2, bodyHeight-treeH-1)
-	leftLines := m.renderTreePane(l, rows, width, treeH, pal)
-	rightLines := m.renderPreviewPane(l, rows, width, prevH, pal)
-	divider := pal.render(pal.dim, strings.Repeat("─", min(width, 76)))
-	all := make([]string, 0, bodyHeight)
-	all = append(all, leftLines...)
-	all = append(all, divider)
-	all = append(all, rightLines...)
+func (m *Dashboard) renderStackedBody(l i18n.Language, rows []browserRow, width, bodyHeight int, th tuiTheme) string {
+	treeH := max(5, bodyHeight*55/100)
+	prevH := max(5, bodyHeight-treeH)
+	if treeH+prevH > bodyHeight {
+		prevH = max(3, bodyHeight-treeH)
+	}
+	leftTitle, leftMeta, rightTitle, rightMeta := m.panelTitles(l, rows)
+	leftBody := m.renderTreePaneBody(l, rows, width-2, max(1, treeH-2), th)
+	rightBody := m.renderPreviewPaneBody(l, rows, width-2, max(1, prevH-2), th)
+
+	topPanel := renderTitledPanel(leftTitle, leftMeta, leftBody, width, treeH, m.browserPane == browserPaneTree, th)
+	bottomPanel := renderTitledPanel(rightTitle, rightMeta, rightBody, width, prevH, m.browserPane == browserPanePreview, th)
+	all := make([]string, 0, len(topPanel)+len(bottomPanel))
+	all = append(all, topPanel...)
+	all = append(all, bottomPanel...)
 	return strings.Join(all, "\n")
 }
 
-func (m *Dashboard) renderTreePane(l i18n.Language, rows []browserRow, paneW, paneH int, pal uiPalette) []string {
-	fit := func(s string) string { return ansi.Truncate(s, paneW, "…") }
-	colHeader := fmt.Sprintf("  %s", ColumnHeader(l, colPath))
-	if m.browserPane == browserPaneTree {
-		colHeader = pal.render(pal.header, fit(colHeader))
-	} else {
-		colHeader = pal.render(pal.dim, fit(colHeader))
-	}
-	lines := []string{colHeader}
-	listH := max(1, paneH-1)
+func (m *Dashboard) renderTreePaneBody(l i18n.Language, rows []browserRow, innerW, innerH int, th tuiTheme) []string {
 	if len(rows) == 0 {
-		lines = append(lines, pal.render(pal.dim, fit("  "+l.T("display.no_matches"))))
-		return padLines(lines, paneH)
+		return padLines([]string{th.style(th.pal.dim, ansi.Truncate("  "+l.T("display.no_matches"), innerW, "…"))}, innerH)
 	}
 	if m.RepoCursor < m.RepoScroll {
 		m.RepoScroll = m.RepoCursor
 	}
-	if m.RepoCursor >= m.RepoScroll+listH {
-		m.RepoScroll = m.RepoCursor - listH + 1
+	if m.RepoCursor >= m.RepoScroll+innerH {
+		m.RepoScroll = m.RepoCursor - innerH + 1
 	}
-	maxScroll := max(0, len(rows)-listH)
+	maxScroll := max(0, len(rows)-innerH)
 	if m.RepoScroll > maxScroll {
 		m.RepoScroll = maxScroll
 	}
 	hasAttention := m.hasAttentionGroup()
-	end := min(len(rows), m.RepoScroll+listH)
+	end := min(len(rows), m.RepoScroll+innerH)
+	lines := make([]string, 0, innerH)
 	for i := m.RepoScroll; i < end; i++ {
-		lines = append(lines, m.renderTreeRow(l, rows[i], i == m.RepoCursor, hasAttention, paneW, pal))
+		lines = append(lines, m.renderTreeRow(l, rows[i], i == m.RepoCursor, hasAttention, innerW, th))
 	}
-	return padLines(lines, paneH)
+	return padLines(lines, innerH)
 }
 
-func (m *Dashboard) renderTreeRow(l i18n.Language, row browserRow, selected, hasAttention bool, paneW int, pal uiPalette) string {
-	fit := func(s string) string { return ansi.Truncate(s, paneW, "…") }
-	cursor := "  "
-	if selected {
-		cursor = "› "
-	}
+func (m *Dashboard) renderTreeRow(l i18n.Language, row browserRow, selected, hasAttention bool, innerW int, th tuiTheme) string {
 	if row.isGroup {
 		glyph := "▾"
 		if m.isGroupCollapsed(row.groupID, hasAttention) {
 			glyph = "▸"
 		}
-		text := fit(fmt.Sprintf("%s%s %s", cursor, glyph, browserGroupTitle(l, row.groupID, row.count)))
+		prefix := " "
 		if selected {
-			return m.accent(text)
+			prefix = "▌"
 		}
-		return pal.render(pal.header, text)
+		raw := ansi.Truncate(fmt.Sprintf("%s %s %s", prefix, glyph, browserGroupTitle(l, row.groupID, row.count)), innerW, "…")
+		pad := max(0, innerW-lipgloss.Width(raw))
+		if selected {
+			return th.style(th.groupSelected, raw+strings.Repeat(" ", pad))
+		}
+		return th.style(th.groupHeader, raw)
 	}
+
 	name := row.repo.Path
 	if name == "." {
 		name = l.T("common.root")
 	}
 	state := repoBriefState(l, row.repo)
 	stateW := lipgloss.Width(state)
-	nameMax := max(10, paneW-stateW-6)
-	nameDisp := TruncatePathDisplay(name, nameMax)
-	pad := max(1, paneW-lipgloss.Width(cursor)-2-lipgloss.Width(nameDisp)-stateW)
-	raw := cursor + "  " + nameDisp + strings.Repeat(" ", pad) + state
+	prefix := "   "
 	if selected {
-		return m.accent(fit(raw))
+		prefix = "▌  "
 	}
-	colored := cursor + "  " + pal.stylePath(row.repo, nameDisp) + strings.Repeat(" ", pad) + pal.styleStatus(row.repo, state)
-	return fit(colored)
+	// Reserve 1 space trailing margin inside rounded border so right-aligned status breathes cleanly.
+	availW := max(12, innerW-1)
+	nameMax := max(8, availW-lipgloss.Width(prefix)-stateW-2)
+	nameDisp := TruncatePathDisplay(name, nameMax)
+	gap := max(1, availW-lipgloss.Width(prefix)-lipgloss.Width(nameDisp)-stateW)
+	if selected {
+		plainRow := ansi.Truncate(prefix+nameDisp+strings.Repeat(" ", gap)+state, innerW, "…")
+		trail := max(0, innerW-lipgloss.Width(plainRow))
+		return th.style(th.selectedRow, plainRow+strings.Repeat(" ", trail))
+	}
+	colored := prefix + th.pal.stylePath(row.repo, nameDisp) + strings.Repeat(" ", gap) + th.pal.styleStatus(row.repo, state)
+	return ansi.Truncate(colored, innerW, "…")
 }
 
-func (m *Dashboard) renderPreviewPane(l i18n.Language, rows []browserRow, paneW, paneH int, pal uiPalette) []string {
-	fit := func(s string) string { return ansi.Truncate(s, paneW, "…") }
-	wrap := func(s string) string { return ansi.Hardwrap(s, paneW, false) }
+func (m *Dashboard) renderPreviewPaneBody(l i18n.Language, rows []browserRow, innerW, innerH int, th tuiTheme) []string {
+	contentW := max(10, innerW-2)
+	fit := func(s string) string { return ansi.Truncate(s, contentW, "…") }
+	wrap := func(s string) string { return ansi.Hardwrap(s, contentW, false) }
 	row, ok := m.selectedBrowserRow(rows)
 	if !ok {
-		return padLines([]string{pal.render(pal.dim, fit(l.T("display.no_matches")))}, paneH)
+		return padLines([]string{" " + th.style(th.pal.dim, fit(l.T("display.no_matches")))}, innerH)
 	}
+	var content []string
 	if row.isGroup {
-		return padLines(m.renderGroupPreview(l, row, paneW, pal), paneH)
+		content = m.renderGroupPreview(l, row, contentW, th)
+	} else {
+		content = m.buildRepoPreviewLines(l, row.repo, contentW, fit, wrap, th)
 	}
-	content := m.buildRepoPreviewLines(l, row.repo, paneW, fit, wrap, pal)
-	maxScroll := max(0, len(content)-paneH)
+	maxScroll := max(0, len(content)-innerH)
 	if m.previewScroll > maxScroll {
 		m.previewScroll = maxScroll
 	}
-	end := min(len(content), m.previewScroll+paneH)
-	return padLines(content[m.previewScroll:end], paneH)
-}
-
-func (m *Dashboard) renderGroupPreview(l i18n.Language, row browserRow, paneW int, pal uiPalette) []string {
-	fit := func(s string) string { return ansi.Truncate(s, paneW, "…") }
-	km := m.effectiveKeyMap()
-	lines := []string{
-		m.accent(fit(browserGroupTitle(l, row.groupID, row.count))),
-		pal.render(pal.dim, strings.Repeat("─", min(paneW, 48))),
-		pal.render(pal.dim, fit(l.Tf("dashboard.group.fold_hint", primaryKey(km.Expand), primaryKey(km.Collapse)))),
+	end := min(len(content), m.previewScroll+innerH)
+	out := make([]string, 0, innerH)
+	for _, ln := range content[m.previewScroll:end] {
+		out = append(out, " "+ln)
 	}
-	return lines
+	return padLines(out, innerH)
 }
 
-func (m *Dashboard) buildRepoPreviewLines(l i18n.Language, sel workspace.Repository, paneW int, fit, wrap func(string) string, pal uiPalette) []string {
+func (m *Dashboard) renderGroupPreview(l i18n.Language, row browserRow, contentW int, th tuiTheme) []string {
+	fit := func(s string) string { return ansi.Truncate(s, contentW, "…") }
+	km := m.effectiveKeyMap()
+	return []string{
+		th.style(th.pal.title, fit(browserGroupTitle(l, row.groupID, row.count))),
+		th.style(th.pal.dim, strings.Repeat("─", min(contentW, 48))),
+		th.style(th.pal.dim, fit(l.Tf("dashboard.group.fold_hint", primaryKey(km.Expand), primaryKey(km.Collapse)))),
+	}
+}
+
+func formatAttentionCallout(l i18n.Language, r workspace.Repository) string {
+	switch {
+	case r.Conflicts > 0:
+		return l.T("dashboard.attention.conflicts")
+	case r.Operation != "":
+		return l.Tf("dashboard.attention.operation", r.Operation)
+	case r.Ahead > 0 && r.Behind > 0:
+		return l.T("dashboard.attention.diverged")
+	case r.PointerChanged && r.Changes == 0 && !r.Staged && r.Ahead == 0 && r.Behind == 0:
+		return l.T("dashboard.attention.pointer_changed")
+	case r.HasInspectProblem():
+		return formatInspectProblemLabel(r)
+	case r.HasLinkProblem():
+		return "link " + r.LinkStatus
+	case (r.Kind != "submodule" || r.Target != "") && r.Upstream == "" && !r.Missing:
+		return l.T("dashboard.attention.no_upstream")
+	case r.Target != "" && r.Target != "." && r.Branch != r.Target && !r.Missing:
+		return l.Tf("dashboard.attention.wrong_branch", r.Branch, r.Target)
+	default:
+		return ""
+	}
+}
+
+func (m *Dashboard) buildRepoPreviewLines(l i18n.Language, sel workspace.Repository, contentW int, fit, wrap func(string) string, th tuiTheme) []string {
 	name := sel.Path
 	if name == "." {
 		name = l.T("common.root")
 	}
-	paneMark := ""
-	if m.browserPane == browserPanePreview {
-		paneMark = " ●"
-	}
-	title := fmt.Sprintf("%s  [%s]%s", name, sel.Kind, paneMark)
-	lines := []string{m.accent(fit(title))}
+	kindBadge := th.style(th.kindChip, " "+sel.Kind+" ")
+	lines := []string{th.style(th.pal.title, fit(name)) + "  " + kindBadge}
 
 	branchInfo := sel.Branch
 	if branchInfo == "" {
@@ -1024,59 +1152,71 @@ func (m *Dashboard) buildRepoPreviewLines(l i18n.Language, sel workspace.Reposit
 		branchInfo += " → " + sel.Upstream
 	}
 	iconMode := ResolveIconMode(m.Prefs["ui.icons"], os.Stdout, false)
-	meta := fmt.Sprintf("%s  ·  %s  ·  %s", branchInfo, FormatRemoteCell(sel, iconMode), repoBriefState(l, sel))
+	stateBadge := th.pal.styleStatus(sel, repoBriefState(l, sel))
+	meta := fmt.Sprintf("%s  ·  %s  ·  %s", branchInfo, FormatRemoteCell(sel, iconMode), stateBadge)
 	lines = append(lines, fit(meta))
 	if urlStr := sel.EffectiveURL(); urlStr != "" {
-		lines = append(lines, pal.render(pal.dim, fit("remote: "+urlStr)))
+		lines = append(lines, th.style(th.pal.dim, fit("remote: "+urlStr)))
 	}
 	if len(sel.Tags) > 0 {
-		lines = append(lines, fit("tags: "+strings.Join(sel.Tags, ", ")))
+		if !th.enabled {
+			lines = append(lines, fit("tags: "+strings.Join(sel.Tags, ", ")))
+		} else {
+			chips := make([]string, len(sel.Tags))
+			for i, tag := range sel.Tags {
+				chips[i] = th.style(th.tagChip, " "+tag+" ")
+			}
+			lines = append(lines, fit(th.style(th.pal.dim, "tags:")+" "+strings.Join(chips, " ")))
+		}
+	}
+	if callout := formatAttentionCallout(l, sel); callout != "" {
+		lines = append(lines, "", th.style(th.attentionCall, fit("⚠ "+callout)))
 	}
 	if desc := strings.TrimSpace(sel.Desc); desc != "" {
 		lines = append(lines, "")
 		lines = append(lines, strings.Split(wrap(desc), "\n")...)
 	} else {
-		lines = append(lines, pal.render(pal.dim, fit(l.T("dashboard.repos.no_desc"))))
+		lines = append(lines, th.style(th.pal.dim, fit(l.T("dashboard.repos.no_desc"))))
 	}
 
 	if sel.Missing || sel.IsLazyUncloned() {
 		km := m.effectiveKeyMap()
-		lines = append(lines, "", pal.render(pal.dim, fit(l.Tf("dashboard.browser.init_prompt", primaryKey(km.InitRepo)))))
+		lines = append(lines, "", th.style(th.pal.dim, fit(l.Tf("dashboard.browser.init_prompt", primaryKey(km.InitRepo)))))
 		return lines
 	}
-	lines = append(lines, m.buildRepoLivePreviewSections(l, sel, paneW, fit, pal)...)
+	lines = append(lines, m.buildRepoLivePreviewSections(l, sel, contentW, fit, th)...)
 	return lines
 }
 
-func (m *Dashboard) buildRepoLivePreviewSections(l i18n.Language, sel workspace.Repository, paneW int, fit func(string) string, pal uiPalette) []string {
+func (m *Dashboard) buildRepoLivePreviewSections(l i18n.Language, sel workspace.Repository, contentW int, fit func(string) string, th tuiTheme) []string {
 	var extra []string
 	cached, hasCached := m.previewCache[sel.Path]
 	if !hasCached && m.RepoExpanded && sel.Dir != "" {
-		extra = append(extra, "", pal.render(pal.dim, strings.Repeat("─", min(paneW, 48))))
+		extra = append(extra, "", th.style(th.pal.dim, strings.Repeat("─", min(contentW, 48))))
 		extra = append(extra, buildExpandedRepoDetails(l, sel, fit)...)
 		return extra
 	}
 	if !hasCached {
-		extra = append(extra, "", pal.render(pal.dim, fit(l.T("dashboard.browser.preview_loading"))))
+		extra = append(extra, "", th.style(th.pal.dim, fit(l.T("dashboard.browser.preview_loading"))))
 		return extra
 	}
-	extra = append(extra, "", pal.render(pal.dim, strings.Repeat("─", min(paneW, 48))))
+	extra = append(extra, "", th.style(th.pal.dim, strings.Repeat("─", min(contentW, 48))))
 	if len(cached.Files) > 0 {
-		extra = append(extra, pal.render(pal.header, fit(l.Tf("dashboard.browser.changed_files", len(cached.Files)))))
+		extra = append(extra, th.style(th.groupHeader, fit(l.Tf("dashboard.browser.changed_files", len(cached.Files)))))
 		for _, f := range cached.Files {
-			extra = append(extra, fit("  "+f))
+			extra = append(extra, stylePreviewFileLine(f, contentW, th))
 		}
 	} else if sel.Changes == 0 && !sel.Staged && sel.Conflicts == 0 {
-		extra = append(extra, pal.render(pal.ok, fit(l.T("dashboard.browser.clean_tree"))))
+		extra = append(extra, th.style(th.pal.ok, fit(l.T("dashboard.browser.clean_tree"))))
 	}
 	if len(cached.Commits) > 0 {
-		extra = append(extra, "", pal.render(pal.header, fit(l.T("dashboard.browser.recent_commits"))))
+		extra = append(extra, "", th.style(th.groupHeader, fit(l.T("dashboard.browser.recent_commits"))))
 		for _, c := range cached.Commits {
-			extra = append(extra, pal.render(pal.dim, fit("  "+c)))
+			extra = append(extra, stylePreviewCommitLine(c, contentW, th))
 		}
 	}
 	if len(cached.Scripts) > 0 {
-		extra = append(extra, "", fit("scripts: "+strings.Join(cached.Scripts, ", ")))
+		extra = append(extra, "", th.style(th.pal.dim, fit("scripts: "+strings.Join(cached.Scripts, ", "))))
 	}
 	return extra
 }

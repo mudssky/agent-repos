@@ -3,8 +3,10 @@ package ui
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -149,16 +151,49 @@ func parsePreviewStatusFiles(raw string, limit int) []string {
 	return files
 }
 
+type repoFetchMsg struct {
+	path string
+	err  error
+}
+
+type repoPushMsg struct {
+	path string
+	err  error
+}
+
 // buildGitToolCommand builds an exec.Cmd for launching an external Git TUI (default lazygit)
-// against dir, returning an error if the configured binary is not found in PATH.
+// against dir. When the default tool is absent from PATH, it falls back gracefully through
+// gitui -> tig -> interactive subshell ($SHELL) so pressing 'g' always works out of the box.
 func buildGitToolCommand(toolArgs []string, dir string) (*exec.Cmd, string, error) {
+	isDefault := len(toolArgs) == 0 || (len(toolArgs) == 1 && strings.TrimSpace(toolArgs[0]) == config.DefaultTUIGitTool)
 	if len(toolArgs) == 0 {
 		toolArgs = []string{config.DefaultTUIGitTool}
 	}
+	if cmd, label, ok := tryLookPathGitTool(toolArgs, dir); ok {
+		return cmd, label, nil
+	}
+	if isDefault {
+		for _, fallback := range []string{"gitui", "tig"} {
+			if cmd, label, ok := tryLookPathGitTool([]string{fallback}, dir); ok {
+				return cmd, label, nil
+			}
+		}
+		if cmd, label, err := buildRepoShellCommand(dir); err == nil {
+			return cmd, label + " (fallback)", nil
+		}
+	}
 	bin := toolArgs[0]
+	return nil, bin, fmt.Errorf("%s not found in PATH (install lazygit/gitui or configure tui.gitTool in %s)", bin, config.LocalName)
+}
+
+func tryLookPathGitTool(toolArgs []string, dir string) (*exec.Cmd, string, bool) {
+	bin := strings.TrimSpace(toolArgs[0])
+	if bin == "" {
+		return nil, "", false
+	}
 	resolved, err := exec.LookPath(bin)
 	if err != nil {
-		return nil, bin, fmt.Errorf("%s not found in PATH (configure tui.gitTool in %s)", bin, config.LocalName)
+		return nil, "", false
 	}
 	args := append([]string(nil), toolArgs[1:]...)
 	base := strings.ToLower(strings.TrimSuffix(filepath.Base(bin), ".exe"))
@@ -170,7 +205,43 @@ func buildGitToolCommand(toolArgs []string, dir string) (*exec.Cmd, string, erro
 	}
 	cmd := exec.CommandContext(context.Background(), resolved, args...)
 	cmd.Dir = dir
-	return cmd, base, nil
+	return cmd, base, true
+}
+
+func buildRepoShellCommand(dir string) (*exec.Cmd, string, error) {
+	shell := strings.TrimSpace(os.Getenv("SHELL"))
+	if shell == "" {
+		if runtime.GOOS == "windows" {
+			shell = "powershell"
+		} else {
+			shell = "sh"
+		}
+	}
+	resolved, err := exec.LookPath(shell)
+	if err != nil {
+		return nil, shell, err
+	}
+	cmd := exec.CommandContext(context.Background(), resolved) //nolint:gosec // interactive user shell resolved via LookPath
+	cmd.Dir = dir
+	return cmd, filepath.Base(resolved), nil
+}
+
+func fetchSingleRepoCmd(r workspace.Repository) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, err := gitx.GitContext(ctx, r.Dir, "fetch", "--prune", "origin")
+		return repoFetchMsg{path: r.Path, err: err}
+	}
+}
+
+func pushSingleRepoCmd(r workspace.Repository) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, err := gitx.GitContext(ctx, r.Dir, "push")
+		return repoPushMsg{path: r.Path, err: err}
+	}
 }
 
 func rescanSingleRepoCmd(r workspace.Repository, timeout time.Duration) tea.Cmd {
