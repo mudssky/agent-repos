@@ -1,0 +1,123 @@
+---
+import type { InstallMethod } from '../data/landing-i18n';
+
+interface Props {
+  methods: InstallMethod[];
+  installLabel: string;
+  aliasNote: string;
+  copyLabel: string;
+  copiedLabel: string;
+}
+
+const { methods, installLabel, aliasNote, copyLabel, copiedLabel } = Astro.props;
+const initial = methods[0];
+---
+
+<div class="ct-install-widget ct-card p-3 sm:p-4 max-w-2xl mx-auto text-left" data-install-widget>
+  <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--ct-border)]">
+    <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={installLabel}>
+      {methods.map((method, idx) => (
+        <button
+          type="button"
+          role="tab"
+          class="ct-tab-btn cursor-pointer rounded-md border border-transparent px-2.5 py-1 font-mono text-xs font-medium text-[var(--ct-text-secondary)] hover:text-[var(--ct-text-primary)]"
+          aria-selected={idx === 0 ? 'true' : 'false'}
+          data-install-tab={method.id}
+          data-cmd={method.cmd}
+          data-note={method.note}
+        >
+          {method.label}
+        </button>
+      ))}
+    </div>
+    <span class="font-mono text-[11px] text-[var(--ct-text-muted)] hidden sm:inline" data-install-note>
+      {initial.note}
+    </span>
+  </div>
+
+  <div class="mt-3 flex items-center gap-2 rounded-lg bg-[#090d18] border border-slate-700/40 px-3 py-2.5">
+    <span class="font-mono text-xs font-bold text-emerald-400 select-none shrink-0">$</span>
+    <code
+      class="font-mono text-xs sm:text-[13px] text-slate-100 overflow-x-auto whitespace-nowrap flex-1 scrollbar-none"
+      data-install-cmd
+    >
+      {initial.cmd}
+    </code>
+    <button
+      type="button"
+      class="cursor-pointer shrink-0 inline-flex items-center gap-1.5 rounded-md border border-emerald-400/35 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1.5 font-mono text-xs font-medium text-emerald-300 transition-colors"
+      data-copy-btn
+      data-copy-label={copyLabel}
+      data-copied-label={copiedLabel}
+      aria-label={copyLabel}
+    >
+      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" data-icon-copy>
+        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+      </svg>
+      <svg class="w-3.5 h-3.5 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" data-icon-check>
+        <polyline points="20 6 9 17 4 12"></polyline>
+      </svg>
+      <span data-copy-text>{copyLabel}</span>
+    </button>
+  </div>
+
+  <div class="mt-2.5 flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--ct-text-muted)]">
+    <span class="inline-flex items-center gap-1.5">
+      <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+      {aliasNote}
+    </span>
+    <span class="sm:hidden truncate" data-install-note-mobile>{initial.note}</span>
+  </div>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLElement>('[data-install-widget]').forEach((widget) => {
+    const tabs = widget.querySelectorAll<HTMLButtonElement>('[data-install-tab]');
+    const cmdEl = widget.querySelector<HTMLElement>('[data-install-cmd]');
+    const noteEl = widget.querySelector<HTMLElement>('[data-install-note]');
+    const noteMobileEl = widget.querySelector<HTMLElement>('[data-install-note-mobile]');
+    const copyBtn = widget.querySelector<HTMLButtonElement>('[data-copy-btn]');
+    const copyText = widget.querySelector<HTMLElement>('[data-copy-text]');
+    const iconCopy = widget.querySelector<SVGElement>('[data-icon-copy]');
+    const iconCheck = widget.querySelector<SVGElement>('[data-icon-check]');
+
+    let currentCmd = cmdEl?.textContent?.trim() || '';
+    let resetTimer: number | undefined;
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        tabs.forEach((t) => t.setAttribute('aria-selected', t === tab ? 'true' : 'false'));
+        currentCmd = tab.dataset.cmd || '';
+        const note = tab.dataset.note || '';
+        if (cmdEl) cmdEl.textContent = currentCmd;
+        if (noteEl) noteEl.textContent = note;
+        if (noteMobileEl) noteMobileEl.textContent = note;
+      });
+    });
+
+    copyBtn?.addEventListener('click', async () => {
+      if (!currentCmd) return;
+      try {
+        await navigator.clipboard.writeText(currentCmd);
+      } catch {
+        const range = document.createRange();
+        if (cmdEl) {
+          range.selectNodeContents(cmdEl);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+        }
+      }
+      if (copyText) copyText.textContent = copyBtn.dataset.copiedLabel || 'Copied!';
+      iconCopy?.classList.add('hidden');
+      iconCheck?.classList.remove('hidden');
+      window.clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => {
+        if (copyText) copyText.textContent = copyBtn.dataset.copyLabel || 'Copy';
+        iconCopy?.classList.remove('hidden');
+        iconCheck?.classList.add('hidden');
+      }, 1800);
+    });
+  });
+</script>

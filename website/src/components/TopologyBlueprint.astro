@@ -1,0 +1,118 @@
+---
+import type { LandingCopy } from '../data/landing-i18n';
+
+interface Props {
+  copy: LandingCopy;
+}
+
+const { copy } = Astro.props;
+
+const toneStyles: Record<string, string> = {
+  amber: 'border-amber-400/35 bg-amber-400/10 text-amber-300',
+  indigo: 'border-indigo-400/35 bg-indigo-400/10 text-indigo-300',
+  emerald: 'border-emerald-400/35 bg-emerald-400/10 text-emerald-300',
+  cyan: 'border-sky-400/35 bg-sky-400/10 text-sky-300',
+};
+---
+
+<section class="py-16 sm:py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
+  <div class="max-w-3xl mx-auto text-center mb-12">
+    <p class="font-mono text-xs tracking-[0.2em] uppercase text-[var(--ct-emerald)] mb-3">
+      {copy.topologyEyebrow}
+    </p>
+    <h2 class="text-2xl sm:text-4xl font-bold tracking-tight text-[var(--ct-text-primary)] mb-4">
+      {copy.topologyTitle}
+    </h2>
+    <p class="text-base sm:text-lg text-[var(--ct-text-secondary)] leading-relaxed">
+      {copy.topologySubtitle}
+    </p>
+  </div>
+
+  <!-- 3-Stage Blueprint Pipeline -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch relative">
+    <!-- Left: Declarative Manifests -->
+    <div class="lg:col-span-4 ct-card p-5 flex flex-col justify-between relative">
+      <div
+        class="hidden lg:flex items-center justify-center w-7 h-7 rounded-full bg-[#090d18] border border-emerald-400/50 text-emerald-300 font-mono text-xs absolute -right-4 top-1/2 -translate-y-1/2 z-20 shadow-md shadow-emerald-500/20"
+        aria-hidden="true"
+      >→</div>
+      <div>
+        <div class="flex items-center justify-between mb-4">
+          <span class="font-mono text-xs uppercase tracking-wider text-[var(--ct-cyan)]">
+            01 · {copy.topologyLeftTitle}
+          </span>
+          <span class="font-mono text-[10px] px-2 py-0.5 rounded-full border border-[var(--ct-border)] text-[var(--ct-text-muted)]">
+            YAML v1
+          </span>
+        </div>
+        <div class="space-y-3">
+          {copy.topologyLeftItems.map((item) => (
+            <div class="rounded-lg bg-[#090d18] border border-slate-800/90 p-3.5">
+              <div class="font-mono text-xs font-semibold text-emerald-300 mb-1 flex items-center gap-2">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                {item.file}
+              </div>
+              <p class="text-xs text-slate-400 m-0 leading-relaxed">{item.role}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div class="mt-4 pt-3 border-t border-[var(--ct-border)] font-mono text-[11px] text-[var(--ct-text-muted)]">
+        linkTemplates · groups · remotes · scanExplicit
+      </div>
+    </div>
+
+    <!-- Center: Control Tower Engine Core -->
+    <div class="lg:col-span-3 ct-card p-5 flex flex-col items-center justify-center text-center relative">
+      <div
+        class="hidden lg:flex items-center justify-center w-7 h-7 rounded-full bg-[#090d18] border border-sky-400/50 text-sky-300 font-mono text-xs absolute -right-4 top-1/2 -translate-y-1/2 z-20 shadow-md shadow-sky-500/20"
+        aria-hidden="true"
+      >→</div>
+      <div
+        class="pointer-events-none absolute inset-0 rounded-[inherit] opacity-30 overflow-hidden"
+        style="background: radial-gradient(circle at 50% 50%, rgba(16,185,129,0.28), transparent 68%);"
+      ></div>
+      <div class="relative z-10 flex flex-col items-center">
+        <div class="w-14 h-14 rounded-2xl bg-[#090d18] border border-emerald-400/40 flex items-center justify-center shadow-lg shadow-emerald-500/15 mb-4">
+          <svg class="w-8 h-8" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <path d="M32 10L50 20.5V43.5L32 54L14 43.5V20.5L32 10Z" stroke="#34d399" stroke-width="2.5" fill="rgba(52,211,153,0.1)"/>
+            <path d="M32 32V10M32 32L50 43.5M32 32L14 43.5" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round"/>
+            <circle cx="32" cy="32" r="5" fill="#34d399"/>
+          </svg>
+        </div>
+        <h3 class="font-mono text-base font-bold text-[var(--ct-text-primary)] mb-3">
+          {copy.topologyEngineTitle}
+        </h3>
+        <div class="flex flex-wrap justify-center gap-1.5">
+          {copy.topologyEnginePills.map((pill) => (
+            <span class="font-mono text-[11px] px-2.5 py-1 rounded-md bg-[#090d18] border border-slate-700/60 text-slate-200">
+              {pill}
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: 4 Orchestrated Workspace Zones -->
+    <div class="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+      {copy.topologyZones.map((zone) => (
+        <div class="ct-card p-4 flex flex-col justify-between">
+          <div>
+            <div class="flex items-start justify-between gap-2 mb-2">
+              <code class="font-mono text-xs font-semibold text-[var(--ct-text-primary)] break-all">
+                {zone.path}
+              </code>
+            </div>
+            <span class:list={['inline-block font-mono text-[10px] px-2 py-0.5 rounded-full border mb-2.5', toneStyles[zone.tone]]}>
+              {zone.badge}
+            </span>
+            <p class="text-xs text-[var(--ct-text-secondary)] m-0 leading-relaxed">
+              {zone.desc}
+            </p>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>

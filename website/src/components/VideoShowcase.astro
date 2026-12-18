@@ -1,0 +1,166 @@
+---
+import type { LandingCopy, LandingLang } from '../data/landing-i18n';
+import { BILINGUAL_MEDIA } from '../data/media';
+
+interface Props {
+  lang: LandingLang;
+  copy: LandingCopy;
+}
+
+const { lang, copy } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+
+const resolveAsset = (p: string) => {
+  if (!p) return '';
+  if (/^https?:\/\//.test(p)) return p;
+  return `${base}${p.replace(/^\//, '')}`;
+};
+
+const mediaEn = {
+  src: resolveAsset(BILINGUAL_MEDIA.en.src),
+  vtt: resolveAsset(BILINGUAL_MEDIA.en.vtt),
+  poster: resolveAsset(BILINGUAL_MEDIA.en.poster),
+  gif: resolveAsset(BILINGUAL_MEDIA.en.fallbackGif),
+};
+
+const mediaZh = {
+  src: resolveAsset(BILINGUAL_MEDIA.zh.src),
+  vtt: resolveAsset(BILINGUAL_MEDIA.zh.vtt),
+  poster: resolveAsset(BILINGUAL_MEDIA.zh.poster),
+  gif: resolveAsset(BILINGUAL_MEDIA.zh.fallbackGif),
+};
+
+const hasNativeVideo = Boolean(mediaEn.src || mediaZh.src);
+const initialLang: 'en' | 'zh' = lang;
+---
+
+<section id="video-tour" class="py-16 sm:py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto scroll-mt-20" data-video-theater>
+  <div class="max-w-3xl mx-auto text-center mb-10">
+    <p class="font-mono text-xs tracking-[0.2em] uppercase text-[var(--ct-emerald)] mb-3">
+      {copy.theaterEyebrow}
+    </p>
+    <h2 class="text-2xl sm:text-4xl font-bold tracking-tight text-[var(--ct-text-primary)] mb-4">
+      {copy.theaterTitle}
+    </h2>
+    <p class="text-base sm:text-lg text-[var(--ct-text-secondary)]">
+      {copy.theaterSubtitle}
+    </p>
+  </div>
+
+  <div class="ct-terminal-shell max-w-5xl mx-auto">
+    <!-- Cinema Header Bar -->
+    <div class="ct-terminal-chrome px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 font-mono text-xs">
+        <span class="w-2 h-2 rounded-full bg-emerald-400 ct-pulse"></span>
+        <span class="text-slate-300">
+          {hasNativeVideo ? copy.theaterStatusReady : copy.theaterStatusPreview}
+        </span>
+      </div>
+
+      <!-- Bilingual Stream Switcher -->
+      <div class="inline-flex items-center gap-1.5" role="tablist" aria-label="Media language">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={initialLang === 'en' ? 'true' : 'false'}
+          data-theater-lang="en"
+          class="ct-tab-btn cursor-pointer rounded-md border border-slate-700/60 bg-slate-900/70 px-2.5 py-1 font-mono text-xs text-slate-300"
+        >
+          EN · English
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={initialLang === 'zh' ? 'true' : 'false'}
+          data-theater-lang="zh"
+          class="ct-tab-btn cursor-pointer rounded-md border border-slate-700/60 bg-slate-900/70 px-2.5 py-1 font-mono text-xs text-slate-300"
+        >
+          中文 · 简体中文
+        </button>
+      </div>
+    </div>
+
+    <!-- Video or Bilingual Animated Walkthrough Viewport -->
+    <div class="bg-[#11131d] relative aspect-[16/9.5] w-full overflow-hidden">
+      {hasNativeVideo ? (
+        <>
+          <video
+            data-theater-media="en"
+            controls
+            playsinline
+            preload="metadata"
+            poster={mediaEn.poster}
+            class:list={['w-full h-full object-contain bg-black', initialLang === 'en' ? 'block' : 'hidden']}
+          >
+            {mediaEn.src && <source src={mediaEn.src} type="video/mp4" />}
+            {mediaEn.vtt && <track kind="subtitles" srclang="en" label="English" src={mediaEn.vtt} default />}
+          </video>
+          <video
+            data-theater-media="zh"
+            controls
+            playsinline
+            preload="metadata"
+            poster={mediaZh.poster}
+            class:list={['w-full h-full object-contain bg-black', initialLang === 'zh' ? 'block' : 'hidden']}
+          >
+            {mediaZh.src && <source src={mediaZh.src} type="video/mp4" />}
+            {mediaZh.vtt && <track kind="subtitles" srclang="zh-CN" label="简体中文" src={mediaZh.vtt} default />}
+          </video>
+        </>
+      ) : (
+        <>
+          <img
+            src={mediaEn.gif}
+            alt="agent-repos English Control Tower TUI walkthrough"
+            loading="lazy"
+            decoding="async"
+            data-theater-media="en"
+            class:list={['w-full h-full object-contain', initialLang === 'en' ? 'block' : 'hidden']}
+          />
+          <img
+            src={mediaZh.gif}
+            alt="agent-repos 中文多仓控制塔 TUI 交互演示"
+            loading="lazy"
+            decoding="async"
+            data-theater-media="zh"
+            class:list={['w-full h-full object-contain', initialLang === 'zh' ? 'block' : 'hidden']}
+          />
+        </>
+      )}
+    </div>
+
+    <!-- Chapter Timeline Strip -->
+    <div class="border-t border-slate-800/90 bg-[#0d111d] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      {copy.theaterChapters.map((ch) => (
+        <div class="rounded-lg bg-slate-900/75 border border-slate-800/90 p-3">
+          <div class="font-mono text-[11px] text-emerald-400 font-bold mb-1">
+            {ch.id} · {ch.title}
+          </div>
+          <p class="text-xs text-slate-400 m-0 leading-relaxed">{ch.detail}</p>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>
+
+<script>
+  document.querySelectorAll<HTMLElement>('[data-video-theater]').forEach((theater) => {
+    const langBtns = theater.querySelectorAll<HTMLButtonElement>('[data-theater-lang]');
+    const mediaEls = theater.querySelectorAll<HTMLElement>('[data-theater-media]');
+
+    langBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const chosen = btn.dataset.theaterLang;
+        langBtns.forEach((b) => b.setAttribute('aria-selected', b === btn ? 'true' : 'false'));
+        mediaEls.forEach((el) => {
+          const active = el.dataset.theaterMedia === chosen;
+          if (!active && el instanceof HTMLVideoElement) {
+            el.pause();
+          }
+          el.classList.toggle('hidden', !active);
+          el.classList.toggle('block', active);
+        });
+      });
+    });
+  });
+</script>

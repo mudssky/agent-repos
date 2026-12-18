@@ -1,6 +1,6 @@
 # agent-repos
 
-**English** | [简体中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md) · [Website & Docs](https://mudssky.github.io/agent-repos/) · [Interactive Demo](https://mudssky.github.io/agent-repos/#video-tour)
 
 A deterministic Go CLI & Neovim-style Control Tower TUI for developers and coding agents working across Git repositories: inspect workspace scope, search code across repos, preview read-only plans, and safely sync, commit, or push explicit changes.
 

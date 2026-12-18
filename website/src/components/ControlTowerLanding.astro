@@ -1,0 +1,181 @@
+---
+import { LANDING_COPY, type LandingLang } from '../data/landing-i18n';
+import { SITE_META } from '../data/media';
+import BentoCapabilities from './BentoCapabilities.astro';
+import DualModeWorkflow from './DualModeWorkflow.astro';
+import InstallTabs from './InstallTabs.astro';
+import TerminalStage from './TerminalStage.astro';
+import TopologyBlueprint from './TopologyBlueprint.astro';
+import VideoShowcase from './VideoShowcase.astro';
+
+interface Props {
+  lang: LandingLang;
+}
+
+const { lang } = Astro.props;
+const copy = LANDING_COPY[lang];
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const docsUrl = `${base}${copy.docsHref}`;
+const cliRefUrl = `${base}${copy.cliRefHref}`;
+const altLangUrl = `${base}${copy.altLangHref}`;
+---
+
+<div class="ct-landing not-content">
+  <!-- ── HERO SECTION ─────────────────────────────────────────────────────── -->
+  <section class="ct-hero-backdrop pt-7 sm:pt-10 pb-14 sm:pb-20 px-4 sm:px-6 lg:px-8">
+    <div class="relative z-10 max-w-7xl mx-auto text-center">
+      <!-- Top Telemetry Badge + Quick Language Pill -->
+      <div class="flex flex-wrap items-center justify-center gap-2.5 mb-5">
+        <a
+          href={SITE_META.releasesUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center gap-2 rounded-full border border-emerald-400/35 bg-emerald-500/10 hover:bg-emerald-500/18 px-3.5 py-1.5 font-mono text-[11px] sm:text-xs font-medium text-[var(--ct-emerald)] no-underline transition-colors"
+        >
+          <span class="w-2 h-2 rounded-full bg-emerald-400 ct-pulse"></span>
+          <span>{SITE_META.version} · {copy.badge}</span>
+        </a>
+        <a
+          href={altLangUrl}
+          data-explicit-lang={lang === 'en' ? 'zh-cn' : 'en'}
+          class="inline-flex items-center gap-1.5 rounded-full border border-[var(--ct-border)] bg-[var(--ct-surface)] hover:border-[var(--ct-border-hover)] px-3 py-1.5 font-mono text-[11px] sm:text-xs text-[var(--ct-text-secondary)] hover:text-[var(--ct-text-primary)] no-underline transition-colors"
+        >
+          <span>{copy.altLangLabel}</span>
+          <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+
+      <!-- Display Title -->
+      <h1 class="text-4xl sm:text-5xl lg:text-[3.5rem] font-bold tracking-tight leading-[1.08] max-w-4xl mx-auto text-[var(--ct-text-primary)] mb-4">
+        <span>{copy.heroTitleLead}</span>
+        <span class="ct-gradient-text">{copy.heroTitleAccent}</span>
+      </h1>
+
+      <!-- Subtitle -->
+      <p class="text-base sm:text-lg text-[var(--ct-text-secondary)] max-w-3xl mx-auto leading-relaxed mb-6">
+        {copy.heroSubtitle}
+      </p>
+
+      <!-- Action Buttons -->
+      <div class="flex flex-wrap items-center justify-center gap-3 mb-6">
+        <a
+          href={docsUrl}
+          class="inline-flex items-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm sm:text-base px-6 py-2.5 no-underline shadow-lg shadow-emerald-500/25 transition-all"
+        >
+          <span>{copy.primaryCta}</span>
+          <span aria-hidden="true">→</span>
+        </a>
+        <a
+          href="#video-tour"
+          class="inline-flex items-center gap-2 rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] hover:border-[var(--ct-border-hover)] text-[var(--ct-text-primary)] font-medium text-sm sm:text-base px-5 py-2.5 no-underline transition-all"
+        >
+          <span class="text-emerald-400">▶</span>
+          <span>{copy.secondaryCta}</span>
+        </a>
+        <a
+          href={SITE_META.repoUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center gap-2 rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] hover:border-[var(--ct-border-hover)] text-[var(--ct-text-secondary)] hover:text-[var(--ct-text-primary)] font-mono text-sm px-5 py-2.5 no-underline transition-all"
+        >
+          <span>{copy.githubCta}</span>
+          <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+
+      <!-- Interactive Install Bar -->
+      <InstallTabs
+        methods={copy.installMethods}
+        installLabel={copy.installLabel}
+        aliasNote={copy.installAliasNote}
+        copyLabel={copy.copyLabel}
+        copiedLabel={copy.copiedLabel}
+      />
+
+      <!-- Interactive Terminal Stage (3 Views + Keycap HUD) -->
+      <TerminalStage
+        lang={lang}
+        tabs={copy.stageTabs}
+        captions={copy.stageCaption}
+        keyHints={copy.keyHints}
+        keyHudHint={copy.keyHudHint}
+      />
+
+      <!-- Key Telemetry Strip -->
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 max-w-5xl mx-auto mt-8">
+        {copy.stats.map((st) => (
+          <div class="ct-card px-4 py-3.5 text-center">
+            <div class="font-mono text-lg sm:text-xl font-bold text-[var(--ct-emerald)]">{st.value}</div>
+            <div class="text-xs text-[var(--ct-text-secondary)] mt-0.5">{st.label}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- ── WORKSPACE TOPOLOGY BLUEPRINT ─────────────────────────────────────── -->
+  <TopologyBlueprint copy={copy} />
+
+  <!-- ── BENTO CAPABILITY MATRIX ──────────────────────────────────────────── -->
+  <BentoCapabilities copy={copy} />
+
+  <!-- ── HUMAN VS AGENT DUAL-MODE WORKFLOW ────────────────────────────────── -->
+  <DualModeWorkflow copy={copy} />
+
+  <!-- ── BILINGUAL VIDEO & WALKTHROUGH THEATER ────────────────────────────── -->
+  <VideoShowcase lang={lang} copy={copy} />
+
+  <!-- ── FINAL CTA HORIZON ────────────────────────────────────────────────── -->
+  <section class="py-16 sm:py-24 px-4 sm:px-6 lg:px-8 max-w-5xl mx-auto">
+    <div class="ct-card p-8 sm:p-12 text-center relative overflow-hidden">
+      <div
+        class="pointer-events-none absolute inset-0 opacity-45"
+        style="background: radial-gradient(ellipse 70% 60% at 50% 100%, rgba(16,185,129,0.22), transparent 72%);"
+      ></div>
+      <div class="relative z-10">
+        <p class="font-mono text-xs tracking-[0.2em] uppercase text-[var(--ct-emerald)] mb-3">
+          {copy.finalEyebrow}
+        </p>
+        <h2 class="text-2xl sm:text-4xl font-bold tracking-tight text-[var(--ct-text-primary)] mb-4">
+          {copy.finalTitle}
+        </h2>
+        <p class="text-base sm:text-lg text-[var(--ct-text-secondary)] max-w-2xl mx-auto mb-8">
+          {copy.finalSubtitle}
+        </p>
+        <div class="flex flex-wrap items-center justify-center gap-3">
+          <a
+            href={docsUrl}
+            class="inline-flex items-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm sm:text-base px-6 py-3 no-underline shadow-lg shadow-emerald-500/25 transition-all"
+          >
+            {copy.finalDocsBtn} →
+          </a>
+          <a
+            href={cliRefUrl}
+            class="inline-flex items-center gap-2 rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface-strong)] hover:border-[var(--ct-border-hover)] text-[var(--ct-text-primary)] font-mono text-sm px-5 py-3 no-underline transition-all"
+          >
+            {copy.finalRefBtn}
+          </a>
+          <a
+            href={SITE_META.releasesUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex items-center gap-2 rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface-strong)] hover:border-[var(--ct-border-hover)] text-[var(--ct-text-secondary)] hover:text-[var(--ct-text-primary)] font-mono text-sm px-5 py-3 no-underline transition-all"
+          >
+            {copy.finalReleaseBtn} ({SITE_META.version}) ↗
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLAnchorElement>('[data-explicit-lang]').forEach((link) => {
+    link.addEventListener('click', () => {
+      try {
+        const pref = link.dataset.explicitLang;
+        if (pref) localStorage.setItem('agent-repos-lang-pref', pref);
+      } catch {}
+    });
+  });
+</script>

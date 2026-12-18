@@ -1,0 +1,145 @@
+---
+import type { KeyHint, LandingLang } from '../data/landing-i18n';
+import { SCREENSHOTS } from '../data/media';
+
+interface Props {
+  lang: LandingLang;
+  tabs: { gif: string; grep: string; overview: string };
+  captions: { gif: string; grep: string; overview: string };
+  keyHints: KeyHint[];
+  keyHudHint: string;
+}
+
+const { lang, tabs, captions, keyHints, keyHudHint } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const shots = SCREENSHOTS[lang];
+
+const views = [
+  { id: 'gif', label: tabs.gif, src: `${base}${shots.gif}`, caption: captions.gif, alt: tabs.gif },
+  { id: 'grep', label: tabs.grep, src: `${base}${shots.grep}`, caption: captions.grep, alt: tabs.grep },
+  { id: 'overview', label: tabs.overview, src: `${base}${shots.overview}`, caption: captions.overview, alt: tabs.overview },
+];
+---
+
+<div class="relative max-w-6xl mx-auto mt-7 sm:mt-8" data-terminal-stage>
+  <!-- Ambient emerald-cyan halo -->
+  <div
+    class="pointer-events-none absolute -inset-x-6 -inset-y-4 rounded-[2rem] opacity-65 blur-3xl"
+    style="background: radial-gradient(circle at 25% 30%, rgba(52,211,153,0.22), transparent 52%), radial-gradient(circle at 78% 45%, rgba(56,189,248,0.20), transparent 55%);"
+  ></div>
+
+  <div class="ct-terminal-shell relative">
+    <!-- Terminal Chrome Bar -->
+    <div class="ct-terminal-chrome flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+      <div class="flex items-center gap-3">
+        <div class="flex items-center gap-1.5" aria-hidden="true">
+          <span class="w-3 h-3 rounded-full bg-rose-500/85"></span>
+          <span class="w-3 h-3 rounded-full bg-amber-400/85"></span>
+          <span class="w-3 h-3 rounded-full bg-emerald-400/85"></span>
+        </div>
+        <span class="font-mono text-xs text-slate-400 hidden md:inline">
+          acme-workspace — <span class="text-emerald-300">agent-repos tui</span>
+        </span>
+      </div>
+
+      <!-- Interactive Stage View Switcher -->
+      <div class="flex flex-wrap items-center gap-1.5" role="tablist">
+        {views.map((view, idx) => (
+          <button
+            type="button"
+            role="tab"
+            class="ct-tab-btn cursor-pointer rounded-md border border-slate-700/60 bg-slate-900/70 px-2.5 py-1 font-mono text-[11px] sm:text-xs text-slate-300 hover:text-white"
+            aria-selected={idx === 0 ? 'true' : 'false'}
+            data-stage-tab={view.id}
+            data-caption={view.caption}
+          >
+            {idx === 0 && <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5 align-middle"></span>}
+            {view.label}
+          </button>
+        ))}
+      </div>
+    </div>
+
+    <!-- Stage Viewport -->
+    <div class="relative bg-[#1a1b26] aspect-[1280/760] w-full overflow-hidden">
+      {views.map((view, idx) => (
+        <img
+          src={view.src}
+          alt={view.alt}
+          loading={idx === 0 ? 'eager' : 'lazy'}
+          decoding="async"
+          data-stage-panel={view.id}
+          class:list={[
+            'w-full h-full object-contain transition-opacity duration-200',
+            idx === 0 ? 'block opacity-100' : 'hidden opacity-0',
+          ]}
+        />
+      ))}
+    </div>
+
+    <!-- Interactive Keybinding HUD Strip -->
+    <div class="border-t border-slate-800/90 bg-[#0d111d] px-4 py-3">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          {keyHints.map((item, idx) => (
+            <button
+              type="button"
+              class="cursor-pointer group inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900/80 hover:border-emerald-400/50 hover:bg-emerald-500/10 px-2 py-1 transition-colors"
+              data-key-pill
+              data-detail={`${item.key} · ${item.label} — ${item.detail}`}
+              aria-pressed={idx === 0 ? 'true' : 'false'}
+            >
+              <kbd class="ct-kbd text-[11px] px-1.5 py-0.5">{item.key}</kbd>
+              <span class="font-mono text-[11px] text-slate-300 group-hover:text-emerald-200">{item.label}</span>
+            </button>
+          ))}
+        </div>
+        <p class="font-mono text-[11px] text-slate-400 lg:text-right m-0" data-stage-caption>
+          {views[0].caption}
+        </p>
+      </div>
+      <div class="mt-2 pt-2 border-t border-slate-800/70 flex items-center gap-2 font-mono text-[11px] text-emerald-300/90">
+        <span class="text-slate-500 shrink-0">&gt;</span>
+        <span data-key-detail>{keyHudHint}: {keyHints[0].key} · {keyHints[0].label} — {keyHints[0].detail}</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLElement>('[data-terminal-stage]').forEach((stage) => {
+    const tabs = stage.querySelectorAll<HTMLButtonElement>('[data-stage-tab]');
+    const panels = stage.querySelectorAll<HTMLImageElement>('[data-stage-panel]');
+    const captionEl = stage.querySelector<HTMLElement>('[data-stage-caption]');
+    const keyPills = stage.querySelectorAll<HTMLButtonElement>('[data-key-pill]');
+    const keyDetailEl = stage.querySelector<HTMLElement>('[data-key-detail]');
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const target = tab.dataset.stageTab;
+        tabs.forEach((t) => t.setAttribute('aria-selected', t === tab ? 'true' : 'false'));
+        panels.forEach((img) => {
+          const active = img.dataset.stagePanel === target;
+          img.classList.toggle('hidden', !active);
+          img.classList.toggle('block', active);
+          img.classList.toggle('opacity-100', active);
+          img.classList.toggle('opacity-0', !active);
+        });
+        if (captionEl && tab.dataset.caption) {
+          captionEl.textContent = tab.dataset.caption;
+        }
+      });
+    });
+
+    keyPills.forEach((pill) => {
+      const activate = () => {
+        keyPills.forEach((p) => p.setAttribute('aria-pressed', p === pill ? 'true' : 'false'));
+        if (keyDetailEl && pill.dataset.detail) {
+          keyDetailEl.textContent = pill.dataset.detail;
+        }
+      };
+      pill.addEventListener('mouseenter', activate);
+      pill.addEventListener('click', activate);
+    });
+  });
+</script>

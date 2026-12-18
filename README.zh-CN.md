@@ -1,6 +1,6 @@
 # agent-repos 中文指南
 
-[English](README.md) | **简体中文**
+[English](README.md) | **简体中文** · [官网与文档](https://mudssky.github.io/agent-repos/zh-cn/) · [在线演示](https://mudssky.github.io/agent-repos/zh-cn/#video-tour)
 
 面向开发者与编程 Agent 的多仓 Git 确定性控制面与 Neovim 风格多仓控制塔 TUI：统一看清跨仓状态与任务范围、跨仓流式搜代码、只读预演影响，再按显式范围安全同步、提交与推送。根仓仍然可以单独开发和提交；只使用子模块的项目可直接运行，无需新增仓库清单。
 

@@ -1,0 +1,81 @@
+---
+title: 快速开始
+description: 一分钟安装 agent-repos（附带短命令 repos），快速巡检或初始化你的多仓 Git 工作区。
+---
+
+`agent-repos` 是一个单一二进制的 Go CLI 与 TUI 工具，用于管理多仓 Git 工作区——无论是传统 Git Submodule、独立嵌套克隆、只读第三方参考仓，还是本机 AI Agent 配置目录，都能在同一套视图下安全管理。
+
+## 安装
+
+所有官方安装方式都会同时提供 **`agent-repos`** 与短命令 **`repos`**：
+
+```sh
+# Homebrew（macOS / Linux）
+brew install mudssky/tap/agent-repos
+
+# macOS / Linux 一键 SHA-256 校验安装脚本
+curl -fsSL https://raw.githubusercontent.com/mudssky/agent-repos/main/scripts/install.sh | sh
+
+# Windows PowerShell 一键校验脚本（附带 repos.cmd 短命令）
+irm https://raw.githubusercontent.com/mudssky/agent-repos/main/scripts/install.ps1 | iex
+
+# Scoop（Windows）
+scoop bucket add mudssky https://github.com/mudssky/scoop-bucket
+scoop install mudssky/agent-repos
+```
+
+你也可以直接从 [GitHub Releases](https://github.com/mudssky/agent-repos/releases/latest) 下载预编译二进制，或在源码目录运行 `go build .`。
+
+## 上手 60 秒
+
+如果工作区只使用 Git Submodule，无需新建任何清单即可直接运行：
+
+```sh
+# 1. 只读查看全工作区状态
+repos status
+
+# 2. 启动 Neovim 风格双栏控制塔 TUI
+repos tui
+
+# 3. 落盘前先只读预演安全同步
+repos sync --skip-blocked --dry-run
+```
+
+## 初始化或纳管已有仓库
+
+如果你在根仓下管理多个独立嵌套的 Git 克隆，可以初始化 `agent-repos.yaml`：
+
+```sh
+# 在当前目录生成工作区清单模板
+agent-repos init --template workspace
+
+# 或扫描目录里已有的本地 Git 仓库（先预演再纳管）
+agent-repos adopt --dry-run
+agent-repos adopt
+```
+
+## 增量添加或快捷克隆
+
+```sh
+# 克隆仓库到指定路径并自动登记到 agent-repos.yaml
+agent-repos add github.com/acme/beacon-api apps/beacon-api --tag app,go --desc "核心 API 网关"
+
+# 将第三方只读参考仓规范克隆到 reference/<host>/<owner>/<repo>
+agent-repos clone --ref https://github.com/org/framework
+
+# 将个人 Fork 克隆到 forks/<host>/<owner>/<repo>
+agent-repos clone --fork https://github.com/you/framework
+```
+
+## 界面语言与 Shell 自动补全
+
+```sh
+# 单次指定语言（auto | en | zh-CN）
+agent-repos --lang zh-CN tui
+
+# 持久化工作区默认语言
+agent-repos config set ui.language zh-CN
+
+# 安装动态 Shell 补全（bash | zsh | fish | powershell）
+agent-repos completion zsh > ~/.zsh/completions/_agent-repos
+```

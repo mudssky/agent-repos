@@ -1,0 +1,141 @@
+---
+import type { LandingCopy } from '../data/landing-i18n';
+
+interface Props {
+  copy: LandingCopy;
+}
+
+const { copy } = Astro.props;
+---
+
+<section class="py-16 sm:py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto" data-dual-mode>
+  <div class="max-w-3xl mx-auto text-center mb-10">
+    <p class="font-mono text-xs tracking-[0.2em] uppercase text-[var(--ct-indigo)] mb-3">
+      {copy.dualEyebrow}
+    </p>
+    <h2 class="text-2xl sm:text-4xl font-bold tracking-tight text-[var(--ct-text-primary)] mb-4">
+      {copy.dualTitle}
+    </h2>
+    <p class="text-base sm:text-lg text-[var(--ct-text-secondary)]">
+      {copy.dualSubtitle}
+    </p>
+  </div>
+
+  <!-- Mode Toggle Pills -->
+  <div class="flex justify-center mb-8">
+    <div class="inline-flex rounded-xl p-1 bg-[var(--ct-surface)] border border-[var(--ct-border)] gap-1" role="tablist">
+      <button
+        type="button"
+        role="tab"
+        aria-selected="true"
+        data-dual-tab="human"
+        class="ct-tab-btn cursor-pointer rounded-lg border border-transparent px-4 py-2 font-mono text-xs sm:text-sm font-medium text-[var(--ct-text-secondary)]"
+      >
+        {copy.dualHumanTab}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected="false"
+        data-dual-tab="agent"
+        class="ct-tab-btn cursor-pointer rounded-lg border border-transparent px-4 py-2 font-mono text-xs sm:text-sm font-medium text-[var(--ct-text-secondary)]"
+      >
+        {copy.dualAgentTab}
+      </button>
+    </div>
+  </div>
+
+  <!-- Human Mode Panel -->
+  <div data-dual-panel="human" class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+    <div class="lg:col-span-5 space-y-3.5 flex flex-col justify-center">
+      {copy.dualHumanSteps.map((s) => (
+        <div class="ct-card p-4">
+          <div class="flex items-center gap-2.5 mb-2">
+            <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+              {s.step}
+            </span>
+            <code class="font-mono text-xs sm:text-sm font-semibold text-[var(--ct-text-primary)]">{s.cmd}</code>
+          </div>
+          <p class="text-xs sm:text-sm text-[var(--ct-text-secondary)] m-0 leading-relaxed">{s.desc}</p>
+        </div>
+      ))}
+    </div>
+
+    <div class="lg:col-span-7 ct-terminal-shell flex flex-col">
+      <div class="ct-terminal-chrome px-4 py-2.5 flex items-center justify-between font-mono text-xs text-slate-400">
+        <span>human-session · zsh</span>
+        <span class="text-emerald-300">interactive · keyboard + mouse</span>
+      </div>
+      <pre class="m-0 p-5 font-mono text-xs sm:text-[13px] leading-relaxed text-slate-200 bg-[#0b0f19] overflow-x-auto flex-1"><code><span class="text-emerald-400">$</span> repos tui --theme dark
+<span class="text-slate-500">┌─ [1] Repositories ────────── 2/9 ─┐ ┌─ [2] Preview ──────────────────┐</span>
+<span class="text-amber-300">│ ▾ Attention (4)                   │</span> <span class="text-slate-300">│ apps/beacon-api  [clone]       │</span>
+<span class="text-white bg-emerald-500/20">│ ▸ apps/beacon-api       3 changes │</span> <span class="text-slate-300">│ main → origin/main · ◆GH       │</span>
+<span class="text-sky-300">│   apps/prism-web               ↑2 │</span> <span class="text-slate-500">│                                │</span>
+<span class="text-indigo-300">│   libs/flux-sdk                ↓1 │</span> <span class="text-amber-300">│ M  internal/auth/token.go      │</span>
+<span class="text-emerald-400">│ ▸ Clean (36)                      │</span> <span class="text-sky-300">│ ?? internal/auth/token_test.go │</span>
+<span class="text-slate-400">│ ▸ Archive / deferred (7)          │</span> <span class="text-slate-500">│                                │</span>
+<span class="text-sky-300">│ ▸ Runtime / @runtime (11)         │</span> <span class="text-emerald-300">│ scripts: lint, qa, test        │</span>
+<span class="text-slate-500">└───────────────────────────────────┘ └────────────────────────────────┘</span>
+<span class="text-slate-400">j/k move · Space select · Ctrl+f grep · x/X scripts · g lazygit · a actions</span></code></pre>
+    </div>
+  </div>
+
+  <!-- Agent Mode Panel -->
+  <div data-dual-panel="agent" class="hidden grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+    <div class="lg:col-span-5 space-y-3.5 flex flex-col justify-center">
+      {copy.dualAgentSteps.map((s) => (
+        <div class="ct-card p-4">
+          <div class="flex items-center gap-2.5 mb-2">
+            <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/30">
+              {s.step}
+            </span>
+            <code class="font-mono text-xs font-semibold text-[var(--ct-text-primary)] break-all">{s.cmd}</code>
+          </div>
+          <p class="text-xs sm:text-sm text-[var(--ct-text-secondary)] m-0 leading-relaxed">{s.desc}</p>
+        </div>
+      ))}
+    </div>
+
+    <div class="lg:col-span-7 ct-terminal-shell flex flex-col">
+      <div class="ct-terminal-chrome px-4 py-2.5 flex items-center justify-between font-mono text-xs text-slate-400">
+        <span>coding-agent · claude / codex</span>
+        <span class="text-sky-300">deterministic JSON · zero prompts</span>
+      </div>
+      <pre class="m-0 p-5 font-mono text-xs sm:text-[13px] leading-relaxed text-slate-200 bg-[#0b0f19] overflow-x-auto flex-1"><code><span class="text-emerald-400">$</span> agent-repos sync --skip-blocked --dry-run --json
+<span class="text-slate-400">&#123;</span>
+  <span class="text-sky-300">"action"</span>: <span class="text-emerald-300">"sync"</span>,
+  <span class="text-sky-300">"dryRun"</span>: <span class="text-amber-300">true</span>,
+  <span class="text-sky-300">"summary"</span>: &#123; <span class="text-sky-300">"updated"</span>: <span class="text-emerald-300">12</span>, <span class="text-sky-300">"upToDate"</span>: <span class="text-emerald-300">24</span>, <span class="text-sky-300">"blocked"</span>: <span class="text-amber-300">1</span> &#125;,
+  <span class="text-sky-300">"attention"</span>: [
+    &#123;
+      <span class="text-sky-300">"path"</span>: <span class="text-emerald-300">"apps/beacon-api"</span>,
+      <span class="text-sky-300">"category"</span>: <span class="text-amber-300">"local_changes"</span>,
+      <span class="text-sky-300">"recommended"</span>: <span class="text-indigo-300">"ask_user"</span>
+    &#125;
+  ],
+  <span class="text-sky-300">"nextSteps"</span>: [
+    <span class="text-slate-300">"7 deferred scan:explicit repo(s) skipped; pass --all only if requested."</span>
+  ]
+<span class="text-slate-400">&#125;</span></code></pre>
+    </div>
+  </div>
+</section>
+
+<script>
+  document.querySelectorAll<HTMLElement>('[data-dual-mode]').forEach((root) => {
+    const tabs = root.querySelectorAll<HTMLButtonElement>('[data-dual-tab]');
+    const panels = root.querySelectorAll<HTMLElement>('[data-dual-panel]');
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const mode = tab.dataset.dualTab;
+        tabs.forEach((t) => t.setAttribute('aria-selected', t === tab ? 'true' : 'false'));
+        panels.forEach((panel) => {
+          const active = panel.dataset.dualPanel === mode;
+          panel.classList.toggle('hidden', !active);
+          panel.classList.toggle('grid', active);
+        });
+      });
+    });
+  });
+</script>

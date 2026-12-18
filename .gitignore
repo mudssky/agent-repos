@@ -3,3 +3,7 @@
 /coverage.out
 /dist/
 /agent-repos.local.yaml
+/website/node_modules/
+/website/dist/
+/website/.astro/
+/website/public/media/

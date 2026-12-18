@@ -1,0 +1,170 @@
+---
+import type { LandingCopy } from '../data/landing-i18n';
+
+interface Props {
+  copy: LandingCopy;
+}
+
+const { copy } = Astro.props;
+const b = copy.bento;
+---
+
+<section class="py-16 sm:py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
+  <div class="max-w-3xl mx-auto text-center mb-12">
+    <p class="font-mono text-xs tracking-[0.2em] uppercase text-[var(--ct-cyan)] mb-3">
+      {copy.bentoEyebrow}
+    </p>
+    <h2 class="text-2xl sm:text-4xl font-bold tracking-tight text-[var(--ct-text-primary)] mb-4">
+      {copy.bentoTitle}
+    </h2>
+    <p class="text-base sm:text-lg text-[var(--ct-text-secondary)]">
+      {copy.bentoSubtitle}
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-6 gap-5">
+    <!-- Card 1 (Wide 4 cols): Interactive TUI -->
+    <article class="md:col-span-4 ct-card p-6 flex flex-col justify-between">
+      <div>
+        <span class="font-mono text-[11px] uppercase tracking-widest text-emerald-400">{b.tui.tag}</span>
+        <h3 class="text-xl sm:text-2xl font-bold text-[var(--ct-text-primary)] mt-2 mb-2.5">{b.tui.title}</h3>
+        <p class="text-sm sm:text-[15px] text-[var(--ct-text-secondary)] leading-relaxed m-0">{b.tui.desc}</p>
+      </div>
+
+      <!-- Mini Control Tower HUD Artifact -->
+      <div class="mt-6 rounded-xl bg-[#090d18] border border-slate-800/90 p-3.5 font-mono text-xs text-slate-300">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-800">
+          <span class="text-emerald-300 font-semibold">acme-workspace · Control Tower</span>
+          <div class="flex items-center gap-2 text-[11px]">
+            <span class="text-amber-300">!4</span>
+            <span class="text-emerald-400">✓7</span>
+            <span class="text-slate-400">missing:1</span>
+            <span class="text-sky-400">@runtime:2</span>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+          <div class="rounded-md bg-emerald-500/12 border border-emerald-500/30 px-2.5 py-1.5 flex items-center justify-between">
+            <span class="text-white font-semibold">▸ apps/beacon-api</span>
+            <span class="text-amber-300">3 changes</span>
+          </div>
+          <div class="rounded-md bg-slate-900/90 border border-slate-800 px-2.5 py-1.5 flex items-center justify-between">
+            <span class="text-slate-300">apps/prism-web</span>
+            <span class="text-sky-400">↑2</span>
+          </div>
+          <div class="rounded-md bg-slate-900/90 border border-slate-800 px-2.5 py-1.5 flex items-center justify-between">
+            <span class="text-slate-300">libs/flux-sdk</span>
+            <span class="text-indigo-300">↓1</span>
+          </div>
+          <div class="rounded-md bg-slate-900/90 border border-slate-800 px-2.5 py-1.5 flex items-center justify-between">
+            <span class="text-slate-300">live/dot_agents</span>
+            <span class="text-emerald-300">linked:dir</span>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <!-- Card 2 (2 cols): Plan-First & Skip-Blocked -->
+    <article class="md:col-span-2 ct-card p-6 flex flex-col justify-between">
+      <div>
+        <span class="font-mono text-[11px] uppercase tracking-widest text-amber-400">{b.sync.tag}</span>
+        <h3 class="text-xl font-bold text-[var(--ct-text-primary)] mt-2 mb-2.5">{b.sync.title}</h3>
+        <p class="text-sm text-[var(--ct-text-secondary)] leading-relaxed m-0">{b.sync.desc}</p>
+      </div>
+
+      <div class="mt-6 rounded-xl bg-[#090d18] border border-slate-800/90 p-3.5 font-mono text-[11px] space-y-2">
+        <div class="flex items-center justify-between text-emerald-300">
+          <span>✓ fast-forward</span>
+          <span class="px-1.5 py-0.5 rounded bg-emerald-500/15">32 repos</span>
+        </div>
+        <div class="flex items-center justify-between text-amber-300">
+          <span>! skipped (dirty)</span>
+          <span class="px-1.5 py-0.5 rounded bg-amber-500/15">2 repos</span>
+        </div>
+        <div class="flex items-center justify-between text-slate-400">
+          <span>○ deferred lazy</span>
+          <span class="px-1.5 py-0.5 rounded bg-slate-800">7 repos</span>
+        </div>
+      </div>
+    </article>
+
+    <!-- Card 3 (2 cols): Coding Agents -->
+    <article class="md:col-span-2 ct-card p-6 flex flex-col justify-between">
+      <div>
+        <span class="font-mono text-[11px] uppercase tracking-widest text-sky-400">{b.agent.tag}</span>
+        <h3 class="text-xl font-bold text-[var(--ct-text-primary)] mt-2 mb-2.5">{b.agent.title}</h3>
+        <p class="text-sm text-[var(--ct-text-secondary)] leading-relaxed m-0">{b.agent.desc}</p>
+      </div>
+
+      <div class="mt-6 rounded-xl bg-[#090d18] border border-slate-800/90 p-3.5 font-mono text-[11px] text-slate-300 space-y-1">
+        <div><span class="text-emerald-400">$</span> repos plan --json</div>
+        <div class="text-slate-500">{'{ "available": true,'}</div>
+        <div class="text-sky-300 pl-2">"attention": 2, "safe": 32</div>
+        <div class="text-slate-500">{'}'}</div>
+      </div>
+    </article>
+
+    <!-- Card 4 (2 cols): Runtime Links kind: repo & dir -->
+    <article class="md:col-span-2 ct-card p-6 flex flex-col justify-between">
+      <div>
+        <span class="font-mono text-[11px] uppercase tracking-widest text-emerald-400">{b.links.tag}</span>
+        <h3 class="text-xl font-bold text-[var(--ct-text-primary)] mt-2 mb-2.5">{b.links.title}</h3>
+        <p class="text-sm text-[var(--ct-text-secondary)] leading-relaxed m-0">{b.links.desc}</p>
+      </div>
+
+      <div class="mt-6 rounded-xl bg-[#090d18] border border-slate-800/90 p-3.5 font-mono text-[11px] space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-slate-300 truncate">live/dot_agents</span>
+          <span class="text-emerald-300 shrink-0">→ ~/.agents</span>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-slate-300 truncate">live/claude-config</span>
+          <span class="text-sky-300 shrink-0">→ ~/.claude</span>
+        </div>
+        <div class="text-[10px] text-slate-500 pt-1 border-t border-slate-800">
+          kind: dir · Live Grep ✓ · Git Ops skip
+        </div>
+      </div>
+    </article>
+
+    <!-- Card 5 (2 cols): Worktree Views -->
+    <article class="md:col-span-2 ct-card p-6 flex flex-col justify-between">
+      <div>
+        <span class="font-mono text-[11px] uppercase tracking-widest text-indigo-400">{b.views.tag}</span>
+        <h3 class="text-xl font-bold text-[var(--ct-text-primary)] mt-2 mb-2.5">{b.views.title}</h3>
+        <p class="text-sm text-[var(--ct-text-secondary)] leading-relaxed m-0">{b.views.desc}</p>
+      </div>
+
+      <div class="mt-6 rounded-xl bg-[#090d18] border border-slate-800/90 p-3.5 font-mono text-[11px] space-y-1.5 text-slate-300">
+        <div><span class="text-indigo-400">$</span> repos view create feat-oauth \</div>
+        <div class="pl-3 text-sky-300">apps/api apps/web libs/sdk</div>
+        <div class="text-emerald-300 pt-1">✓ 3 linked worktrees ready</div>
+      </div>
+    </article>
+
+    <!-- Card 6 (Wide 6 cols): Scale & Multi-Platform Clone -->
+    <article class="md:col-span-6 ct-card p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+      <div class="lg:col-span-6">
+        <span class="font-mono text-[11px] uppercase tracking-widest text-sky-400">{b.scale.tag}</span>
+        <h3 class="text-xl sm:text-2xl font-bold text-[var(--ct-text-primary)] mt-2 mb-2.5">{b.scale.title}</h3>
+        <p class="text-sm sm:text-[15px] text-[var(--ct-text-secondary)] leading-relaxed m-0">{b.scale.desc}</p>
+      </div>
+
+      <div class="lg:col-span-6 rounded-xl bg-[#090d18] border border-slate-800/90 p-4 font-mono text-xs space-y-2.5 text-slate-300">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-emerald-400">$</span>
+          <span>repos clone --ref <span class="text-sky-300">github.com/org/framework</span></span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-emerald-400">$</span>
+          <span>repos st <span class="text-amber-300">--since 30d</span> <span class="text-indigo-300">'!@archive'</span> --dirty</span>
+        </div>
+        <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-800 text-[11px]">
+          <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700/70 text-emerald-300">scanExplicit</span>
+          <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700/70 text-sky-300">cacheTTL: 2m</span>
+          <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700/70 text-indigo-300">relocate --from</span>
+          <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700/70 text-amber-300">catalog --write</span>
+        </div>
+      </div>
+    </article>
+  </div>
+</section>
