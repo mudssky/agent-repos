@@ -238,7 +238,7 @@ func repoMatchesPolicy(match manifest.HookPolicyMatch, groups map[string][]strin
 
 // MatchHookPolicies returns workspace policies matching r in declaration order.
 func MatchHookPolicies(policyCtx HookPolicyContext, r workspace.Repository) []manifest.HookPolicy {
-	if len(policyCtx.Policies) == 0 {
+	if len(policyCtx.Policies) == 0 || r.IsDirLink() {
 		return nil
 	}
 	var matched []manifest.HookPolicy

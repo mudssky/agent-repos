@@ -34,8 +34,12 @@ func (r Repository) Blocker() string {
 		return "linked repository is " + r.LinkStatus + "; run 'agent-repos links apply'"
 	case r.IsLazyUncloned():
 		return ""
+	case r.Missing && r.IsDirLink():
+		return "linked directory path not found"
 	case r.Missing && r.Kind == "linked":
 		return "linked repository path not found"
+	case r.IsDirLink():
+		return ""
 	case r.Missing:
 		return "missing checkout; run init"
 	case r.Conflicts > 0:
@@ -130,7 +134,7 @@ func SyncReposWithOptions(ctx context.Context, repos []Repository, netLimit int)
 
 	var planIndices []int
 	for i, r := range repos {
-		if r.IsLazyUncloned() {
+		if r.IsLazyUncloned() || r.IsDirLink() {
 			skipped[r.Path] = true
 			continue
 		}
@@ -315,7 +319,7 @@ func RestorePins(dir string, depth int) error {
 
 // CanRefresh reports whether r can safely fetch its same-name origin tracking branch.
 func CanRefresh(r Repository) bool {
-	return !r.Missing && r.Conflicts == 0 && r.Operation == "" && r.Upstream == "origin/"+r.Branch
+	return !r.Missing && !r.IsDirLink() && r.Conflicts == 0 && r.Operation == "" && r.Upstream == "origin/"+r.Branch
 }
 
 // Refresh fetches remote-tracking refs for repos without moving worktrees.

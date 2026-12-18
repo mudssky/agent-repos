@@ -138,8 +138,12 @@ func renderLinksList(out io.Writer, entries []links.ListEntry, asJSON bool) erro
 		return nil
 	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "KEY\tSTATUS\tLAYER\tPOLICY\tTARGET\tDETAIL")
+	fmt.Fprintln(tw, "KEY\tKIND\tSTATUS\tLAYER\tPOLICY\tTARGET\tDETAIL")
 	for _, e := range entries {
+		kind := e.Kind
+		if kind == "" {
+			kind = "repo"
+		}
 		target := e.RealPath
 		if target == "" {
 			target = e.ResolvedPath
@@ -155,7 +159,7 @@ func renderLinksList(out io.Writer, entries []links.ListEntry, asJSON bool) erro
 		if policy == "" {
 			policy = "-"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", e.Key, e.Status, layer, policy, target, e.Reason)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Key, kind, e.Status, layer, policy, target, e.Reason)
 	}
 	return tw.Flush()
 }

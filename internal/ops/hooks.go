@@ -160,6 +160,9 @@ func InspectRepoHooksContext(ctx context.Context, r workspace.Repository) RepoHo
 // including workspace-level hookPolicies when provided in policyCtx.
 func InspectRepoHooksWithPoliciesContext(ctx context.Context, r workspace.Repository, policyCtx HookPolicyContext) RepoHookStatus {
 	st := RepoHookStatus{Path: r.Path, Provider: "none"}
+	if r.IsDirLink() {
+		return st
+	}
 	if r.Missing {
 		st.Provider = "missing"
 		return st
@@ -344,6 +347,9 @@ func installCustomHookShims(ctx context.Context, dir string, stages []string, op
 }
 
 func installRepoHooks(ctx context.Context, r workspace.Repository, policyCtx HookPolicyContext, opts HooksInstallOptions) (RepoHookInstallResult, error) {
+	if r.IsDirLink() {
+		return RepoHookInstallResult{Path: r.Path, Provider: "none", Status: hookStatusSkipped, Reason: "directory link (non-Git)"}, nil
+	}
 	st := InspectRepoHooksWithPoliciesContext(ctx, r, policyCtx)
 	if r.Missing {
 		return RepoHookInstallResult{Path: r.Path, Provider: "missing", Status: hookStatusSkipped, Reason: hookReasonMissing}, nil

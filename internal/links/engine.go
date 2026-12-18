@@ -141,6 +141,7 @@ func loadActiveBindingsContextWithEnv(ctx context.Context, root string, env Runt
 			// Surface as drifted/stale on the old binding so commands refuse writes until re-applied.
 			return ActiveBinding{
 				Key:        cand.key,
+				Kind:       cand.rule.Kind,
 				Dir:        cand.cached.BoundRealPath,
 				RealPath:   cand.cached.BoundRealPath,
 				Branch:     cand.rule.Branch,
@@ -155,6 +156,7 @@ func loadActiveBindingsContextWithEnv(ctx context.Context, root string, env Runt
 		}
 		return ActiveBinding{
 			Key:        cand.key,
+			Kind:       cand.rule.Kind,
 			Dir:        cand.cached.BoundRealPath,
 			RealPath:   cand.cached.BoundRealPath,
 			Branch:     cand.rule.Branch,
@@ -202,6 +204,7 @@ func Scan(root string, keys []string, env RuntimeEnv) (ScanReport, error) {
 
 		next := EntryState{
 			Key:             key,
+			Kind:            rule.Kind,
 			RuleFingerprint: rule.RuleFingerprint,
 			HitLayer:        rule.HitLayer,
 			RawPath:         rule.RawPath,
@@ -286,6 +289,7 @@ func buildCachedListEntry(root string, rule ResolvedRule, cached EntryState, has
 func buildCachedListEntryContext(reqCtx context.Context, root string, rule ResolvedRule, cached EntryState, hasCached bool) ListEntry {
 	entry := ListEntry{
 		Key:          rule.Key,
+		Kind:         rule.Kind,
 		Source:       "template",
 		HitLayer:     rule.HitLayer,
 		RawPath:      rule.RawPath,
@@ -373,6 +377,7 @@ func buildLegacyListEntries(ctx *workspaceContext) []ListEntry {
 	for _, lk := range ctx.legacyLinks {
 		out = append(out, ListEntry{
 			Key:          lk.Key,
+			Kind:         manifest.LinkKindRepo,
 			Source:       "legacy",
 			Status:       StatusLegacy,
 			Active:       true,
@@ -393,6 +398,7 @@ func buildLegacyListEntries(ctx *workspaceContext) []ListEntry {
 func entryFromState(rule ResolvedRule, st EntryState) ListEntry {
 	entry := ListEntry{
 		Key:          rule.Key,
+		Kind:         rule.Kind,
 		Source:       "template",
 		Status:       st.Status,
 		Active:       st.Active,
@@ -529,6 +535,7 @@ func planOrApplySingle(
 ) (ApplyItem, *EntryState) {
 	item := ApplyItem{
 		Key:          rule.Key,
+		Kind:         rule.Kind,
 		HitLayer:     rule.HitLayer,
 		RawPath:      rule.RawPath,
 		ResolvedPath: rule.ResolvedPath,
@@ -591,6 +598,7 @@ func planOrApplySingle(
 	}
 	next := EntryState{
 		Key:             rule.Key,
+		Kind:            rule.Kind,
 		RuleFingerprint: rule.RuleFingerprint,
 		HitLayer:        rule.HitLayer,
 		RawPath:         rule.RawPath,
@@ -612,6 +620,7 @@ func planOrApplySingle(
 func buildNonActiveState(rule ResolvedRule, probed probeResult, now time.Time) EntryState {
 	return EntryState{
 		Key:             rule.Key,
+		Kind:            rule.Kind,
 		RuleFingerprint: rule.RuleFingerprint,
 		HitLayer:        rule.HitLayer,
 		RawPath:         rule.RawPath,
@@ -823,6 +832,7 @@ func clearRemovedState(ctx *workspaceContext, st *StateFile, key string, prev En
 	if _, exists := ctx.manifest.LinkTemplates[key]; exists {
 		rule := resolveRuleForKey(ctx, key, env)
 		probed := probeTarget(ctx, rule)
+		prev.Kind = rule.Kind
 		prev.RuleFingerprint = rule.RuleFingerprint
 		prev.Status = probed.Status
 		prev.Reason = probed.Reason

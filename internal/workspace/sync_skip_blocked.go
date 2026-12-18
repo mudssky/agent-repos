@@ -129,7 +129,7 @@ func SyncSkipBlockedWithOptions(ctx context.Context, repos []Repository, opts Sy
 
 func partitionSkipBlockedRepos(repos []Repository, behindOnly bool, summary *SyncSummary) (candidates []int, attention []AttentionItem, skipped []RepoResult) {
 	for i, r := range repos {
-		if r.IsLazyUncloned() || (r.Kind == kindSubmodule && r.Target == "") {
+		if r.IsLazyUncloned() || r.IsDirLink() || (r.Kind == kindSubmodule && r.Target == "") {
 			summary.Skipped++
 			skipped = append(skipped, RepoResult{
 				Path: r.Path, Operation: opFastForward, Status: resultStatusSkipped, BeforeHead: r.Head, AfterHead: r.Head,

@@ -409,6 +409,7 @@ type browserFooterContext struct {
 	inPreview     bool
 	onGroup       bool
 	onMissing     bool
+	onDirLink     bool
 	onRuntime     bool
 	onRepo        bool
 	selectedCount int
@@ -458,7 +459,9 @@ func buildFooterContextPairs(km TUIKeyMap, gitTool string, ctx browserFooterCont
 			{k: primaryKey(km.Down) + "/" + primaryKey(km.Up), d: lbl("滚动预览", "scroll")},
 			{k: primaryKey(km.Collapse) + "/1", d: lbl("回左栏", "tree"), action: footerActionFocusTree},
 		}
-		if ctx.onRepo && !ctx.onMissing {
+		if ctx.onDirLink {
+			items = append(items, footerKeyPair{k: primaryKey(km.LiveGrep), d: lbl("搜代码", "grep"), action: footerActionLiveGrep})
+		} else if ctx.onRepo && !ctx.onMissing {
 			items = append(items, footerKeyPair{k: primaryKey(km.OpenGitTool), d: gitTool, action: footerActionOpenGitTool})
 		}
 		if ctx.onRepo {
@@ -480,6 +483,15 @@ func buildFooterContextPairs(km TUIKeyMap, gitTool string, ctx browserFooterCont
 			{k: primaryKey(km.InitRepo), d: lbl("克隆", "init"), action: footerActionInitRepo},
 			{k: primaryKey(km.ToggleSelect), d: lbl("勾选", "select"), action: footerActionToggleSelect},
 			{k: primaryKey(km.OpenActions), d: lbl("操作", "actions"), action: footerActionOpenActions},
+			{k: primaryKey(km.Collapse), d: lbl("回父组", "parent"), action: footerActionCollapse},
+			{k: primaryKey(km.Search), d: lbl("搜索", "search"), action: footerActionSearch},
+		}
+	case ctx.onDirLink:
+		return []footerKeyPair{
+			{k: primaryKey(km.Down) + "/" + primaryKey(km.Up), d: lbl("移动", "move")},
+			{k: primaryKey(km.LiveGrep), d: lbl("搜代码", "grep"), action: footerActionLiveGrep},
+			{k: primaryKey(km.OpenActions), d: lbl("操作", "actions"), action: footerActionOpenActions},
+			{k: primaryKey(km.RescanRepo), d: lbl("重扫", "rescan"), action: footerActionRescanRepo},
 			{k: primaryKey(km.Collapse), d: lbl("回父组", "parent"), action: footerActionCollapse},
 			{k: primaryKey(km.Search), d: lbl("搜索", "search"), action: footerActionSearch},
 		}

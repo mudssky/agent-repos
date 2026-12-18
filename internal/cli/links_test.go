@@ -575,3 +575,162 @@ linkTemplates:
 		t.Fatalf("submodule HEAD mutated: before=%s after=%s", subHeadBefore, got)
 	}
 }
+
+func TestLinkTemplateKindDirValidation(t *testing.T) {
+	base := setup(t)
+	root := seed(t, base, "ws-dir-validate")
+
+	cases := []struct {
+		name    string
+		yaml    string
+		wantErr string
+	}{
+		{
+			name:    "invalid kind",
+			yaml:    "version: 1\nlinkTemplates:\n  live/dot_agents:\n    kind: symlink\n    path: ~/.agents\n",
+			wantErr: "invalid link kind",
+		},
+		{
+			name:    "dir with branch",
+			yaml:    "version: 1\nlinkTemplates:\n  live/dot_agents:\n    kind: dir\n    path: ~/.agents\n    branch: main\n",
+			wantErr: "branch and remote are not allowed",
+		},
+		{
+			name:    "dir with remote",
+			yaml:    "version: 1\nlinkTemplates:\n  live/dot_agents:\n    kind: dir\n    path: ~/.agents\n    remote: origin\n",
+			wantErr: "branch and remote are not allowed",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			write(t, root, "agent-repos.yaml", tc.yaml)
+			if _, err := runWithErr(root, "links", "list", "--all"); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+			}
+		})
+	}
+}
+
+func TestDirLinkLifecycleSearchSyncAndDoctor(t *testing.T) {
+	base, root, _, _ := seedRuntimeWorkspace(t)
+
+	agentsDir := filepath.Join(base, "dot-agents-home")
+	if err := os.MkdirAll(filepath.Join(agentsDir, "skills", "hello"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, agentsDir, "skills/hello/SKILL.md", "# Hello Skill\nunique_dir_link_token_999\n")
+	write(t, agentsDir, ".skill-lock.json", `{"version": 1}`+"\n")
+
+	// Add a kind: dir link alongside a kind: repo link pointing to the same non-Git dir to ensure no silent downgrade.
+	write(t, root, "agent-repos.yaml", `version: 1
+repos:
+  apps/normal:
+    url: `+filepath.Join(base, "normal-origin.git")+`
+    tags: [app]
+linkTemplates:
+  live/dot_agents:
+    kind: dir
+    path:
+      default: `+agentsDir+`
+    desc: Shared global skills directory
+    tags: [runtime, skills]
+  live/should-fail-repo:
+    path:
+      default: `+agentsDir+`
+groups:
+  apps: [apps/*]
+  runtime: [live/dot_agents]
+`)
+
+	// 1. links scan: kind: dir is available, kind: repo without .git stays strictly invalid.
+	scanJSON := run(t, root, "links", "scan", "--json")
+	var scanRep links.ScanReport
+	if err := json.Unmarshal([]byte(scanJSON), &scanRep); err != nil {
+		t.Fatalf("unmarshal scan: %v\n%s", err, scanJSON)
+	}
+	byKey := map[string]links.ListEntry{}
+	for _, e := range scanRep.Entries {
+		byKey[e.Key] = e
+	}
+	if byKey["live/dot_agents"].Kind != "dir" || byKey["live/dot_agents"].Status != links.StatusAvailable {
+		t.Fatalf("expected live/dot_agents kind=dir available, got %+v", byKey["live/dot_agents"])
+	}
+	if byKey["live/should-fail-repo"].Status != links.StatusInvalid {
+		t.Fatalf("expected kind: repo without .git to stay invalid, got %+v", byKey["live/should-fail-repo"])
+	}
+
+	// 2. links apply live/dot_agents activates mount and updates .git/info/exclude.
+	applyJSON := run(t, root, "links", "apply", "live/dot_agents", "--json")
+	var applyRep links.ApplyReport
+	if err := json.Unmarshal([]byte(applyJSON), &applyRep); err != nil {
+		t.Fatalf("unmarshal apply: %v\n%s", err, applyJSON)
+	}
+	if !applyRep.Success || len(applyRep.Items) != 1 || applyRep.Items[0].Action != "activate" || applyRep.Items[0].Kind != "dir" {
+		t.Fatalf("unexpected apply report: %+v", applyRep)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "live", "dot_agents")); err != nil {
+		t.Fatalf("expected mounted dir link at live/dot_agents: %v", err)
+	}
+
+	// 3. links doctor live/dot_agents & links list table show kind=dir and healthy status.
+	docJSON := run(t, root, "links", "doctor", "live/dot_agents", "--json")
+	var docRep links.DoctorReport
+	if err := json.Unmarshal([]byte(docJSON), &docRep); err != nil {
+		t.Fatalf("unmarshal doctor: %v\n%s", err, docJSON)
+	}
+	if !docRep.OK || len(docRep.Issues) != 0 {
+		t.Fatalf("expected clean links doctor for kind: dir, got %+v", docRep)
+	}
+	listTable := run(t, root, "links", "list")
+	if !strings.Contains(listTable, "KIND") || !strings.Contains(listTable, "live/dot_agents") || !strings.Contains(listTable, "dir") {
+		t.Fatalf("expected KIND column and dir entry in links list:\n%s", listTable)
+	}
+
+	// 4. status live/dot_agents succeeds without Git errors or no-upstream warnings.
+	statusJSON := run(t, root, "status", "live/dot_agents", "--json")
+	var statusRepos []workspace.Repository
+	if err := json.Unmarshal([]byte(statusJSON), &statusRepos); err != nil {
+		t.Fatalf("unmarshal status: %v\n%s", err, statusJSON)
+	}
+	if len(statusRepos) != 1 || statusRepos[0].LinkKind != "dir" || statusRepos[0].Missing || statusRepos[0].HasLinkProblem() {
+		t.Fatalf("unexpected dir link status: %+v", statusRepos)
+	}
+	statusText := run(t, root, "--lang=en", "status", "live/dot_agents", "--plain")
+	if !strings.Contains(statusText, "linked:dir") || !strings.Contains(statusText, "dir") || strings.Contains(statusText, "no upstream") {
+		t.Fatalf("expected linked:dir and dir status without no-upstream:\n%s", statusText)
+	}
+
+	// 5. sync --skip-blocked and explicit sync @runtime skip dir links without error or Attention items.
+	syncOut := run(t, root, "sync", "--skip-blocked", "@runtime", "--json")
+	if !strings.Contains(syncOut, `"success": true`) || strings.Contains(syncOut, `"attention"`) {
+		t.Fatalf("expected sync --skip-blocked @runtime to skip dir link cleanly:\n%s", syncOut)
+	}
+
+	// 6. hooks status on dir link reports none without errors.
+	hooksOut := run(t, root, "hooks", "status", "live/dot_agents", "--json")
+	if !strings.Contains(hooksOut, `"provider": "none"`) {
+		t.Fatalf("expected hooks status provider=none for dir link:\n%s", hooksOut)
+	}
+
+	// 7. search finds tokens inside live/dot_agents, and root search excludes the mounted dir link.
+	if _, err := exec.LookPath("rg"); err == nil {
+		searchHit := run(t, root, "search", "live/dot_agents", "--", "unique_dir_link_token_999")
+		if !strings.Contains(searchHit, "SKILL.md") || !strings.Contains(searchHit, "unique_dir_link_token_999") {
+			t.Fatalf("expected search live/dot_agents to hit SKILL.md:\n%s", searchHit)
+		}
+		rootSearch := run(t, root, "search", ".", "--exact", "--", "unique_dir_link_token_999")
+		if strings.Contains(rootSearch, "unique_dir_link_token_999") {
+			t.Fatalf("expected root search to exclude mounted dir link live/dot_agents:\n%s", rootSearch)
+		}
+	}
+
+	// 8. links remove removes symlink without touching target files.
+	run(t, root, "links", "remove", "live/dot_agents")
+	if _, err := os.Lstat(filepath.Join(root, "live", "dot_agents")); !os.IsNotExist(err) {
+		t.Fatalf("expected live/dot_agents symlink removed")
+	}
+	if _, err := os.Stat(filepath.Join(agentsDir, "skills", "hello", "SKILL.md")); err != nil {
+		t.Fatalf("expected target files untouched after links remove: %v", err)
+	}
+}

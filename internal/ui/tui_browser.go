@@ -511,6 +511,10 @@ func (m *Dashboard) triggerFetchSelectedRepo() tea.Cmd {
 	if !ok {
 		return nil
 	}
+	if r.IsDirLink() {
+		m.browserStatus = m.L.Tf("dashboard.browser.dir_no_git", r.Path)
+		return nil
+	}
 	if r.Missing || r.IsLazyUncloned() || r.Dir == "" {
 		m.browserStatus = m.L.Tf("dashboard.browser.not_cloned_hint", r.Path)
 		return nil
@@ -666,6 +670,10 @@ func (m *Dashboard) triggerOpenGitTool() tea.Cmd {
 	if !ok {
 		return nil
 	}
+	if r.IsDirLink() {
+		m.browserStatus = m.L.Tf("dashboard.browser.dir_no_git", r.Path)
+		return nil
+	}
 	if r.Missing || r.IsLazyUncloned() || r.Dir == "" {
 		m.browserStatus = m.L.Tf("dashboard.browser.not_cloned_hint", r.Path)
 		return nil
@@ -688,6 +696,10 @@ func (m *Dashboard) triggerSyncSelectedRepo() tea.Cmd {
 	}
 	if m.W != nil && len(m.W.IncompleteRepos()) > 0 {
 		m.browserStatus = m.L.T("dashboard.browser.write_locked")
+		return nil
+	}
+	if r.IsDirLink() {
+		m.browserStatus = m.L.Tf("dashboard.browser.dir_no_git", r.Path)
 		return nil
 	}
 	if r.IsExplicitOnly() {
@@ -929,9 +941,12 @@ func (m *Dashboard) footerContextForRows(rows []browserRow) browserFooterContext
 		return ctx
 	}
 	ctx.onRepo = true
-	if row.repo.Missing || row.repo.IsLazyUncloned() {
+	switch {
+	case row.repo.IsDirLink():
+		ctx.onDirLink = true
+	case row.repo.Missing || row.repo.IsLazyUncloned():
 		ctx.onMissing = true
-	} else if row.repo.IsExplicitOnly() {
+	case row.repo.IsExplicitOnly():
 		ctx.onRuntime = true
 	}
 	return ctx
@@ -1090,11 +1105,15 @@ func (m *Dashboard) panelTitles(l i18n.Language, rows []browserRow) (leftTitle, 
 	}
 	rightTitle = fmt.Sprintf("[2] %s", l.T("dashboard.panel.preview"))
 	if row, ok := m.selectedBrowserRow(rows); ok && !row.isGroup {
-		br := row.repo.Branch
-		if br == "" {
-			br = row.repo.Target
+		if row.repo.IsDirLink() {
+			rightMeta = l.T("common.dir")
+		} else {
+			br := row.repo.Branch
+			if br == "" {
+				br = row.repo.Target
+			}
+			rightMeta = br
 		}
-		rightMeta = br
 	}
 	return leftTitle, leftMeta, rightTitle, rightMeta
 }
@@ -1257,6 +1276,8 @@ func formatAttentionCallout(l i18n.Language, r workspace.Repository) string {
 		return formatInspectProblemLabel(r)
 	case r.HasLinkProblem():
 		return "link " + r.LinkStatus
+	case r.IsDirLink():
+		return ""
 	case (r.Kind != "submodule" || r.Target != "") && r.Upstream == "" && !r.Missing:
 		return l.T("dashboard.attention.no_upstream")
 	case r.Target != "" && r.Target != "." && r.Branch != r.Target && !r.Missing:
@@ -1267,6 +1288,9 @@ func formatAttentionCallout(l i18n.Language, r workspace.Repository) string {
 }
 
 func (m *Dashboard) buildRepoPreviewLines(l i18n.Language, sel workspace.Repository, contentW int, fit, wrap func(string) string, th tuiTheme) []string {
+	if sel.IsDirLink() {
+		return m.buildDirLinkPreviewLines(l, sel, contentW, fit, wrap, th)
+	}
 	name := sel.Path
 	if name == "." {
 		name = l.T("common.root")
@@ -1349,6 +1373,71 @@ func (m *Dashboard) buildRepoLivePreviewSections(l i18n.Language, sel workspace.
 		extra = append(extra, "", th.style(th.pal.dim, fit("scripts: "+strings.Join(cached.Scripts, ", "))))
 	}
 	return extra
+}
+
+func shortenHomePath(p string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return p
+	}
+	if p == home {
+		return "~"
+	}
+	if strings.HasPrefix(p, home+string(filepath.Separator)) {
+		return "~" + p[len(home):]
+	}
+	return p
+}
+
+func (m *Dashboard) buildDirLinkPreviewLines(l i18n.Language, sel workspace.Repository, contentW int, fit, wrap func(string) string, th tuiTheme) []string {
+	kindBadge := th.style(th.kindChip, " linked:dir ")
+	lines := []string{th.style(th.pal.title, fit(sel.Path)) + "  " + kindBadge}
+
+	stateBadge := th.pal.styleStatus(sel, repoBriefState(l, sel))
+	target := shortenHomePath(sel.Dir)
+	lines = append(lines, fit(th.style(th.pal.dim, target)+"  ·  "+stateBadge))
+	if len(sel.Tags) > 0 {
+		if !th.enabled {
+			lines = append(lines, fit("tags: "+strings.Join(sel.Tags, ", ")))
+		} else {
+			chips := make([]string, len(sel.Tags))
+			for i, tag := range sel.Tags {
+				chips[i] = th.style(th.tagChip, " "+tag+" ")
+			}
+			lines = append(lines, fit(th.style(th.pal.dim, "tags:")+" "+strings.Join(chips, " ")))
+		}
+	}
+	if callout := formatAttentionCallout(l, sel); callout != "" {
+		lines = append(lines, "", th.style(th.attentionCall, fit("⚠ "+callout)))
+	}
+	if desc := strings.TrimSpace(sel.Desc); desc != "" {
+		lines = append(lines, "")
+		lines = append(lines, strings.Split(wrap(desc), "\n")...)
+	} else {
+		lines = append(lines, th.style(th.pal.dim, fit(l.T("dashboard.repos.no_desc"))))
+	}
+	if sel.Missing {
+		return lines
+	}
+	cached, hasCached := m.previewCache[sel.Path]
+	if !hasCached {
+		lines = append(lines, "", th.style(th.pal.dim, fit(l.T("dashboard.browser.preview_loading"))))
+		return lines
+	}
+	lines = append(lines, "", th.style(th.pal.dim, strings.Repeat("─", min(contentW, 48))))
+	if len(cached.DirEntries) == 0 {
+		lines = append(lines, th.style(th.pal.dim, fit(l.T("dashboard.browser.dir_empty"))))
+		return lines
+	}
+	lines = append(lines, th.style(th.groupHeader, fit(l.Tf("dashboard.browser.dir_contents", len(cached.DirEntries)))))
+	for _, entry := range cached.DirEntries {
+		if strings.Contains(entry, "/") {
+			lines = append(lines, th.style(th.pal.sync, fit("  "+entry)))
+		} else {
+			lines = append(lines, fit("  "+entry))
+		}
+	}
+	return lines
 }
 
 func padLines(lines []string, target int) []string {

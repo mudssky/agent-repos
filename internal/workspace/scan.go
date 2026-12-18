@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -534,18 +535,25 @@ func (w *Workspace) appendActiveLinkEntries(
 			Desc:              b.Desc,
 			Tags:              manifest.MergeTags(b.Tags),
 			Target:            b.Branch,
+			LinkKind:          b.Kind,
 			LinkPolicy:        b.Policy,
 			LinkStatus:        b.LinkStatus,
 			LinkError:         b.LinkError,
 			LinkMounted:       b.Mounted,
 			preverifiedGitDir: b.GitDir,
 		}
-		if b.TimedOut {
+		switch {
+		case b.TimedOut:
 			r.InspectStatus = InspectStatusTimedOut
 			r.InspectStep = "identity"
 			r.InspectError = formatScanTimeoutError("identity", timeout)
 			r.InspectDurationMs = timeout.Milliseconds()
-		} else {
+		case b.Kind == manifest.LinkKindDir:
+			info, statErr := os.Stat(b.Dir)
+			if b.Dir == "" || statErr != nil || !info.IsDir() {
+				r.Missing = true
+			}
+		default:
 			hasGit := b.Dir != "" && gitx.Exists(filepath.Join(b.Dir, ".git"))
 			if !hasGit {
 				r.Missing = true
@@ -674,7 +682,7 @@ func (w *Workspace) selectInspectIndices(root string, targetPaths map[string]boo
 	var indices []int
 	for i := range w.Repos {
 		r := &w.Repos[i]
-		if r.Missing || r.inspected || r.HasInspectProblem() || r.LinkStatus == links.StatusDrifted {
+		if r.Missing || r.inspected || r.IsDirLink() || r.HasInspectProblem() || r.LinkStatus == links.StatusDrifted {
 			continue
 		}
 		if targetPaths != nil && !targetPaths[r.Path] {

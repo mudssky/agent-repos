@@ -143,9 +143,17 @@ func probeTargetContext(reqCtx context.Context, ctx *workspaceContext, rule Reso
 		return probeResult{Status: StatusInvalid, Reason: fmt.Sprintf("target is not a directory: %s", rule.ResolvedPath)}
 	}
 
-	realPath, _, err := verifyExactGitRootContext(reqCtx, rule.ResolvedPath)
-	if err != nil {
-		return probeResult{Status: StatusInvalid, Reason: err.Error()}
+	var (
+		realPath  string
+		verifyErr error
+	)
+	if rule.Kind == manifest.LinkKindDir {
+		realPath, verifyErr = verifyDirectoryTarget(rule.ResolvedPath)
+	} else {
+		realPath, _, verifyErr = verifyExactGitRootContext(reqCtx, rule.ResolvedPath)
+	}
+	if verifyErr != nil {
+		return probeResult{Status: StatusInvalid, Reason: verifyErr.Error()}
 	}
 	if sameCanonicalPath(realPath, ctx.canonRoot) {
 		return probeResult{Status: StatusInvalid, Reason: "target cannot point to the workspace root itself"}
@@ -160,6 +168,24 @@ func probeTargetContext(reqCtx context.Context, ctx *workspaceContext, rule Reso
 		}
 	}
 	return probeResult{Status: StatusAvailable, RealPath: realPath}
+}
+
+// verifyDirectoryTarget confirms dir exists as a readable directory and returns its canonical
+// EvalSymlinks path without requiring a Git repository root (used only for kind: dir links).
+func verifyDirectoryTarget(dir string) (string, error) {
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", fmt.Errorf("resolve real path %s: %w", dir, err)
+	}
+	realDir = filepath.Clean(realDir)
+	info, err := os.Stat(realDir)
+	if err != nil {
+		return "", fmt.Errorf("inspect directory %s: %w", realDir, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("target is not a directory: %s", realDir)
+	}
+	return realDir, nil
 }
 
 // verifyExactGitRootContext confirms dir exists as a non-bare Git worktree root (not a subdirectory
@@ -229,7 +255,15 @@ func verifyActiveBindingContext(ctx context.Context, root string, rule ResolvedR
 	if cached.BoundRealPath == "" {
 		return StatusDrifted, "active link binding is missing its target path", "", false
 	}
-	_, gitDir, err := verifyExactGitRootContext(ctx, cached.BoundRealPath)
+	var (
+		gitDir string
+		err    error
+	)
+	if rule.Kind == manifest.LinkKindDir {
+		_, err = verifyDirectoryTarget(cached.BoundRealPath)
+	} else {
+		_, gitDir, err = verifyExactGitRootContext(ctx, cached.BoundRealPath)
+	}
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return StatusActive, err.Error(), "", true

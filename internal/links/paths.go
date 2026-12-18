@@ -56,6 +56,7 @@ func (e RuntimeEnv) normalized() RuntimeEnv {
 // prior to touching the filesystem.
 type ResolvedRule struct {
 	Key             string
+	Kind            string
 	Template        manifest.LinkTemplate
 	Override        *config.LinkOverride
 	Disabled        bool
@@ -104,6 +105,7 @@ func ResolveRule(key string, tpl manifest.LinkTemplate, ov *config.LinkOverride,
 	env = env.normalized()
 	rule := ResolvedRule{
 		Key:      key,
+		Kind:     tpl.EffectiveKind(),
 		Template: tpl,
 		Override: ov,
 		Mount:    tpl.EffectiveMount(),
@@ -118,6 +120,9 @@ func ResolveRule(key string, tpl manifest.LinkTemplate, ov *config.LinkOverride,
 		rule.HitLayer = HitLayerOverrideDisabled
 		rule.RuleFingerprint = computeRuleFingerprint(rule, env.GOOS)
 		return rule
+	}
+	if rule.Kind == manifest.LinkKindDir && (rule.Branch != "" || rule.Remote != "") {
+		rule.ResolveErr = errors.New("branch and remote cannot be set on kind: dir links")
 	}
 
 	switch {
@@ -138,7 +143,9 @@ func ResolveRule(key string, tpl manifest.LinkTemplate, ov *config.LinkOverride,
 
 	expanded, err := ExpandLinkPath(rule.RawPath, env)
 	if err != nil {
-		rule.ResolveErr = err
+		if rule.ResolveErr == nil {
+			rule.ResolveErr = err
+		}
 	} else {
 		rule.ResolvedPath = expanded
 	}
@@ -320,6 +327,7 @@ func joinForOS(goos string, parts ...string) string {
 
 type fingerprintPayload struct {
 	Key          string   `json:"key"`
+	Kind         string   `json:"kind,omitempty"`
 	GOOS         string   `json:"goos"`
 	TplDefault   string   `json:"tplDefault,omitempty"`
 	TplLinux     string   `json:"tplLinux,omitempty"`
@@ -342,8 +350,13 @@ func computeRuleFingerprint(r ResolvedRule, goos string) string {
 	if r.Override != nil {
 		ovPath = r.Override.Path
 	}
+	kind := ""
+	if r.Kind != "" && r.Kind != manifest.LinkKindRepo {
+		kind = r.Kind
+	}
 	payload := fingerprintPayload{
 		Key:          r.Key,
+		Kind:         kind,
 		GOOS:         goos,
 		TplDefault:   r.Template.Path.Default,
 		TplLinux:     r.Template.Path.Linux,

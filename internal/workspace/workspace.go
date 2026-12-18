@@ -26,6 +26,7 @@ type Repository struct {
 	Tags               []string  `json:"tags,omitempty"`
 	Lazy               bool      `json:"lazy,omitempty"`
 	Missing            bool      `json:"missing,omitempty"`
+	LinkKind           string    `json:"linkKind,omitempty"`
 	LinkPolicy         string    `json:"linkPolicy,omitempty"`
 	LinkStatus         string    `json:"linkStatus,omitempty"`
 	LinkError          string    `json:"linkError,omitempty"`
@@ -82,6 +83,11 @@ func (r Repository) IsLazyUncloned() bool {
 // operational commands unless explicitly selected.
 func (r Repository) IsExplicitOnly() bool {
 	return r.Kind == kindLinked && r.LinkPolicy == manifest.LinkPolicyExplicit
+}
+
+// IsDirLink reports whether r is a linked non-Git external directory (`kind: dir`).
+func (r Repository) IsDirLink() bool {
+	return r.Kind == kindLinked && r.LinkKind == manifest.LinkKindDir
 }
 
 // HasLinkProblem reports whether r is a managed linked repository whose active binding
@@ -252,6 +258,9 @@ func (r *Repository) readOrVerifyOrigin(ctx context.Context) error {
 }
 
 func (r *Repository) inspectWithSteps(ctx context.Context, onStep func(string)) error {
+	if r.IsDirLink() {
+		return nil
+	}
 	notify := func(step string) {
 		if onStep != nil {
 			onStep(step)

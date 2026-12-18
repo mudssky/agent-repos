@@ -120,6 +120,12 @@ func summarizeRepoParts(l i18n.Language, r workspace.Repository, filenames, upst
 		}
 		return []string{label}
 	}
+	if r.IsDirLink() {
+		if r.Missing {
+			return []string{l.T("common.missing")}
+		}
+		return nil
+	}
 	if r.Missing {
 		state = append(state, l.T("common.missing"))
 	}
@@ -285,19 +291,45 @@ type displayTableRow struct {
 }
 
 func formatRepoStatusText(l i18n.Language, r workspace.Repository, verbose bool) string {
-	if r.IsScanDeferred() {
-		return l.T("common.deferred")
+	if special, ok := formatSpecialRepoStatus(l, r); ok {
+		return special
 	}
-	if r.HasInspectProblem() {
-		return formatInspectProblemLabel(r)
+	states := collectRepoStatusStates(l, r)
+	if len(states) == 0 {
+		states = append(states, l.T("common.clean"))
 	}
-	if r.HasLinkProblem() {
+	if r.ScanCached {
+		states = append(states, formatCachedAgeLabel(l, r.ScanCachedAt, time.Now()))
+	}
+	if verbose && r.Upstream != "" {
+		states = append(states, r.Upstream)
+	}
+	return strings.Join(states, ", ")
+}
+
+func formatSpecialRepoStatus(l i18n.Language, r workspace.Repository) (string, bool) {
+	switch {
+	case r.IsScanDeferred():
+		return l.T("common.deferred"), true
+	case r.HasInspectProblem():
+		return formatInspectProblemLabel(r), true
+	case r.HasLinkProblem():
 		label := "link " + r.LinkStatus
 		if r.LinkError != "" {
 			label += ": " + r.LinkError
 		}
-		return label
+		return label, true
+	case r.IsDirLink():
+		if r.Missing {
+			return l.T("common.missing"), true
+		}
+		return l.T("common.dir"), true
+	default:
+		return "", false
 	}
+}
+
+func collectRepoStatusStates(l i18n.Language, r workspace.Repository) []string {
 	var states []string
 	if r.Operation != "" {
 		states = append(states, r.Operation)
@@ -343,16 +375,7 @@ func formatRepoStatusText(l i18n.Language, r workspace.Repository, verbose bool)
 	} else if !r.Missing && r.Target != "" && r.Branch != r.Target {
 		states = append(states, l.T("common.prefix_target")+r.Target)
 	}
-	if len(states) == 0 {
-		states = append(states, l.T("common.clean"))
-	}
-	if r.ScanCached {
-		states = append(states, formatCachedAgeLabel(l, r.ScanCachedAt, time.Now()))
-	}
-	if verbose && r.Upstream != "" {
-		states = append(states, r.Upstream)
-	}
-	return strings.Join(states, ", ")
+	return states
 }
 
 func findCleanDivider(visible []workspace.Repository) (int, int) {
@@ -403,7 +426,11 @@ func buildRepoCells(r workspace.Repository, name, statusText string, cols []stri
 		case colRemote:
 			cells[i] = FormatRemoteCell(r, iconMode)
 		case colSource:
-			cells[i] = r.Kind
+			if r.IsDirLink() {
+				cells[i] = "linked:dir"
+			} else {
+				cells[i] = r.Kind
+			}
 		case colBranch:
 			cells[i] = r.Branch
 		case colStatus:

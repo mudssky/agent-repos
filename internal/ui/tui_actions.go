@@ -105,6 +105,14 @@ func (m *Dashboard) toggleGroupSelection(gid string) {
 
 func (m *Dashboard) buildRepoActionMenu(r workspace.Repository) []browserRepoAction {
 	l := m.L
+	if r.IsDirLink() {
+		return []browserRepoAction{
+			{id: "live_grep", label: l.T("dashboard.action.live_grep")},
+			{id: "open_shell", label: l.T("dashboard.action.open_dir_shell")},
+			{id: "rescan_repo", label: l.T("dashboard.action.rescan_dir")},
+			{id: "sync_all", label: l.T("dashboard.action.sync_all")},
+		}
+	}
 	var actions []browserRepoAction
 	if r.Missing || r.IsLazyUncloned() {
 		if !r.IsExplicitOnly() && r.EffectiveURL() != "" {
@@ -162,6 +170,10 @@ func (m *Dashboard) buildBatchActionMenu(selected []workspace.Repository) []brow
 
 func partitionBatchRepos(selected []workspace.Repository) (syncable, fetchable, initable []workspace.Repository, runtimeSkipped int) {
 	for _, r := range selected {
+		if r.IsDirLink() {
+			runtimeSkipped++
+			continue
+		}
 		if r.IsExplicitOnly() {
 			runtimeSkipped++
 			if !r.Missing && workspace.CanRefresh(r) {
@@ -276,6 +288,8 @@ func (m *Dashboard) executeModalAction(r workspace.Repository, batch []workspace
 
 func (m *Dashboard) executeBrowserRepoAction(r workspace.Repository, actionID string) tea.Cmd {
 	switch actionID {
+	case "live_grep":
+		return m.openLiveGrep()
 	case "git_tool":
 		return m.triggerOpenGitTool()
 	case "sync_repo":
@@ -350,7 +364,11 @@ func (m *Dashboard) buildRepoActionModalState(width int, th tuiTheme) repoAction
 			name = l.T("common.root")
 		}
 		state.title = fmt.Sprintf("%s · %s", l.T("dashboard.action.title"), name)
-		subtitle = fmt.Sprintf("%s  ·  %s", r.Branch, repoBriefState(l, r))
+		if r.IsDirLink() {
+			subtitle = fmt.Sprintf("%s  ·  %s", repoBriefState(l, r), shortenHomePath(r.Dir))
+		} else {
+			subtitle = fmt.Sprintf("%s  ·  %s", r.Branch, repoBriefState(l, r))
+		}
 	}
 
 	state.footer = l.T("dashboard.action.footer")

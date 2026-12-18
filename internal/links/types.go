@@ -61,6 +61,7 @@ type StateFile struct {
 // EntryState stores the cached discovery probe and optional active binding for one link key.
 type EntryState struct {
 	Key             string    `json:"key"`
+	Kind            string    `json:"kind,omitempty"`
 	RuleFingerprint string    `json:"ruleFingerprint"`
 	HitLayer        string    `json:"hitLayer,omitempty"`
 	RawPath         string    `json:"rawPath,omitempty"`
@@ -79,10 +80,11 @@ type EntryState struct {
 	MountKind     string    `json:"mountKind,omitempty"`
 }
 
-// ActiveBinding represents an explicitly activated runtime repository link ready to be
+// ActiveBinding represents an explicitly activated runtime repository or directory link ready to be
 // attached to workspace discovery.
 type ActiveBinding struct {
 	Key        string
+	Kind       string // "repo" (default) or "dir"
 	Dir        string
 	RealPath   string
 	Branch     string
@@ -100,6 +102,7 @@ type ActiveBinding struct {
 // ListEntry describes one link entry returned by `agent-repos links list`.
 type ListEntry struct {
 	Key          string     `json:"key"`
+	Kind         string     `json:"kind,omitempty"`
 	Source       string     `json:"source"` // "template", "override", or "legacy"
 	Status       string     `json:"status"`
 	Active       bool       `json:"active"`
@@ -129,6 +132,7 @@ type ScanReport struct {
 // ApplyItem describes the planned or executed action for one link key in `links apply`.
 type ApplyItem struct {
 	Key          string `json:"key"`
+	Kind         string `json:"kind,omitempty"`
 	Action       string `json:"action"` // activate, rebind, update, unchanged, skip_missing, skip_disabled, conflict, error
 	Status       string `json:"status"`
 	HitLayer     string `json:"hitLayer,omitempty"`

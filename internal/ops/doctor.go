@@ -140,6 +140,9 @@ func RunDoctor(ctx context.Context, root string, localLimit int) DoctorReport {
 		} else {
 			repoIssues := 0
 			for _, r := range w.Repos {
+				if r.IsDirLink() {
+					continue
+				}
 				if !r.Missing {
 					if m, merr := manifest.Load(r.Dir); merr == nil {
 						for rel, decl := range m.Repos {
@@ -241,7 +244,7 @@ func RunDoctor(ctx context.Context, root string, localLimit int) DoctorReport {
 			policyCtx, _ := LoadHookPolicyContext(root, w.Groups)
 			usesLefthook := len(policyCtx.Policies) > 0
 			for _, r := range w.Repos {
-				if r.Missing || r.HasLinkProblem() {
+				if r.Missing || r.HasLinkProblem() || r.IsDirLink() {
 					continue
 				}
 				hst := InspectRepoHooksWithPoliciesContext(ctx, r, policyCtx)

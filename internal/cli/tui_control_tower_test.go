@@ -835,3 +835,109 @@ func TestTUIControlTowerLiveGrepAndEditorArgs(t *testing.T) {
 		t.Fatalf("expected single Esc to close Live Grep modal immediately:\n%s", m.View())
 	}
 }
+
+func TestTUIDirLinkPreviewFooterActionsAndLiveGrep(t *testing.T) {
+	root := t.TempDir()
+	agentsDir := filepath.Join(t.TempDir(), "dot_agents")
+	if err := os.MkdirAll(filepath.Join(agentsDir, "skills", "alpha-skill"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentsDir, "skills", "alpha-skill", "SKILL.md"), []byte("dir_link_grep_beacon_42\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentsDir, ".skill-lock.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	repos := []workspace.Repository{
+		{Path: ".", Kind: "root", Branch: "main", Upstream: "origin/main", Dir: root},
+		{
+			Path:       "live/dot_agents",
+			Kind:       "linked",
+			LinkKind:   "dir",
+			LinkPolicy: "explicit",
+			LinkStatus: "active",
+			Desc:       "Shared global skills directory",
+			Tags:       []string{"runtime", "skills"},
+			Dir:        agentsDir,
+		},
+	}
+	m := ui.Dashboard{
+		Root:          root,
+		W:             &workspace.Workspace{Repos: workspace.FilterOperationalRepos(repos)},
+		AllRepos:      repos,
+		L:             i18n.Language("zh-CN"),
+		StandaloneTUI: true,
+		Page:          "repos",
+		Prefs:         map[string]string{"ui.theme": "mono"},
+	}
+	m.Update(tea.WindowSizeMsg{Width: 112, Height: 28})
+
+	var drainCmd func(cmd tea.Cmd)
+	drainCmd = func(cmd tea.Cmd) {
+		if cmd == nil {
+			return
+		}
+		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, sub := range batch {
+				drainCmd(sub)
+			}
+			return
+		}
+		_, next := m.Update(msg)
+		if next != nil {
+			drainCmd(next)
+		}
+	}
+
+	// Expand all groups and move cursor to live/dot_agents (last row).
+	_, openCmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("z")})
+	drainCmd(openCmd)
+	_, openAllCmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("R")})
+	drainCmd(openAllCmd)
+	_, botCmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("G")})
+	drainCmd(botCmd)
+
+	dirView := m.View()
+	for _, want := range []string{"live/dot_agents", "linked:dir", "skills/ (1)", ".skill-lock.json", "搜代码", "操作"} {
+		if !strings.Contains(dirView, want) {
+			t.Fatalf("expected %q in TUI dir link view:\n%s", want, dirView)
+		}
+	}
+	if strings.Contains(dirView, "lazygit") {
+		t.Fatalf("expected footer to hide lazygit on dir link:\n%s", dirView)
+	}
+
+	// Pressing g on a dir link (after chord timeout) shows a non-Git hint instead of failing or launching lazygit.
+	_, gCmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
+	drainCmd(gCmd)
+	if !strings.Contains(m.View(), "非 Git 目录链接") {
+		t.Fatalf("expected non-Git hint when pressing g on dir link:\n%s", m.View())
+	}
+
+	// Action menu hides Git-only actions and shows Live Grep + subshell.
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	actionView := m.View()
+	if !strings.Contains(actionView, "Live Grep") || !strings.Contains(actionView, "子 Shell") {
+		t.Fatalf("expected dir action menu to show Live Grep and subshell:\n%s", actionView)
+	}
+	if strings.Contains(actionView, "git fetch") || strings.Contains(actionView, "lazygit") {
+		t.Fatalf("expected dir action menu to omit Git-only actions:\n%s", actionView)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+
+	// Ctrl+f Live Grep targets live/dot_agents and finds SKILL.md!
+	if _, err := exec.LookPath("rg"); err == nil {
+		m.Update(tea.KeyMsg{Type: tea.KeyCtrlF})
+		var lastCmd tea.Cmd
+		for _, ch := range "dir_link_grep_beacon_42" {
+			_, lastCmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{ch}})
+		}
+		drainCmd(lastCmd)
+		grepView := m.View()
+		if !strings.Contains(grepView, "SKILL.md") || !strings.Contains(grepView, "dir_link_grep_beacon_42") {
+			t.Fatalf("expected Live Grep inside dir link to find SKILL.md:\n%s", grepView)
+		}
+	}
+}

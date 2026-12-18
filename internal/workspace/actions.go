@@ -34,6 +34,9 @@ type Change struct {
 
 // CanPush reports whether r has a matching origin upstream and is ready to push.
 func (r Repository) CanPush() bool {
+	if r.IsDirLink() {
+		return false
+	}
 	return r.Branch != "" && r.Branch != "(detached)" && r.Upstream == "origin/"+r.Branch && r.Behind == 0 && (r.Target == "" || r.Branch == r.Target)
 }
 
@@ -46,6 +49,9 @@ func (d Delivery) Plan(repos []Repository) ([]Change, error) {
 	pending := map[string][]Repository{}
 	var changes []Change
 	for _, r := range slices.Backward(repos) {
+		if r.IsDirLink() {
+			continue
+		}
 		if r.IsScanDeferred() || r.HasInspectProblem() {
 			return nil, fmt.Errorf("%s: incomplete scan (%s); refusing delivery", r.Path, r.Blocker())
 		}

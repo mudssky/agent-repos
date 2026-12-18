@@ -662,6 +662,12 @@ func repoBriefState(l i18n.Language, r workspace.Repository) string {
 	if r.HasLinkProblem() {
 		return "link " + r.LinkStatus
 	}
+	if r.IsDirLink() {
+		if r.Missing {
+			return l.T("common.missing")
+		}
+		return l.T("common.dir")
+	}
 	var parts []string
 	if r.IsLazyUncloned() {
 		parts = append(parts, l.T("common.lazy"))

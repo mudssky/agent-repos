@@ -115,6 +115,7 @@ const (
 	LocalSourceNote    = "based on local tracking refs; remote fast-forward availability is not guaranteed without fetch"
 	childrenFirstNote  = "children run before parents so parent updates or commits cannot redirect or outpace child operations"
 	noImplicitStageMsg = "submodule pointer differences are reported separately and never staged automatically"
+	dirLinkSkipReason  = "directory link (non-Git)"
 )
 
 // Options computes the ordered menu/plan choices for repos.
@@ -128,7 +129,7 @@ func Options(l i18n.Language, repos []Repository) []Choice {
 	}
 	var conflict, missing, dirty, blocked, tracked, lag, lagBlocked, pins bool
 	for _, r := range repos {
-		if r.IsLazyUncloned() {
+		if r.IsLazyUncloned() || r.IsDirLink() {
 			continue
 		}
 		if r.Behind > 0 && (r.Kind != "submodule" || r.Target != "") {
@@ -305,6 +306,10 @@ func BuildActionPlan(action string, w *Workspace, scope PlanScope, recommended b
 				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "lazy (not cloned)"})
 				continue
 			}
+			if r.IsDirLink() {
+				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: dirLinkSkipReason})
+				continue
+			}
 			if why := r.Blocker(); why != "" {
 				p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: why})
 				continue
@@ -374,6 +379,8 @@ func BuildActionPlan(action string, w *Workspace, scope PlanScope, recommended b
 			switch {
 			case r.IsLazyUncloned():
 				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "lazy (not cloned)"})
+			case r.IsDirLink():
+				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: dirLinkSkipReason})
 			case r.Kind == "submodule" && r.Target == "":
 				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "pinned submodule"})
 			case r.Blocker() != "":
@@ -405,7 +412,9 @@ func BuildActionPlan(action string, w *Workspace, scope PlanScope, recommended b
 				})
 			} else {
 				why := r.Blocker()
-				if why == "" {
+				if r.IsDirLink() && why == "" {
+					why = dirLinkSkipReason
+				} else if why == "" {
 					why = "no same-name origin tracking branch"
 				}
 				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: why})
@@ -428,6 +437,10 @@ func BuildActionPlan(action string, w *Workspace, scope PlanScope, recommended b
 		for _, r := range w.Repos {
 			if r.IsLazyUncloned() {
 				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "lazy (not cloned)"})
+				continue
+			}
+			if r.IsDirLink() {
+				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: dirLinkSkipReason})
 				continue
 			}
 			if r.Kind == "linked" && r.Missing {

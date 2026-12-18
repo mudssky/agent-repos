@@ -17,6 +17,11 @@ const (
 	LinkPolicyExplicit = "explicit"
 	// LinkPolicyDefault lets an active linked repository participate in normal workspace selection.
 	LinkPolicyDefault = "default"
+
+	// LinkKindRepo declares a linked external Git repository (default).
+	LinkKindRepo = "repo"
+	// LinkKindDir declares a linked external non-Git directory (e.g. ~/.agents).
+	LinkKindDir = "dir"
 )
 
 // LinkPathSpec declares candidate target paths for a shared linkTemplate across platforms.
@@ -92,6 +97,7 @@ func (p LinkPathSpec) ForOS(goos string) string {
 // Candidate templates never grant external directory access automatically; each machine
 // must explicitly activate them via `agent-repos links apply`.
 type LinkTemplate struct {
+	Kind   string       `yaml:"kind,omitempty"`
 	Path   LinkPathSpec `yaml:"path"`
 	Branch string       `yaml:"branch,omitempty"`
 	Remote string       `yaml:"remote,omitempty"`
@@ -99,6 +105,14 @@ type LinkTemplate struct {
 	Tags   []string     `yaml:"tags,omitempty"`
 	Mount  *bool        `yaml:"mount,omitempty"`
 	Policy string       `yaml:"policy,omitempty"`
+}
+
+// EffectiveKind returns the normalized link kind (defaults to "repo").
+func (t LinkTemplate) EffectiveKind() string {
+	if k := strings.TrimSpace(t.Kind); k != "" {
+		return k
+	}
+	return LinkKindRepo
 }
 
 // EffectiveMount reports whether this template mounts a local workspace directory link (default true).
@@ -130,6 +144,16 @@ func ValidateLinkKey(key string) error {
 	return nil
 }
 
+// ValidateLinkKind checks that kind is empty, "repo", or "dir".
+func ValidateLinkKind(kind string) error {
+	switch strings.TrimSpace(kind) {
+	case "", LinkKindRepo, LinkKindDir:
+		return nil
+	default:
+		return fmt.Errorf("invalid link kind %q (expected repo or dir)", kind)
+	}
+}
+
 // ValidateLinkPolicy checks that policy is empty, "explicit", or "default".
 func ValidateLinkPolicy(policy string) error {
 	switch strings.TrimSpace(policy) {
@@ -148,11 +172,20 @@ func validateLinkTemplates(templates map[string]LinkTemplate, repos map[string]D
 		if _, conflict := repos[key]; conflict {
 			return fmt.Errorf("linkTemplates: %q conflicts with repos entry", key)
 		}
+		if err := ValidateLinkKind(tpl.Kind); err != nil {
+			return fmt.Errorf("linkTemplates[%q]: %w", key, err)
+		}
 		if !tpl.Path.HasAny() {
 			return fmt.Errorf("linkTemplates[%q]: path must declare at least one platform or default path", key)
 		}
 		if err := ValidateLinkPolicy(tpl.Policy); err != nil {
 			return fmt.Errorf("linkTemplates[%q]: %w", key, err)
+		}
+		tpl.Kind = strings.TrimSpace(tpl.Kind)
+		tpl.Branch = strings.TrimSpace(tpl.Branch)
+		tpl.Remote = strings.TrimSpace(tpl.Remote)
+		if tpl.EffectiveKind() == LinkKindDir && (tpl.Branch != "" || tpl.Remote != "") {
+			return fmt.Errorf("linkTemplates[%q]: branch and remote are not allowed for kind: dir", key)
 		}
 		for _, tag := range tpl.Tags {
 			if err := ValidateTag(tag); err != nil {
@@ -160,8 +193,6 @@ func validateLinkTemplates(templates map[string]LinkTemplate, repos map[string]D
 			}
 		}
 		tpl.Tags = MergeTags(tpl.Tags)
-		tpl.Branch = strings.TrimSpace(tpl.Branch)
-		tpl.Remote = strings.TrimSpace(tpl.Remote)
 		tpl.Desc = strings.TrimSpace(tpl.Desc)
 		tpl.Policy = strings.TrimSpace(tpl.Policy)
 		templates[key] = tpl

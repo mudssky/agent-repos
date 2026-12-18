@@ -206,3 +206,40 @@ func TestRenderManagedExcludesAndPruneEmptyParents(t *testing.T) {
 		t.Fatalf("expected sibling file preserved: %v", err)
 	}
 }
+
+func TestResolveRuleKindDirAndOverrideValidation(t *testing.T) {
+	env := RuntimeEnv{
+		GOOS:      "linux",
+		HomeDir:   "/home/alice",
+		LookupEnv: mapLookup(map[string]string{"HOME": "/home/alice"}),
+	}
+	repoTpl := manifest.LinkTemplate{
+		Path: manifest.LinkPathSpec{Default: "~/.agents"},
+	}
+	dirTpl := manifest.LinkTemplate{
+		Kind: manifest.LinkKindDir,
+		Path: manifest.LinkPathSpec{Default: "~/.agents"},
+	}
+
+	rRepo := ResolveRule("live/dot_agents", repoTpl, nil, env)
+	rDir := ResolveRule("live/dot_agents", dirTpl, nil, env)
+	if rRepo.Kind != manifest.LinkKindRepo {
+		t.Fatalf("expected default kind=repo, got %q", rRepo.Kind)
+	}
+	if rDir.Kind != manifest.LinkKindDir || rDir.ResolveErr != nil {
+		t.Fatalf("expected kind=dir with nil ResolveErr, got %+v", rDir)
+	}
+	if rRepo.RuleFingerprint == rDir.RuleFingerprint {
+		t.Fatalf("expected kind=dir to produce a distinct rule fingerprint from kind=repo")
+	}
+
+	// linkOverrides must not inject branch/remote onto a kind: dir template.
+	badOv := &config.LinkOverride{
+		Key:    "live/dot_agents",
+		Branch: "main",
+	}
+	rBad := ResolveRule("live/dot_agents", dirTpl, badOv, env)
+	if rBad.ResolveErr == nil || !strings.Contains(rBad.ResolveErr.Error(), "kind: dir") {
+		t.Fatalf("expected ResolveErr when override sets branch on kind: dir, got %+v", rBad)
+	}
+}

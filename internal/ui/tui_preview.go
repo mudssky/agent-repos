@@ -28,13 +28,15 @@ const (
 )
 
 type repoPreviewData struct {
-	Path     string
-	Head     string
-	Files    []string
-	Commits  []string
-	Scripts  []string
-	LoadedAt time.Time
-	Err      string
+	Path       string
+	Head       string
+	IsDir      bool
+	DirEntries []string
+	Files      []string
+	Commits    []string
+	Scripts    []string
+	LoadedAt   time.Time
+	Err        string
 }
 
 type previewDebounceMsg struct {
@@ -105,9 +107,14 @@ func fetchRepoPreviewData(ctx context.Context, r workspace.Repository) repoPrevi
 	data := repoPreviewData{
 		Path:     r.Path,
 		Head:     r.Head,
+		IsDir:    r.IsDirLink(),
 		LoadedAt: time.Now(),
 	}
 	if r.Dir == "" || r.Missing {
+		return data
+	}
+	if r.IsDirLink() {
+		data.DirEntries = fetchDirPreviewEntries(r.Dir, previewFileLimit)
 		return data
 	}
 	if raw, err := gitx.GitReadContext(ctx, r.Dir, "status", "--porcelain=v1", "-z"); err == nil && raw != "" {
@@ -129,6 +136,43 @@ func fetchRepoPreviewData(ctx context.Context, r workspace.Repository) repoPrevi
 		data.Scripts = names
 	}
 	return data
+}
+
+func fetchDirPreviewEntries(dir string, limit int) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var dirs, files []string
+	for _, e := range entries {
+		name := e.Name()
+		isDir := e.IsDir()
+		if !isDir && e.Type()&os.ModeSymlink != 0 {
+			if info, statErr := os.Stat(filepath.Join(dir, name)); statErr == nil && info.IsDir() {
+				isDir = true
+			}
+		}
+		if isDir {
+			sub, subErr := os.ReadDir(filepath.Join(dir, name))
+			if subErr == nil {
+				dirs = append(dirs, fmt.Sprintf("%s/ (%d)", name, len(sub)))
+			} else {
+				dirs = append(dirs, name+"/")
+			}
+		} else {
+			files = append(files, name)
+		}
+	}
+	sort.Strings(dirs)
+	sort.Strings(files)
+	all := make([]string, 0, len(dirs)+len(files))
+	all = append(all, dirs...)
+	all = append(all, files...)
+	if limit > 0 && len(all) > limit {
+		rest := len(all) - limit
+		all = append(all[:limit], fmt.Sprintf("… (+%d)", rest))
+	}
+	return all
 }
 
 func parsePreviewStatusFiles(raw string, limit int) []string {
@@ -253,6 +297,13 @@ func rescanSingleRepoCmd(r workspace.Repository, timeout time.Duration) tea.Cmd 
 			defer cancel()
 		}
 		updated := r
+		if r.IsDirLink() {
+			info, statErr := os.Stat(r.Dir)
+			updated.Missing = r.Dir == "" || statErr != nil || !info.IsDir()
+			updated.ScanDeferred = false
+			updated.ScanCached = false
+			return repoRescanMsg{path: r.Path, repo: updated}
+		}
 		updated.Missing = !gitx.Exists(filepath.Join(r.Dir, ".git"))
 		updated.ScanDeferred = false
 		updated.ScanCached = false

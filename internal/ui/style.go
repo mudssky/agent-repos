@@ -52,6 +52,12 @@ func RepoPriority(r workspace.Repository) int {
 	if r.HasInspectProblem() || r.HasLinkProblem() || r.Conflicts > 0 || r.Operation != "" || (r.Ahead > 0 && r.Behind > 0) {
 		return priorityBlocked
 	}
+	if r.IsDirLink() {
+		if r.Missing {
+			return priorityWarn
+		}
+		return priorityClean
+	}
 	if r.Staged || r.Changes > 0 {
 		return priorityDirty
 	}
