@@ -1,0 +1,32 @@
+{
+  "id": "tui-mouse-support",
+  "name": "tui-mouse-support",
+  "title": "控制塔 TUI 鼠标交互支持与可开关配置（tui.mouse）",
+  "description": "为 agent-repos tui 增加完整鼠标交互：左右双栏点击切换焦点、单击选中行、双击/点击折叠箭头展开或折叠分组、滚轮在左右栏各自独立滚动、弹窗点击选择与弹窗外点击关闭、点击底栏键帽触发动作；新增 tui.mouse（默认 true）配置开关，并在交接外部工具（lazygit/shell）时自动让出与恢复鼠标捕获。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-18",
+  "completedAt": "2026-12-18",
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "internal/config/tui.go",
+    "internal/ui/dashboard.go",
+    "internal/ui/tui_browser.go",
+    "internal/ui/tui_mouse.go",
+    "internal/cli/tui_control_tower_test.go"
+  ],
+  "notes": "",
+  "meta": {}
+}
