@@ -128,18 +128,17 @@ func (l Language) Reason(why string) string {
 	return why
 }
 
-// Diagnostic prefixes an error with a localized hint while preserving original Git diagnostics.
+// Diagnostic prefixes an error with a localized actionable hint while keeping concise error context.
 func (l Language) Diagnostic(err error) string {
-	if l != "zh-CN" {
-		return err.Error()
-	}
 	diag := l.Bundle().Diagnostics
-	hint := diag.Default
+	msg := err.Error()
 	for _, rule := range diag.Rules {
-		if strings.Contains(err.Error(), rule.Match) {
-			hint = rule.Hint
-			break
+		if strings.Contains(msg, rule.Match) {
+			return rule.Hint + "\n" + msg
 		}
 	}
-	return hint + "\n" + err.Error()
+	if l == "zh-CN" && diag.Default != "" {
+		return diag.Default + "\n" + msg
+	}
+	return msg
 }

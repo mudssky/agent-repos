@@ -125,9 +125,15 @@ type WorktreeIdentity struct {
 func InspectWorktreeContext(ctx context.Context, dir string) (WorktreeIdentity, error) {
 	out, err := GitReadContext(ctx, dir, "rev-parse", "--is-bare-repository", "--show-toplevel", "--absolute-git-dir")
 	if err != nil {
-		if ctx.Err() == nil && strings.Contains(err.Error(), "must be run in a work tree") {
-			if bare, berr := GitReadContext(ctx, dir, "rev-parse", "--is-bare-repository"); berr == nil && strings.TrimSpace(bare) == "true" {
-				return WorktreeIdentity{IsBare: true}, fmt.Errorf("bare Git repository is not supported: %s", dir)
+		if ctx.Err() == nil {
+			lowerErr := strings.ToLower(err.Error())
+			if strings.Contains(lowerErr, "not a git repository") {
+				return WorktreeIdentity{}, fmt.Errorf("not a git repository: %s", dir)
+			}
+			if strings.Contains(lowerErr, "must be run in a work tree") {
+				if bare, berr := GitReadContext(ctx, dir, "rev-parse", "--is-bare-repository"); berr == nil && strings.TrimSpace(bare) == "true" {
+					return WorktreeIdentity{IsBare: true}, fmt.Errorf("bare Git repository is not supported: %s", dir)
+				}
 			}
 		}
 		return WorktreeIdentity{}, err
