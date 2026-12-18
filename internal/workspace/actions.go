@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -23,6 +24,7 @@ type Delivery struct {
 	SyncFirst      bool
 	PushOnly       bool
 	NetConcurrency int
+	Observer       BatchObserver
 }
 
 // Change describes a single planned repository commit/push step in children-first order.
@@ -219,7 +221,7 @@ func (d Delivery) ExecuteWithReport(repos []Repository) (ExecutionReport, error)
 		if netLimit <= 0 {
 			netLimit = gitx.DefaultNetworkConcurrency()
 		}
-		syncRep, err := SyncBehindWithOptions(context.Background(), repos, netLimit)
+		syncRep, err := SyncBehindWithObserver(context.Background(), repos, netLimit, d.Observer)
 		for _, res := range syncRep.Results {
 			if res.Status != "skipped" {
 				report.Results = append(report.Results, res)
@@ -232,6 +234,15 @@ func (d Delivery) ExecuteWithReport(repos []Repository) (ExecutionReport, error)
 			return report, err
 		}
 	}
+	commitTotal := 0
+	for _, c := range changes {
+		if c.Commit {
+			commitTotal++
+		}
+	}
+	if commitTotal > 0 {
+		EmitBatchEvent(d.Observer, BatchEvent{Kind: BatchEventPhase, Phase: PhaseCommit, Total: commitTotal})
+	}
 	heads := map[string]string{}
 	for i := range changes {
 		c := &changes[i]
@@ -243,6 +254,8 @@ func (d Delivery) ExecuteWithReport(repos []Repository) (ExecutionReport, error)
 		if len(c.Links) > 0 {
 			op = "snapshot+commit"
 		}
+		started := time.Now()
+		EmitBatchEvent(d.Observer, BatchEvent{Kind: BatchEventItemStart, Phase: PhaseCommit, Total: commitTotal, RepoPath: r.Path, Operation: op})
 		beforeHead := r.Head
 		var stepErr error
 		if err := r.Recheck(); err != nil {
@@ -295,6 +308,11 @@ func (d Delivery) ExecuteWithReport(repos []Repository) (ExecutionReport, error)
 			}
 		}
 		if stepErr != nil {
+			EmitBatchEvent(d.Observer, BatchEvent{
+				Kind: BatchEventItemDone, Phase: PhaseCommit, Total: commitTotal,
+				RepoPath: r.Path, Operation: op, Status: resultStatusFailed, Detail: stepErr.Error(),
+				Duration: time.Since(started), Highlight: true,
+			})
 			report.Results = append(report.Results, RepoResult{
 				Path: r.Path, Operation: op, Status: "failed", BeforeHead: beforeHead, Error: stepErr.Error(),
 			})
@@ -303,6 +321,11 @@ func (d Delivery) ExecuteWithReport(repos []Repository) (ExecutionReport, error)
 			report.Error = stepErr.Error()
 			return report, stepErr
 		}
+		EmitBatchEvent(d.Observer, BatchEvent{
+			Kind: BatchEventItemDone, Phase: PhaseCommit, Total: commitTotal,
+			RepoPath: r.Path, Operation: op, Status: resultStatusSucceeded, Detail: ShortSHA(newHead),
+			Duration: time.Since(started), Highlight: true,
+		})
 		heads[r.Path] = newHead
 		r.Head = newHead
 		r.index = ""
@@ -311,15 +334,30 @@ func (d Delivery) ExecuteWithReport(repos []Repository) (ExecutionReport, error)
 		})
 	}
 	if d.Push {
+		if len(changes) > 0 {
+			EmitBatchEvent(d.Observer, BatchEvent{Kind: BatchEventPhase, Phase: PhasePush, Total: len(changes)})
+		}
 		for i, c := range changes {
 			r := c.Repo
+			started := time.Now()
+			EmitBatchEvent(d.Observer, BatchEvent{Kind: BatchEventItemStart, Phase: PhasePush, Total: len(changes), RepoPath: r.Path, Operation: opPush})
 			var stepErr error
 			if err := r.Recheck(); err != nil {
 				stepErr = err
-			} else if _, err := gitx.Git(r.Dir, "push", "--no-follow-tags", "--recurse-submodules=check", "origin", r.Head+":refs/heads/"+r.Branch); err != nil {
-				stepErr = err
+			} else {
+				pushCtx, cancel := withNetworkTimeout(context.Background())
+				_, pushErr := gitx.GitContext(pushCtx, r.Dir, "push", "--no-follow-tags", "--recurse-submodules=check", "origin", r.Head+":refs/heads/"+r.Branch)
+				cancel()
+				if pushErr != nil {
+					stepErr = pushErr
+				}
 			}
 			if stepErr != nil {
+				EmitBatchEvent(d.Observer, BatchEvent{
+					Kind: BatchEventItemDone, Phase: PhasePush, Total: len(changes),
+					RepoPath: r.Path, Operation: opPush, Status: resultStatusFailed, Detail: stepErr.Error(),
+					Duration: time.Since(started), Highlight: true,
+				})
 				report.Results = append(report.Results, RepoResult{
 					Path: r.Path, Operation: "push", Status: "failed", BeforeHead: r.Head, Error: stepErr.Error(),
 				})
@@ -327,6 +365,11 @@ func (d Delivery) ExecuteWithReport(repos []Repository) (ExecutionReport, error)
 				report.Error = stepErr.Error()
 				return report, stepErr
 			}
+			EmitBatchEvent(d.Observer, BatchEvent{
+				Kind: BatchEventItemDone, Phase: PhasePush, Total: len(changes),
+				RepoPath: r.Path, Operation: opPush, Status: resultStatusSucceeded,
+				Duration: time.Since(started), Highlight: true,
+			})
 			report.Results = append(report.Results, RepoResult{
 				Path: r.Path, Operation: "push", Status: "succeeded", BeforeHead: r.Head, AfterHead: r.Head,
 			})

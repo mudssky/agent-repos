@@ -13,6 +13,7 @@ syncPrompt:
 #   fetchOnStart: false
 #   mode: best-effort # best-effort (default: sync clean repos & report blocked) or strict (fail fast)
 #   missing: skip # skip (default: ignore uncloned repos with footer summary) or fail (block sync on missing)
+#   push: true # true (default: sync pulls behind and pushes ahead commits) or false (pull-only sync)
 # scan:
 #   timeout: 15s # per-repository Git scan timeout (e.g. 15s, 30s, or 0 to disable)
 #   concurrency: auto # auto or 1-32 (per-machine local scan workers; lower e.g. 2 on slow USB disks)
@@ -32,6 +33,7 @@ syncPrompt:
 #   columns: auto # auto or comma-separated subset of path,remote,source,branch,status,desc
 #   showMissing: summary # summary (default folded footer), all, hide
 #   showClean: all # all (default with clean divider), summary, hide
+#   progress: stream # stream (default: live events + progress bar), bar (single-line bar), log (line-by-line), off
 # tui:
 #   gitTool: lazygit # external Git TUI launched by 'g' (e.g. lazygit, gitui, or ["lazygit", "-ucd", "..."])
 #   startView: dashboard # dashboard (default) or browser (open two-pane control tower directly)

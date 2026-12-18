@@ -54,8 +54,8 @@ var localTemplate []byte
 // Keys lists all supported configuration keys for config get/set/unset.
 var Keys = []string{
 	"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt",
-	"sync.fetchOnStart", "sync.mode", "sync.missing", keyScanTimeout, keyScanConcurrency, keyScanCacheTTL, keyConcurrency, keyLogsKeep, keyLogsMaxAge,
-	"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns", "ui.showMissing", "ui.showClean",
+	"sync.fetchOnStart", "sync.mode", "sync.missing", "sync.push", keyScanTimeout, keyScanConcurrency, keyScanCacheTTL, keyConcurrency, keyLogsKeep, keyLogsMaxAge,
+	"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns", "ui.showMissing", "ui.showClean", "ui.progress",
 	keyViewBase, keyViewMode, keyViewBranch,
 }
 
@@ -612,7 +612,7 @@ func editConfigFile(file, gitRoot string, isLocal bool, args []string) error {
 				return err
 			}
 			value.SetString(text)
-			if key == "sync.fetchOnStart" {
+			if key == "sync.fetchOnStart" || key == "sync.push" {
 				value.Tag = "!!bool"
 				value.Style = 0
 			}

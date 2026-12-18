@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mudssky/agent-repos/internal/gitx"
 )
@@ -26,49 +27,85 @@ const (
 	AttentionFetchFailed = "fetch_failed"
 	// AttentionFFFailed marks repositories whose fast-forward execution failed.
 	AttentionFFFailed = "ff_failed"
+	// AttentionPushFailed marks repositories whose push execution failed during bidirectional sync.
+	AttentionPushFailed = "push_failed"
 
 	actionAskUser               = "ask_user"
 	actionIgnoreUnlessRequested = "ignore_unless_requested"
 	actionRetryOrReport         = "retry_or_report"
 )
 
-// SyncSkipBlockedOptions configures best-effort fast-forward syncing that skips blocked
+// SyncSkipBlockedOptions configures best-effort pull or bidirectional sync that skips blocked
 // repositories and returns structured options + recommended actions for humans and agents.
 type SyncSkipBlockedOptions struct {
+	Action        string // "sync" (default) or "pull"
 	NetLimit      int
 	BehindOnly    bool
 	DryRun        bool
-	FailOnMissing bool         // When true (sync.missing=fail), uncloned repositories fail the sync report.
-	AllRepos      []Repository // Full workspace repository list for runtime/deferred next-step hints
+	FailOnMissing bool          // When true (sync.missing=fail), uncloned repositories fail the sync report.
+	Push          bool          // When true, push ahead commits children-first after fast-forwarding behind repos.
+	AllRepos      []Repository  // Full workspace repository list for runtime/deferred next-step hints
+	Observer      BatchObserver // Optional real-time progress observer for fetch/fast-forward/push stages.
 }
 
 // SyncSkipBlockedWithOptions fast-forwards every clean, tracking repository in repos
-// (children first), skips blocked repositories without aborting healthy ones, and populates
-// structured Attention items (with Options and Recommended guidance) plus NextSteps.
-// It returns a non-nil error only when an eligible repository encounters a real fetch or
-// fast-forward execution failure (or when FailOnMissing is enabled and missing repos exist).
+// (children first), optionally pushes eligible ahead repositories (including repositories with
+// uncommitted worktree edits when opts.Push is true), skips blocked repositories without aborting
+// healthy ones, and populates structured Attention items plus NextSteps.
 func SyncSkipBlockedWithOptions(ctx context.Context, repos []Repository, opts SyncSkipBlockedOptions) (ExecutionReport, error) {
 	if opts.NetLimit <= 0 {
 		opts.NetLimit = gitx.DefaultNetworkConcurrency()
 	}
+	action := opts.Action
+	if action == "" {
+		action = actionSyncName
+	}
 	report := ExecutionReport{
-		Action:  actionSyncName,
+		Action:  action,
 		DryRun:  opts.DryRun,
 		Success: true,
 		Summary: &SyncSummary{},
 		Results: []RepoResult{},
 	}
 
-	candidates, attention, skippedResults, missingErrs := partitionSkipBlockedRepos(repos, opts.BehindOnly, opts.FailOnMissing, report.Summary)
+	candidates, attention, skippedResults, missingErrs := partitionSkipBlockedRepos(repos, opts.BehindOnly, opts.FailOnMissing, opts.Push, report.Summary)
 	if opts.DryRun {
 		return finalizeSkipBlockedDryRun(repos, candidates, attention, skippedResults, opts, report), nil
 	}
 
-	targets, fetchErrs := preflightSkipBlockedTargets(ctx, repos, candidates, opts.NetLimit)
+	plans, fetchErrs := preflightSkipBlockedTargets(ctx, repos, candidates, opts.NetLimit, opts.Observer)
 	execErrs := append([]error(nil), missingErrs...)
-	var queue []Repository
-	for k, idx := range candidates {
-		r := repos[idx]
+	ffQueue, pushQueue, attention, execErrs := collectSkipBlockedQueues(repos, candidates, plans, fetchErrs, opts, &report, attention, execErrs)
+	attention, execErrs = executeSkipBlockedFastForwards(ctx, ffQueue, opts.Observer, &report, attention, execErrs)
+	attention, execErrs = executeSkipBlockedPushes(ctx, pushQueue, opts.Observer, &report, attention, execErrs)
+
+	report.Results = append(report.Results, skippedResults...)
+	sortAttentionItems(attention)
+	report.Attention = attention
+	excludedRuntime, excludedDeferred := countUnselectedScope(opts.AllRepos, repos)
+	report.Summary.ExcludedRuntime = excludedRuntime
+	report.Summary.ExcludedDeferred = excludedDeferred
+	report.NextSteps = buildSyncNextSteps(attention, excludedRuntime, excludedDeferred)
+	if err := errors.Join(execErrs...); err != nil {
+		report.Success = false
+		report.Error = err.Error()
+		return report, err
+	}
+	return report, nil
+}
+
+func collectSkipBlockedQueues(
+	repos []Repository,
+	candidates []preflightCandidate,
+	plans []syncPlanResult,
+	fetchErrs []error,
+	opts SyncSkipBlockedOptions,
+	report *ExecutionReport,
+	attention []AttentionItem,
+	execErrs []error,
+) (ffQueue, pushQueue []Repository, nextAttention []AttentionItem, nextErrs []error) {
+	for k, c := range candidates {
+		r := repos[c.index]
 		if fetchErrs[k] != nil {
 			item, isFatal := classifyPreflightError(r, fetchErrs[k])
 			attention = append(attention, item)
@@ -86,22 +123,45 @@ func SyncSkipBlockedWithOptions(ctx context.Context, repos []Repository, opts Sy
 			}
 			continue
 		}
-		if targets[k] != "" {
-			r.targetSHA = targets[k]
-			queue = append(queue, r)
-		} else {
+		switch {
+		case plans[k].ffTarget != "":
+			r.targetSHA = plans[k].ffTarget
+			ffQueue = append(ffQueue, r)
+		case opts.Push && !opts.BehindOnly && plans[k].pushEligible && r.CanPush():
+			pushQueue = append(pushQueue, r)
+		default:
 			report.Summary.UpToDate++
 			report.Results = append(report.Results, RepoResult{
 				Path: r.Path, Operation: opFastForward, Status: resultStatusSkipped, BeforeHead: r.Head, AfterHead: r.Head,
 			})
 		}
 	}
+	// Execute children-first so parent updates/pushes never outpace nested children.
+	slices.Reverse(ffQueue)
+	slices.Reverse(pushQueue)
+	return ffQueue, pushQueue, attention, execErrs
+}
 
-	// Execute children-first so parent fast-forwards never outpace nested children.
-	slices.Reverse(queue)
+func executeSkipBlockedFastForwards(
+	ctx context.Context,
+	queue []Repository,
+	obs BatchObserver,
+	report *ExecutionReport,
+	attention []AttentionItem,
+	execErrs []error,
+) ([]AttentionItem, []error) {
+	if len(queue) > 0 {
+		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventPhase, Phase: PhaseFastForward, Total: len(queue)})
+	}
 	for _, r := range queue {
-		stepErr := applySingleFastForward(ctx, r, r.targetSHA)
-		if stepErr != nil {
+		started := time.Now()
+		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventItemStart, Phase: PhaseFastForward, Total: len(queue), RepoPath: r.Path, Operation: opFastForward})
+		if stepErr := applySingleFastForward(ctx, r, r.targetSHA); stepErr != nil {
+			EmitBatchEvent(obs, BatchEvent{
+				Kind: BatchEventItemDone, Phase: PhaseFastForward, Total: len(queue),
+				RepoPath: r.Path, Operation: opFastForward, Status: resultStatusFailed, Detail: stepErr.Error(),
+				Duration: time.Since(started), Highlight: true,
+			})
 			report.Summary.Failed++
 			execErrs = append(execErrs, fmt.Errorf("%s: %w", r.Path, stepErr))
 			attention = append(attention, buildFFFailedAttention(r, stepErr))
@@ -110,34 +170,74 @@ func SyncSkipBlockedWithOptions(ctx context.Context, repos []Repository, opts Sy
 			})
 			continue
 		}
+		EmitBatchEvent(obs, BatchEvent{
+			Kind: BatchEventItemDone, Phase: PhaseFastForward, Total: len(queue),
+			RepoPath: r.Path, Operation: opFastForward, Status: resultStatusSucceeded,
+			Detail: ShortSHA(r.Head) + "->" + ShortSHA(r.targetSHA), Duration: time.Since(started), Highlight: true,
+		})
 		report.Summary.Updated++
 		report.Results = append(report.Results, RepoResult{
 			Path: r.Path, Operation: opFastForward, Status: resultStatusSucceeded, BeforeHead: r.Head, AfterHead: r.targetSHA,
 		})
 	}
-
-	report.Results = append(report.Results, skippedResults...)
-	sortAttentionItems(attention)
-	report.Attention = attention
-	excludedRuntime, excludedDeferred := countUnselectedScope(opts.AllRepos, repos)
-	report.Summary.ExcludedRuntime = excludedRuntime
-	report.Summary.ExcludedDeferred = excludedDeferred
-	report.NextSteps = buildSyncNextSteps(attention, excludedRuntime, excludedDeferred)
-	if err := errors.Join(execErrs...); err != nil {
-		report.Success = false
-		report.Error = err.Error()
-		return report, err
-	}
-	return report, nil
+	return attention, execErrs
 }
 
-func partitionSkipBlockedRepos(repos []Repository, behindOnly, failOnMissing bool, summary *SyncSummary) (candidates []int, attention []AttentionItem, skipped []RepoResult, missingErrs []error) {
+func executeSkipBlockedPushes(
+	ctx context.Context,
+	queue []Repository,
+	obs BatchObserver,
+	report *ExecutionReport,
+	attention []AttentionItem,
+	execErrs []error,
+) ([]AttentionItem, []error) {
+	if len(queue) > 0 {
+		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventPhase, Phase: PhasePush, Total: len(queue)})
+	}
+	for _, r := range queue {
+		started := time.Now()
+		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventItemStart, Phase: PhasePush, Total: len(queue), RepoPath: r.Path, Operation: opPush})
+		if stepErr := applySinglePush(ctx, r); stepErr != nil {
+			EmitBatchEvent(obs, BatchEvent{
+				Kind: BatchEventItemDone, Phase: PhasePush, Total: len(queue),
+				RepoPath: r.Path, Operation: opPush, Status: resultStatusFailed, Detail: stepErr.Error(),
+				Duration: time.Since(started), Highlight: true,
+			})
+			report.Summary.Failed++
+			execErrs = append(execErrs, fmt.Errorf("%s: %w", r.Path, stepErr))
+			attention = append(attention, buildPushFailedAttention(r, stepErr))
+			report.Results = append(report.Results, RepoResult{
+				Path: r.Path, Operation: opPush, Status: resultStatusFailed, BeforeHead: r.Head, Error: stepErr.Error(),
+			})
+			continue
+		}
+		EmitBatchEvent(obs, BatchEvent{
+			Kind: BatchEventItemDone, Phase: PhasePush, Total: len(queue),
+			RepoPath: r.Path, Operation: opPush, Status: resultStatusSucceeded, Duration: time.Since(started), Highlight: true,
+		})
+		report.Summary.Pushed++
+		report.Results = append(report.Results, RepoResult{
+			Path: r.Path, Operation: opPush, Status: resultStatusSucceeded, BeforeHead: r.Head, AfterHead: r.Head,
+		})
+	}
+	return attention, execErrs
+}
+
+func partitionSkipBlockedRepos(
+	repos []Repository,
+	behindOnly, failOnMissing, push bool,
+	summary *SyncSummary,
+) (candidates []preflightCandidate, attention []AttentionItem, skipped []RepoResult, missingErrs []error) {
 	for i, r := range repos {
 		if r.IsLazyUncloned() || r.IsDirLink() || (r.Kind == kindSubmodule && r.Target == "") {
 			summary.Skipped++
 			skipped = append(skipped, RepoResult{
 				Path: r.Path, Operation: opFastForward, Status: resultStatusSkipped, BeforeHead: r.Head, AfterHead: r.Head,
 			})
+			continue
+		}
+		if push && !behindOnly && canDirtyRepoPush(r) {
+			candidates = append(candidates, preflightCandidate{index: i, dirtyPushOnly: true})
 			continue
 		}
 		if why := r.Blocker(); why != "" {
@@ -178,21 +278,28 @@ func partitionSkipBlockedRepos(repos []Repository, behindOnly, failOnMissing boo
 			})
 			continue
 		}
-		candidates = append(candidates, i)
+		candidates = append(candidates, preflightCandidate{index: i})
 	}
 	return candidates, attention, skipped, missingErrs
 }
 
 func finalizeSkipBlockedDryRun(
 	repos []Repository,
-	candidates []int,
+	candidates []preflightCandidate,
 	attention []AttentionItem,
 	skipped []RepoResult,
 	opts SyncSkipBlockedOptions,
 	report ExecutionReport,
 ) ExecutionReport {
-	for _, repoIdx := range slices.Backward(candidates) {
-		r := repos[repoIdx]
+	for _, c := range slices.Backward(candidates) {
+		r := repos[c.index]
+		if c.dirtyPushOnly || (opts.Push && !opts.BehindOnly && r.Ahead > 0 && r.CanPush()) {
+			report.Summary.PlannedPush++
+			report.Results = append(report.Results, RepoResult{
+				Path: r.Path, Operation: opPush, Status: resultStatusPlanned, BeforeHead: r.Head,
+			})
+			continue
+		}
 		if opts.BehindOnly && r.Behind <= 0 {
 			report.Summary.UpToDate++
 			report.Results = append(report.Results, RepoResult{
@@ -215,10 +322,53 @@ func finalizeSkipBlockedDryRun(
 	return report
 }
 
-func preflightSkipBlockedTargets(ctx context.Context, repos []Repository, candidates []int, netLimit int) ([]string, []error) {
-	return gitx.RunBounded(ctx, len(candidates), netLimit, func(workerCtx context.Context, k int) (string, error) {
-		return repos[candidates[k]].planContext(workerCtx)
+func preflightSkipBlockedTargets(ctx context.Context, repos []Repository, candidates []preflightCandidate, netLimit int, obs BatchObserver) ([]syncPlanResult, []error) {
+	if len(candidates) > 0 {
+		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventPhase, Phase: PhaseFetch, Total: len(candidates)})
+	}
+	return gitx.RunBounded(ctx, len(candidates), netLimit, func(workerCtx context.Context, k int) (syncPlanResult, error) {
+		c := candidates[k]
+		r := repos[c.index]
+		started := time.Now()
+		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventItemStart, Phase: PhaseFetch, Total: len(candidates), RepoPath: r.Path, Operation: PhaseFetch})
+		planRes, err := r.planSyncContext(workerCtx, c.dirtyPushOnly)
+		ev := BatchEvent{
+			Kind:      BatchEventItemDone,
+			Phase:     PhaseFetch,
+			Total:     len(candidates),
+			RepoPath:  r.Path,
+			Operation: opFastForward,
+			Status:    resultStatusSkipped,
+			Duration:  time.Since(started),
+		}
+		if err != nil {
+			_, isFatal := classifyPreflightError(r, err)
+			if isFatal {
+				ev.Status = resultStatusFailed
+				ev.Detail = err.Error()
+				ev.Highlight = true
+			} else {
+				ev.Status = resultStatusBlocked
+				ev.Detail = err.Error()
+			}
+		}
+		EmitBatchEvent(obs, ev)
+		return planRes, err
 	})
+}
+
+func applySinglePush(ctx context.Context, r Repository) error {
+	now := Repository{Dir: r.Dir, Path: r.Path, Kind: r.Kind, URL: r.URL, Target: r.Target}
+	if err := now.InspectContext(ctx); err != nil {
+		return err
+	}
+	if now.Head != r.Head || now.Branch != r.Branch || now.Upstream != "origin/"+r.Branch || now.Conflicts != 0 || now.Operation != "" || now.Behind > 0 {
+		return fmt.Errorf("%s changed during sync; inspect status", r.Path)
+	}
+	netCtx, cancel := withNetworkTimeout(ctx)
+	defer cancel()
+	_, err := gitx.GitContext(netCtx, r.Dir, "push", "--no-follow-tags", "--recurse-submodules=check", "origin", r.Head+":refs/heads/"+r.Branch)
+	return err
 }
 
 func applySingleFastForward(ctx context.Context, r Repository, target string) error {
@@ -266,6 +416,9 @@ func checkoutDetachedSubmodule(ctx context.Context, r Repository, target string)
 
 func classifyPreflightError(r Repository, err error) (AttentionItem, bool) {
 	msg := err.Error()
+	if msg == "local changes" {
+		return buildBlockedAttention(r, msg), false
+	}
 	if strings.Contains(msg, "diverged") || strings.Contains(msg, "cannot fast-forward") || strings.Contains(msg, "not a fast-forward") {
 		return buildDivergedAttention(r, msg), false
 	}
@@ -294,9 +447,25 @@ func buildFFFailedAttention(r Repository, err error) AttentionItem {
 		Action:   actionRetryOrReport,
 		Options: []string{
 			fmt.Sprintf("Inspect repository state: agent-repos status %s --files", r.Path),
-			fmt.Sprintf("Retry fast-forward after reviewing changes: agent-repos sync %s", r.Path),
+			fmt.Sprintf("Retry fast-forward after reviewing changes: agent-repos pull %s", r.Path),
 		},
 		Recommended: fmt.Sprintf("Inspect %s status before retrying; do not force reset", r.Path),
+	}
+}
+
+func buildPushFailedAttention(r Repository, err error) AttentionItem {
+	return AttentionItem{
+		Path:     r.Path,
+		Category: AttentionPushFailed,
+		Reason:   err.Error(),
+		Ahead:    r.Ahead,
+		Behind:   r.Behind,
+		Action:   actionRetryOrReport,
+		Options: []string{
+			fmt.Sprintf("Inspect repository state: agent-repos status %s --files", r.Path),
+			fmt.Sprintf("Retry push after checking remote/auth: agent-repos push %s", r.Path),
+		},
+		Recommended: fmt.Sprintf("Inspect %s push error and remote/auth configuration before retrying", r.Path),
 	}
 }
 
@@ -415,7 +584,7 @@ func attentionPriority(cat string) int {
 	switch cat {
 	case AttentionConflicts:
 		return 0
-	case AttentionFFFailed:
+	case AttentionFFFailed, AttentionPushFailed:
 		return 1
 	case AttentionFetchFailed:
 		return 2

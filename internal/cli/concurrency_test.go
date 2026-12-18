@@ -58,8 +58,8 @@ func TestConcurrentDiscoveryAndSyncMatchesSerial(t *testing.T) {
 		t.Fatal("expected error for --concurrency 0")
 	}
 
-	// Concurrent sync preflight + serial children-first merge succeeds across all repos.
-	run(t, root, "sync", "--concurrency", "4")
+	// Concurrent pull preflight + serial children-first merge succeeds across all repos.
+	run(t, root, "pull", "--concurrency", "4")
 	for rel, want := range wantHeads {
 		if got := mustGit(t, filepath.Join(root, rel), "rev-parse", "HEAD"); got != want {
 			t.Fatalf("%s: got HEAD %s, want %s", rel, got, want)

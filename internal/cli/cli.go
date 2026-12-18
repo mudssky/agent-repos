@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -24,6 +25,14 @@ import (
 	"github.com/mudssky/agent-repos/internal/ops"
 	"github.com/mudssky/agent-repos/internal/ui"
 	"github.com/mudssky/agent-repos/internal/workspace"
+)
+
+const (
+	pullAction   = "pull"
+	syncAction   = "sync"
+	commitAction = "commit"
+	pushAction   = "push"
+	autoAction   = "auto"
 )
 
 // Execute initializes version info and runs the root Cobra CLI, returning an exit code.
@@ -77,6 +86,7 @@ func NewCommand() *cobra.Command {
 	var logFile string
 	var resumeRef, retryFailedRef string
 	var noVerifyDirty, noProgress, noRecord bool
+	var progressModeFlag string
 	var logsFailed, logsAll bool
 	var logsLimit, logsKeep int
 	var logsMaxAge string
@@ -84,7 +94,7 @@ func NewCommand() *cobra.Command {
 	var sortOrder string
 	var diagCleanup func()
 	var rf workspace.Filter
-	var verbose, asJSON, locked, initMissing, behindOnly, skipBlocked, strictSync, fetch, noFetch, showFiles, freshScan bool
+	var verbose, asJSON, locked, initMissing, behindOnly, skipBlocked, strictSync, syncNoPush, fetch, noFetch, showFiles, freshScan bool
 
 	cli := &cobra.Command{Use: "agent-repos", Version: ops.Version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.Flags().Bool("version", false, "print version")
@@ -98,6 +108,8 @@ func NewCommand() *cobra.Command {
 	flags.IntVarP(&concurrency, "concurrency", "j", 0, "override worker concurrency limit (1-32; 0 uses safe tiered defaults)")
 	flags.DurationVar(&scanTimeout, "scan-timeout", config.DefaultScanTimeout, "per-repository Git scan timeout (e.g. 15s, 30s; 0 disables timeout)")
 	flags.BoolVar(&freshScan, "fresh", false, "bypass read-only scan cache and inspect live Git state")
+	flags.StringVar(&progressModeFlag, "progress", "", "progress display mode: stream (default), bar, log, or off")
+	flags.BoolVar(&noProgress, "no-progress", false, "disable stderr progress output (equivalent to --progress off)")
 	flags.BoolVar(&debugLog, "debug", false, "enable structured CLI diagnostic logs on stderr (or --log-file)")
 	flags.StringVar(&logFile, "log-file", "", "write structured CLI diagnostic logs to file (0600)")
 	cli.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
@@ -117,6 +129,11 @@ func NewCommand() *cobra.Command {
 		}
 		if _, err := gitx.ResolveConcurrency(concurrency, cmd.Flags().Changed("concurrency"), gitx.DefaultLocalConcurrency()); err != nil {
 			return err
+		}
+		if cmd.Flags().Changed("progress") {
+			if _, err := ui.ValidateProgressMode(progressModeFlag); err != nil {
+				return err
+			}
 		}
 		if cmd.Flags().Changed("scan-timeout") && scanTimeout < 0 {
 			return fmt.Errorf("--scan-timeout: invalid duration %s (must be >= 0)", scanTimeout)
@@ -183,20 +200,27 @@ func NewCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			plainMode, _ := cmd.Flags().GetBool("plain")
 			showMissingPref := ""
+			var resolvedCfg *config.Resolved
 			if cfg, rerr := config.Resolve(root, nil); rerr == nil {
 				showMissingPref = cfg.Value("ui.showMissing")
+				resolvedCfg = &cfg
 			}
+			effProgress := resolveEffectiveProgressMode(progressModeFlag, cmd.Flags().Changed("progress"), noProgress, resolvedCfg)
 			return executeHooksCommand(l, cmd, args, hooksCLIConfig{
-				dir:        root,
-				dirSet:     true,
-				force:      skillForce,
-				dryRun:     runDryRun,
-				writeFile:  hooksWrite,
-				asJSON:     asJSON,
-				timeout:    execTimeout,
-				localLimit: localLimit,
-				rf:         rf,
+				dir:          root,
+				dirSet:       true,
+				force:        skillForce,
+				dryRun:       runDryRun,
+				writeFile:    hooksWrite,
+				asJSON:       asJSON,
+				progressMode: effProgress,
+				plainMode:    plainMode,
+				debugLog:     debugLog,
+				timeout:      execTimeout,
+				localLimit:   localLimit,
+				rf:           rf,
 				listOpts: workspace.ListRenderOptions{
 					Verbose:     verbose,
 					ShowAll:     showAll,
@@ -454,11 +478,21 @@ func NewCommand() *cobra.Command {
 				WakePaths:       wakePaths,
 			})
 		}
+		effProgressMode := resolveEffectiveProgressMode(progressModeFlag, cmd.Flags().Changed("progress"), noProgress, resolvedSettings)
+		progressEnabled := !plainMode && !asJSON && !debugLog && effProgressMode != ui.ProgressModeOff
+		doInit := (action == "init" || initMissing) && !runDryRun
 		scanProg := ui.NewScanProgress(ui.ScanProgressOptions{
-			Enabled: !plainMode && !asJSON && !debugLog && !noProgress,
+			Enabled: progressEnabled && !doInit,
 			Writer:  cmd.ErrOrStderr(),
 		})
 		defer scanProg.Finish()
+		initProg := ui.NewBatchProgress(ui.BatchProgressOptions{
+			Enabled:  progressEnabled && doInit,
+			Mode:     effProgressMode,
+			Language: l,
+			Writer:   cmd.ErrOrStderr(),
+		})
+		defer initProg.Finish()
 
 		rf.IncludeExplicit = action == cli.Name() || action == viewList || action == "status" || action == treeAction
 		// Only pure read-only display commands (without --fetch) may read the optional scan TTL cache.
@@ -472,7 +506,7 @@ func NewCommand() *cobra.Command {
 			rootAction:      cli.Name(),
 			selectors:       selectors,
 			rf:              rf,
-			doInit:          (action == "init" || initMissing) && !runDryRun,
+			doInit:          doInit,
 			includeLazy:     includeLazy,
 			includeDeferred: showAll,
 			wakePaths:       wakePaths,
@@ -482,8 +516,10 @@ func NewCommand() *cobra.Command {
 			localLimit:      localLimit,
 			scanTimeout:     effectiveScanTimeout,
 			observer:        scanProg.Observer(),
+			initObserver:    initProg.Observer(),
 		})
 		scanProg.Finish()
+		initProg.Finish()
 		if err != nil {
 			return err
 		}
@@ -508,6 +544,8 @@ func NewCommand() *cobra.Command {
 		effectiveStrictSync := strictSync || (!skipBlocked && resolvedSettings != nil && resolvedSettings.Value("sync.mode") == "strict")
 		failOnMissingSync := resolvedSettings != nil && resolvedSettings.Value("sync.missing") == "fail"
 		bestEffortSync := !effectiveStrictSync && !initMissing && !locked
+		syncPushEnabled := action == syncAction && !syncNoPush && !locked && !behindOnly && (resolvedSettings == nil || resolvedSettings.Value("sync.push") != "false")
+		isPullOrSync := action == syncAction || action == pullAction
 		if action == "run" {
 			settings, err := config.Resolve(root, nil)
 			if err != nil {
@@ -559,7 +597,7 @@ func NewCommand() *cobra.Command {
 				ResumeRef:         resumeRef,
 				RetryFailedRef:    retryFailedRef,
 				NoVerifyDirty:     noVerifyDirty,
-				Progress:          !noProgress,
+				Progress:          progressEnabled,
 				Retention:         settings.Retention,
 				ListOpts:          listOpts,
 			})
@@ -571,93 +609,30 @@ func NewCommand() *cobra.Command {
 		if repos == nil {
 			repos = []workspace.Repository{}
 		}
-		if runDryRun && (action == "sync" || action == "commit" || action == "push") {
-			if err := workspace.CheckOperationalScanHealth(repos); err != nil {
-				return err
-			}
-			if action == "sync" && bestEffortSync {
-				if err := workspace.CheckOperationalLinkHealth(repos); err != nil {
-					return err
-				}
-				rep, err := workspace.SyncSkipBlockedWithOptions(ctx, repos, workspace.SyncSkipBlockedOptions{
-					NetLimit:      netLimit,
-					BehindOnly:    behindOnly,
-					DryRun:        true,
-					FailOnMissing: failOnMissingSync,
-					AllRepos:      w.Repos,
-				})
-				if err != nil {
-					return err
-				}
-				if showFiles {
-					rep.Repositories = workspace.WithFiles(repos)
-				} else {
-					rep.Repositories = repos
-				}
-				return workspace.RenderExecutionReportWithOptions(l, out, rep, asJSON, listOpts)
-			}
-			whole := workspace.IsWholeWorkspace(selectors, rf)
-			scope := &workspace.Workspace{Repos: repos}
-			if whole {
-				scope.Skipped = w.Skipped
-			}
-			ps := workspace.PlanScope{
-				Selectors:      append([]string(nil), selectors...),
-				Exact:          rf.Exact,
-				Since:          rf.Since,
-				Dirty:          rf.Dirty,
-				Clean:          rf.Clean,
-				Staged:         rf.Staged,
-				Behind:         rf.Behind,
-				Ahead:          rf.Ahead,
-				Branch:         rf.Branch,
-				Kind:           rf.Kind,
-				Remote:         rf.Remote,
-				Tag:            rf.Tag,
-				WholeWorkspace: whole,
-			}
-			actionID := action
-			switch action {
-			case "sync":
-				switch {
-				case initMissing:
-					actionID = "init-sync"
-				case locked:
-					actionID = "locked"
-				case behindOnly:
-					actionID = "behind"
-				}
-			case "commit":
-				switch {
-				case d.Snapshot && d.Push:
-					actionID = "snapshot-push"
-				case d.Snapshot:
-					actionID = "snapshot"
-				case d.SyncFirst && d.Push:
-					actionID = "sync-commit-push"
-				case d.SyncFirst:
-					actionID = "sync-commit"
-				case d.Push:
-					actionID = "commit-push"
-				}
-			case "push":
-				if d.SyncFirst {
-					actionID = "sync-push"
-				}
-			}
-			dryDispOpts := ui.DisplayOptions{
-				Plain:         plainMode,
-				ShowAll:       showAll,
-				ExplicitScope: len(selectors) > 0 || rf.HasDynamic(),
-				ShowMissing:   showMissingPref,
-			}
-			if resolvedSettings != nil {
-				dryDispOpts.Columns = resolvedSettings.Value("ui.columns")
-				dryDispOpts.Icons = resolvedSettings.Value("ui.icons")
-				dryDispOpts.Theme = resolvedSettings.Value("ui.theme")
-				dryDispOpts.ShowClean = resolvedSettings.Value("ui.showClean")
-			}
-			return ui.RenderDryRunWithOptions(l, out, scope, actionID, ps, verbose, asJSON, dryDispOpts)
+		if runDryRun && (isPullOrSync || action == commitAction || action == pushAction) {
+			return runWriteDryRunCLI(ctx, l, out, writeDryRunRequest{
+				action:          action,
+				w:               w,
+				repos:           repos,
+				selectors:       selectors,
+				rf:              rf,
+				delivery:        d,
+				netLimit:        netLimit,
+				bestEffortSync:  bestEffortSync,
+				behindOnly:      behindOnly,
+				initMissing:     initMissing,
+				locked:          locked,
+				failOnMissing:   failOnMissingSync,
+				syncPushEnabled: syncPushEnabled,
+				showFiles:       showFiles,
+				verbose:         verbose,
+				asJSON:          asJSON,
+				plainMode:       plainMode,
+				showAll:         showAll,
+				showMissingPref: showMissingPref,
+				resolved:        resolvedSettings,
+				listOpts:        listOpts,
+			})
 		}
 		if action == "list" {
 			paths := make([]string, 0, len(repos))
@@ -715,7 +690,7 @@ func NewCommand() *cobra.Command {
 				ResumeRef:      resumeRef,
 				RetryFailedRef: retryFailedRef,
 				NoVerifyDirty:  noVerifyDirty,
-				Progress:       !noProgress && !asJSON && !stream,
+				Progress:       progressEnabled && !stream,
 				ProgressOut:    cmd.ErrOrStderr(),
 				Retention:      settings.Retention,
 			})
@@ -756,44 +731,35 @@ func NewCommand() *cobra.Command {
 			}
 			return nil
 		}
-		if len(expectState) > 0 && (action == "auto" || action == "commit" || action == "push" || action == "sync") {
-			drifts, driftErr := workspace.VerifyExpectedState(repos, expectState)
-			if driftErr != nil {
-				rep := workspace.ExecutionReport{
-					Action:       action,
-					Success:      false,
-					Error:        driftErr.Error(),
-					Drift:        drifts,
-					Results:      []workspace.RepoResult{},
-					Repositories: repos,
-				}
-				drifted := map[string]string{}
-				for _, dr := range drifts {
-					drifted[dr.Path] = dr.Reason
-				}
-				for _, r := range repos {
-					if reason, ok := drifted[r.Path]; ok {
-						rep.Results = append(rep.Results, workspace.RepoResult{
-							Path: r.Path, Operation: action, Status: "failed", BeforeHead: r.Head, Error: reason,
-						})
-					} else {
-						rep.Results = append(rep.Results, workspace.RepoResult{
-							Path: r.Path, Operation: action, Status: "not_run", BeforeHead: r.Head,
-						})
-					}
-				}
-				_ = workspace.RenderExecutionReport(l, out, rep, asJSON)
-				if asJSON {
-					return workspace.ReportedError{Err: driftErr}
-				}
-				return driftErr
+		if len(expectState) > 0 && (action == autoAction || action == commitAction || action == pushAction || isPullOrSync) {
+			if err := verifyExpectStateGuard(l, out, action, repos, expectState, asJSON); err != nil {
+				return err
 			}
 		}
 		if fetch || d.SyncFirst {
-			if err := workspace.RefreshWithConcurrency(ctx, repos, netLimit); err != nil {
-				return err
+			refreshProg := ui.NewBatchProgress(ui.BatchProgressOptions{
+				Enabled:  progressEnabled,
+				Mode:     effProgressMode,
+				Language: l,
+				Writer:   cmd.ErrOrStderr(),
+			})
+			refreshErr := workspace.RefreshWithObserver(ctx, repos, netLimit, refreshProg.Observer())
+			refreshProg.Finish()
+			if refreshErr != nil {
+				return refreshErr
 			}
-			w, err = workspace.DiscoverWithConcurrency(ctx, root, false, localLimit)
+			postScanProg := ui.NewScanProgress(ui.ScanProgressOptions{
+				Enabled: progressEnabled,
+				Writer:  cmd.ErrOrStderr(),
+			})
+			w, err = workspace.DiscoverWithConfig(ctx, root, workspace.DiscoverConfig{
+				Concurrency:     localLimit,
+				Timeout:         effectiveScanTimeout,
+				IncludeDeferred: showAll,
+				WakePaths:       wakePaths,
+				Observer:        postScanProg.Observer(),
+			})
+			postScanProg.Finish()
 			if err != nil {
 				return err
 			}
@@ -818,75 +784,38 @@ func NewCommand() *cobra.Command {
 			d.Agent = &a
 		}
 		var execReport *workspace.ExecutionReport
-		if action == "auto" || action == "commit" || action == "push" || (action == "sync" && !locked) {
-			if err := workspace.CheckOperationalScanHealth(repos); err != nil {
-				return err
+		if action == autoAction || action == commitAction || action == pushAction || (isPullOrSync && !locked) {
+			var runErr error
+			var streamed bool
+			execReport, w, repos, streamed, runErr = runWriteActionCLI(ctx, l, out, cmd.ErrOrStderr(), writeActionRequest{
+				root:            root,
+				action:          action,
+				w:               w,
+				repos:           repos,
+				selectors:       selectors,
+				rf:              rf,
+				delivery:        d,
+				resolve:         resolve,
+				localLimit:      localLimit,
+				netLimit:        netLimit,
+				scanTimeout:     effectiveScanTimeout,
+				includeDeferred: showAll,
+				wakePaths:       wakePaths,
+				bestEffortSync:  bestEffortSync,
+				behindOnly:      behindOnly,
+				failOnMissing:   failOnMissingSync,
+				syncPushEnabled: syncPushEnabled,
+				showFiles:       showFiles,
+				asJSON:          asJSON,
+				progressEnabled: progressEnabled,
+				progressMode:    effProgressMode,
+				listOpts:        listOpts,
+			})
+			if streamed {
+				listOpts.StreamedResults = true
 			}
-			if err := workspace.CheckOperationalLinkHealth(repos); err != nil {
-				return err
-			}
-			if resolve {
-				err = workspace.ResolveConflicts(root, repos, d.Note)
-			} else if action == "sync" {
-				var rep workspace.ExecutionReport
-				switch {
-				case bestEffortSync:
-					rep, err = workspace.SyncSkipBlockedWithOptions(ctx, repos, workspace.SyncSkipBlockedOptions{
-						NetLimit:      netLimit,
-						BehindOnly:    behindOnly,
-						FailOnMissing: failOnMissingSync,
-						AllRepos:      w.Repos,
-					})
-				case behindOnly:
-					rep, err = workspace.SyncBehindWithOptions(ctx, repos, netLimit)
-				default:
-					rep, err = workspace.SyncReposWithConfig(ctx, repos, workspace.SyncOptions{
-						NetLimit:      netLimit,
-						FailOnMissing: failOnMissingSync,
-					})
-				}
-				execReport = &rep
-			} else {
-				d.PushOnly = action == "push"
-				d.Push = d.Push || d.PushOnly
-				d.NetConcurrency = netLimit
-				var rep workspace.ExecutionReport
-				rep, err = d.ExecuteWithReport(repos)
-				execReport = &rep
-			}
-			if err != nil {
-				if execReport != nil {
-					if afterW, scanErr := workspace.DiscoverWithConcurrency(ctx, root, false, localLimit); scanErr == nil {
-						if afterRepos, selErr := afterW.SelectAndFilter(ctx, selectors, rf, localLimit); selErr == nil {
-							if showFiles {
-								afterRepos = workspace.WithFiles(afterRepos)
-							}
-							execReport.Repositories = afterRepos
-						}
-					}
-					execReport.Success = false
-					if execReport.Error == "" {
-						execReport.Error = err.Error()
-					}
-					_ = workspace.RenderExecutionReportWithOptions(l, out, *execReport, asJSON, listOpts)
-					wrapped := formatReportedExecError(action, *execReport, err, asJSON)
-					if asJSON {
-						return workspace.ReportedError{Err: wrapped}
-					}
-					return wrapped
-				}
-				return fmt.Errorf("%w; inspect status before retrying", err)
-			}
-			w, err = workspace.DiscoverWithConcurrency(ctx, root, false, localLimit)
-			if err != nil {
-				return err
-			}
-			repos, err = w.SelectAndFilter(ctx, selectors, rf, localLimit)
-			if err != nil {
-				return err
-			}
-			if repos == nil {
-				repos = []workspace.Repository{}
+			if runErr != nil {
+				return runErr
 			}
 		}
 		if showFiles {
@@ -901,7 +830,7 @@ func NewCommand() *cobra.Command {
 			if err := workspace.RenderExecutionReportWithOptions(l, out, *execReport, false, listOpts); err != nil {
 				return err
 			}
-			if action == "sync" && bestEffortSync {
+			if isPullOrSync && bestEffortSync {
 				return nil
 			}
 		}
@@ -1034,7 +963,8 @@ func NewCommand() *cobra.Command {
 		{"clone", "Clone a multi-platform repository into reference/<platform>/<owner>/<repo> or forks/<repo>"},
 		{"mv", "Move or archive a manifest-declared repository and update agent-repos.yaml and .gitignore"},
 		{"catalog", "Generate a Markdown or JSON workspace repository catalog from manifests"},
-		{"sync", "Fetch and fast-forward clean tracking branches"},
+		{pullAction, "Fetch and fast-forward clean tracking branches (pull only, never pushes)"},
+		{syncAction, "Bidirectional sync: fast-forward behind branches and push ahead commits"},
 		{"config", "Inspect or edit workspace-local settings and optional agent CLI commands"},
 		{"doctor", "Run read-only diagnostics on Git, manifests, ignore rules, branches, and configuration"},
 		{"auto", "Run configured agent CLI to resolve text conflicts or commit staged changes"},
@@ -1068,7 +998,7 @@ func NewCommand() *cobra.Command {
 			sub.Flags().BoolVar(&failFast, "fail-fast", false, "cancel remaining repositories after the first failure")
 			sub.Flags().BoolVar(&stream, "stream", false, "stream output line-by-line with [repo] prefixes instead of buffering")
 			sub.Flags().StringSliceVar(&execAllowExit, "allow-exit", nil, "non-zero exit codes treated as succeeded (e.g. 1 or 0,1 for grep/diff)")
-			bindExecRunStateFlags(sub, &resumeRef, &retryFailedRef, &noVerifyDirty, &noProgress, &noRecord)
+			bindExecRunStateFlags(sub, &resumeRef, &retryFailedRef, &noVerifyDirty, &noRecord)
 		}
 		if item.name == "search" {
 			sub.Use = "search [path|@group ...] -- <rg-args...>"
@@ -1087,7 +1017,7 @@ func NewCommand() *cobra.Command {
 			sub.Flags().DurationVar(&execTimeout, "timeout", ops.DefaultExecTimeout, "per-repository command timeout (0 disables timeout)")
 			sub.Flags().BoolVar(&failFast, "fail-fast", false, "cancel remaining repositories after the first failure")
 			sub.Flags().BoolVar(&stream, "stream", false, "stream output line-by-line with [repo] prefixes instead of buffering")
-			bindExecRunStateFlags(sub, &resumeRef, &retryFailedRef, &noVerifyDirty, &noProgress, &noRecord)
+			bindExecRunStateFlags(sub, &resumeRef, &retryFailedRef, &noVerifyDirty, &noRecord)
 		}
 		if item.name == "logs" {
 			sub.Use = "logs [run-id|last [repo] | prune]"
@@ -1197,14 +1127,14 @@ func NewCommand() *cobra.Command {
 			sub.Flags().StringVar(&rf.Kind, "kind", "", "include only repositories of kind: root, clone, submodule, linked, discovered")
 			sub.Flags().StringVar(&rf.Remote, "remote", "", "include only repositories matching remote alias or platform (e.g. github, gitea)")
 			sub.Flags().StringVar(&rf.Tag, "tag", "", "include only repositories carrying a matching tag (exact or glob)")
-			if item.name != "sync" {
+			if item.name != syncAction && item.name != pullAction {
 				sub.Flags().BoolVar(&rf.Behind, "behind", false, "include only repositories behind upstream")
 			}
 		}
-		if item.name == "sync" || item.name == "commit" || item.name == "push" {
+		if item.name == syncAction || item.name == pullAction || item.name == commitAction || item.name == pushAction {
 			sub.Flags().BoolVar(&runDryRun, "dry-run", false, "preview target repositories, order, and blockers without modifying repositories")
 		}
-		if item.name == "sync" || item.name == "commit" || item.name == "push" || item.name == "auto" {
+		if item.name == syncAction || item.name == pullAction || item.name == commitAction || item.name == pushAction || item.name == autoAction {
 			sub.Flags().StringSliceVar(&expectState, "expect-state", nil, "require state fingerprint(s) from plan --json before executing (fp1:<hash> or <path>=rfp1:<hash>)")
 		}
 		if item.name == "status" || item.name == "plan" || item.name == "tree" {
@@ -1244,13 +1174,17 @@ func NewCommand() *cobra.Command {
 		if item.name == "tree" {
 			sub.Flags().BoolVar(&showAll, "all", false, "include lazy uncloned repositories in table output")
 		}
-		if item.name == "sync" {
+		if item.name == syncAction || item.name == pullAction {
 			sub.Flags().BoolVar(&initMissing, "init", false, "initialize missing checkouts before syncing")
 			sub.Flags().BoolVar(&includeLazy, "include-lazy", false, "also clone lazy/archive repositories when used with --init")
 			sub.Flags().BoolVar(&locked, "locked", false, "restore submodules to indexed commits, without pulling branches")
 			sub.Flags().BoolVar(&behindOnly, "behind", false, "fast-forward only clean tracking branches that are already behind")
 			sub.Flags().BoolVar(&strictSync, "strict", false, "fail fast without mutating any repository if any checked-out repository is blocked")
 			sub.Flags().BoolVar(&skipBlocked, "skip-blocked", false, "fast-forward all clean tracking repos and report blocked repos with options and recommendations (default)")
+			if item.name == syncAction {
+				sub.Flags().BoolVar(&syncNoPush, "no-push", false, "skip pushing ahead commits during sync (pull/fast-forward only)")
+				sub.MarkFlagsMutuallyExclusive("locked", "no-push")
+			}
 			sub.MarkFlagsMutuallyExclusive("init", "locked", "behind")
 			sub.MarkFlagsMutuallyExclusive("init", "skip-blocked")
 			sub.MarkFlagsMutuallyExclusive("locked", "skip-blocked")
@@ -1262,6 +1196,329 @@ func NewCommand() *cobra.Command {
 	}
 	cli.InitDefaultCompletionCmd()
 	return cli
+}
+
+type writeDryRunRequest struct {
+	action          string
+	w               *workspace.Workspace
+	repos           []workspace.Repository
+	selectors       []string
+	rf              workspace.Filter
+	delivery        workspace.Delivery
+	netLimit        int
+	bestEffortSync  bool
+	behindOnly      bool
+	initMissing     bool
+	locked          bool
+	failOnMissing   bool
+	syncPushEnabled bool
+	showFiles       bool
+	verbose         bool
+	asJSON          bool
+	plainMode       bool
+	showAll         bool
+	showMissingPref string
+	resolved        *config.Resolved
+	listOpts        workspace.ListRenderOptions
+}
+
+func resolveDryRunActionID(req writeDryRunRequest) string {
+	switch req.action {
+	case syncAction, pullAction:
+		switch {
+		case req.initMissing:
+			return "init-sync"
+		case req.locked:
+			return "locked"
+		case req.behindOnly:
+			return "behind"
+		default:
+			return syncAction
+		}
+	case commitAction:
+		switch {
+		case req.delivery.Snapshot && req.delivery.Push:
+			return "snapshot-push"
+		case req.delivery.Snapshot:
+			return "snapshot"
+		case req.delivery.SyncFirst && req.delivery.Push:
+			return "sync-commit-push"
+		case req.delivery.SyncFirst:
+			return "sync-commit"
+		case req.delivery.Push:
+			return "commit-push"
+		}
+	case pushAction:
+		if req.delivery.SyncFirst {
+			return "sync-push"
+		}
+	}
+	return req.action
+}
+
+func runWriteDryRunCLI(ctx context.Context, l i18n.Language, out io.Writer, req writeDryRunRequest) error {
+	if err := workspace.CheckOperationalScanHealth(req.repos); err != nil {
+		return err
+	}
+	if (req.action == syncAction || req.action == pullAction) && req.bestEffortSync {
+		if err := workspace.CheckOperationalLinkHealth(req.repos); err != nil {
+			return err
+		}
+		rep, err := workspace.SyncSkipBlockedWithOptions(ctx, req.repos, workspace.SyncSkipBlockedOptions{
+			Action:        req.action,
+			NetLimit:      req.netLimit,
+			BehindOnly:    req.behindOnly,
+			DryRun:        true,
+			FailOnMissing: req.failOnMissing,
+			Push:          req.syncPushEnabled,
+			AllRepos:      req.w.Repos,
+		})
+		if err != nil {
+			return err
+		}
+		if req.showFiles {
+			rep.Repositories = workspace.WithFiles(req.repos)
+		} else {
+			rep.Repositories = req.repos
+		}
+		return workspace.RenderExecutionReportWithOptions(l, out, rep, req.asJSON, req.listOpts)
+	}
+	whole := workspace.IsWholeWorkspace(req.selectors, req.rf)
+	scope := &workspace.Workspace{Repos: req.repos}
+	if whole {
+		scope.Skipped = req.w.Skipped
+	}
+	ps := workspace.PlanScope{
+		Selectors:      append([]string(nil), req.selectors...),
+		Exact:          req.rf.Exact,
+		Since:          req.rf.Since,
+		Dirty:          req.rf.Dirty,
+		Clean:          req.rf.Clean,
+		Staged:         req.rf.Staged,
+		Behind:         req.rf.Behind,
+		Ahead:          req.rf.Ahead,
+		Branch:         req.rf.Branch,
+		Kind:           req.rf.Kind,
+		Remote:         req.rf.Remote,
+		Tag:            req.rf.Tag,
+		WholeWorkspace: whole,
+	}
+	dryDispOpts := ui.DisplayOptions{
+		Plain:         req.plainMode,
+		ShowAll:       req.showAll,
+		ExplicitScope: len(req.selectors) > 0 || req.rf.HasDynamic(),
+		ShowMissing:   req.showMissingPref,
+	}
+	if req.resolved != nil {
+		dryDispOpts.Columns = req.resolved.Value("ui.columns")
+		dryDispOpts.Icons = req.resolved.Value("ui.icons")
+		dryDispOpts.Theme = req.resolved.Value("ui.theme")
+		dryDispOpts.ShowClean = req.resolved.Value("ui.showClean")
+	}
+	return ui.RenderDryRunWithOptions(l, out, scope, resolveDryRunActionID(req), ps, req.verbose, req.asJSON, dryDispOpts)
+}
+
+func verifyExpectStateGuard(l i18n.Language, out io.Writer, action string, repos []workspace.Repository, expectState []string, asJSON bool) error {
+	drifts, driftErr := workspace.VerifyExpectedState(repos, expectState)
+	if driftErr == nil {
+		return nil
+	}
+	rep := workspace.ExecutionReport{
+		Action:       action,
+		Success:      false,
+		Error:        driftErr.Error(),
+		Drift:        drifts,
+		Results:      []workspace.RepoResult{},
+		Repositories: repos,
+	}
+	drifted := map[string]string{}
+	for _, dr := range drifts {
+		drifted[dr.Path] = dr.Reason
+	}
+	for _, r := range repos {
+		if reason, ok := drifted[r.Path]; ok {
+			rep.Results = append(rep.Results, workspace.RepoResult{
+				Path: r.Path, Operation: action, Status: "failed", BeforeHead: r.Head, Error: reason,
+			})
+		} else {
+			rep.Results = append(rep.Results, workspace.RepoResult{
+				Path: r.Path, Operation: action, Status: "not_run", BeforeHead: r.Head,
+			})
+		}
+	}
+	_ = workspace.RenderExecutionReport(l, out, rep, asJSON)
+	if asJSON {
+		return workspace.ReportedError{Err: driftErr}
+	}
+	return driftErr
+}
+
+type writeActionRequest struct {
+	root            string
+	action          string
+	w               *workspace.Workspace
+	repos           []workspace.Repository
+	selectors       []string
+	rf              workspace.Filter
+	delivery        workspace.Delivery
+	resolve         bool
+	localLimit      int
+	netLimit        int
+	scanTimeout     time.Duration
+	includeDeferred bool
+	wakePaths       map[string]bool
+	bestEffortSync  bool
+	behindOnly      bool
+	failOnMissing   bool
+	syncPushEnabled bool
+	showFiles       bool
+	asJSON          bool
+	progressEnabled bool
+	progressMode    string
+	listOpts        workspace.ListRenderOptions
+}
+
+func resolveEffectiveProgressMode(flagVal string, flagChanged, noProgress bool, resolved *config.Resolved) string {
+	if noProgress {
+		return ui.ProgressModeOff
+	}
+	if flagChanged {
+		if norm, err := ui.ValidateProgressMode(flagVal); err == nil {
+			return norm
+		}
+	}
+	if resolved != nil {
+		if cfgVal := resolved.Value("ui.progress"); cfgVal != "" {
+			if norm, err := ui.ValidateProgressMode(cfgVal); err == nil {
+				return norm
+			}
+		}
+	}
+	return ui.ProgressModeStream
+}
+
+func runWriteActionCLI(
+	ctx context.Context,
+	l i18n.Language,
+	out, errOut io.Writer,
+	req writeActionRequest,
+) (*workspace.ExecutionReport, *workspace.Workspace, []workspace.Repository, bool, error) {
+	if err := workspace.CheckOperationalScanHealth(req.repos); err != nil {
+		return nil, req.w, req.repos, false, err
+	}
+	if err := workspace.CheckOperationalLinkHealth(req.repos); err != nil {
+		return nil, req.w, req.repos, false, err
+	}
+	batchProg := ui.NewBatchProgress(ui.BatchProgressOptions{
+		Enabled:  req.progressEnabled && !req.resolve,
+		Mode:     req.progressMode,
+		Language: l,
+		Writer:   errOut,
+	})
+	var execReport *workspace.ExecutionReport
+	var err error
+	switch {
+	case req.resolve:
+		err = workspace.ResolveConflicts(req.root, req.repos, req.delivery.Note) //nolint:contextcheck // ResolveConflicts does not take a context parameter.
+	case req.action == syncAction || req.action == pullAction:
+		rep, syncErr := runPullOrSyncAction(ctx, req.action, req.repos, req.w.Repos, req.netLimit, req.bestEffortSync, req.behindOnly, req.failOnMissing, req.syncPushEnabled, batchProg.Observer())
+		execReport, err = &rep, syncErr
+	default:
+		d := req.delivery
+		d.PushOnly = req.action == pushAction
+		d.Push = d.Push || d.PushOnly
+		d.NetConcurrency = req.netLimit
+		d.Observer = batchProg.Observer()
+		rep, delErr := d.ExecuteWithReport(req.repos) //nolint:contextcheck // Delivery.ExecuteWithReport does not take a context parameter.
+		execReport, err = &rep, delErr
+	}
+	batchProg.Finish()
+	streamed := batchProg.StreamedCount() > 0
+	if streamed {
+		req.listOpts.StreamedResults = true
+	}
+	if err != nil {
+		return execReport, req.w, req.repos, streamed, renderFailedWriteReport(ctx, l, out, req, execReport, err)
+	}
+	postScanProg := ui.NewScanProgress(ui.ScanProgressOptions{
+		Enabled: req.progressEnabled,
+		Writer:  errOut,
+	})
+	w, err := workspace.DiscoverWithConfig(ctx, req.root, workspace.DiscoverConfig{
+		Concurrency:     req.localLimit,
+		Timeout:         req.scanTimeout,
+		IncludeDeferred: req.includeDeferred,
+		WakePaths:       req.wakePaths,
+		Observer:        postScanProg.Observer(),
+	})
+	postScanProg.Finish()
+	if err != nil {
+		return execReport, req.w, req.repos, streamed, err
+	}
+	repos, err := w.SelectAndFilter(ctx, req.selectors, req.rf, req.localLimit)
+	if err != nil {
+		return execReport, w, req.repos, streamed, err
+	}
+	if repos == nil {
+		repos = []workspace.Repository{}
+	}
+	return execReport, w, repos, streamed, nil
+}
+
+func renderFailedWriteReport(ctx context.Context, l i18n.Language, out io.Writer, req writeActionRequest, execReport *workspace.ExecutionReport, err error) error {
+	if execReport == nil {
+		return fmt.Errorf("%w; inspect status before retrying", err)
+	}
+	if afterW, scanErr := workspace.DiscoverWithConcurrency(ctx, req.root, false, req.localLimit); scanErr == nil {
+		if afterRepos, selErr := afterW.SelectAndFilter(ctx, req.selectors, req.rf, req.localLimit); selErr == nil {
+			if req.showFiles {
+				afterRepos = workspace.WithFiles(afterRepos)
+			}
+			execReport.Repositories = afterRepos
+		}
+	}
+	execReport.Success = false
+	if execReport.Error == "" {
+		execReport.Error = err.Error()
+	}
+	_ = workspace.RenderExecutionReportWithOptions(l, out, *execReport, req.asJSON, req.listOpts)
+	wrapped := formatReportedExecError(req.action, *execReport, err, req.asJSON)
+	if req.asJSON {
+		return workspace.ReportedError{Err: wrapped}
+	}
+	return wrapped
+}
+
+func runPullOrSyncAction(
+	ctx context.Context,
+	action string,
+	repos, allRepos []workspace.Repository,
+	netLimit int,
+	bestEffort, behindOnly, failOnMissing, push bool,
+	obs workspace.BatchObserver,
+) (workspace.ExecutionReport, error) {
+	switch {
+	case bestEffort:
+		return workspace.SyncSkipBlockedWithOptions(ctx, repos, workspace.SyncSkipBlockedOptions{
+			Action:        action,
+			NetLimit:      netLimit,
+			BehindOnly:    behindOnly,
+			FailOnMissing: failOnMissing,
+			Push:          push,
+			AllRepos:      allRepos,
+			Observer:      obs,
+		})
+	case behindOnly:
+		return workspace.SyncBehindWithObserver(ctx, repos, netLimit, obs)
+	default:
+		return workspace.SyncReposWithConfig(ctx, repos, workspace.SyncOptions{
+			Action:        action,
+			NetLimit:      netLimit,
+			FailOnMissing: failOnMissing,
+			Push:          push,
+			Observer:      obs,
+		})
+	}
 }
 
 // formatReportedExecError avoids echoing a multi-line list of per-repo errors to stderr
@@ -1288,6 +1545,7 @@ func configure(cmd *cobra.Command, l i18n.Language, root string, args []string, 
 		flags := map[string]string{}
 		for flag, keys := range map[string][]string{
 			"lang":         {"ui.language"},
+			"progress":     {"ui.progress"},
 			"concurrency":  {"exec.concurrency", "scan.concurrency"},
 			"scan-timeout": {"scan.timeout"},
 		} {

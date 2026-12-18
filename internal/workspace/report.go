@@ -22,7 +22,9 @@ const (
 	resultStatusPlanned   = "planned"
 	resultStatusNotRun    = "not_run"
 	actionSyncName        = "sync"
+	actionPullName        = "pull"
 	opFastForward         = "fast-forward"
+	opPush                = "push"
 )
 
 // RepoResult records the outcome of one mutating operation on a repository.
@@ -60,10 +62,12 @@ type AttentionItem struct {
 	Recommended string   `json:"recommended,omitempty"`
 }
 
-// SyncSummary summarizes counts for sync execution or preview.
+// SyncSummary summarizes counts for pull or sync execution or preview.
 type SyncSummary struct {
 	Updated          int `json:"updated"`
+	Pushed           int `json:"pushed,omitempty"`
 	Planned          int `json:"planned,omitempty"`
+	PlannedPush      int `json:"plannedPush,omitempty"`
 	UpToDate         int `json:"upToDate"`
 	Blocked          int `json:"blocked"`
 	Missing          int `json:"missing"`
@@ -236,19 +240,24 @@ func renderExecutionResults(l i18n.Language, out io.Writer, action string, resul
 			active = append(active, res)
 		}
 	}
-	if strings.HasPrefix(action, actionSyncName) {
+	if strings.HasPrefix(action, actionSyncName) || strings.HasPrefix(action, actionPullName) {
 		slices.SortStableFunc(active, func(a, b RepoResult) int {
-			return cmp.Compare(a.Path, b.Path)
+			if c := cmp.Compare(a.Path, b.Path); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.Operation, b.Operation)
 		})
 		slices.SortStableFunc(notRun, func(a, b RepoResult) int {
 			return cmp.Compare(a.Path, b.Path)
 		})
 	}
-	for _, res := range failed {
-		printRepoResultLine(out, res)
-	}
-	for _, res := range active {
-		printRepoResultLine(out, res)
+	if !opts.StreamedResults {
+		for _, res := range failed {
+			printRepoResultLine(out, res)
+		}
+		for _, res := range active {
+			printRepoResultLine(out, res)
+		}
 	}
 	if len(notRun) > 0 {
 		if opts.Verbose || opts.ShowAll {
@@ -329,6 +338,8 @@ func formatAttentionSummary(l i18n.Language, item AttentionItem) string {
 		return l.Tf("report.attention.fetch_failed", item.Reason)
 	case AttentionFFFailed:
 		return l.Tf("report.attention.ff_failed", item.Reason)
+	case AttentionPushFailed:
+		return l.Tf("report.attention.push_failed", item.Reason)
 	default:
 		return l.Reason(item.Reason)
 	}
@@ -354,9 +365,25 @@ func renderSyncSummaryLine(l i18n.Language, out io.Writer, report ExecutionRepor
 		return
 	}
 	s := report.Summary
+	isBidir := report.Action == actionSyncName
 	if report.DryRun {
+		if isBidir || s.PlannedPush > 0 {
+			fmt.Fprintf(out, l.T("report.dry_run_bidir_summary"),
+				s.Planned, s.PlannedPush, s.UpToDate, s.Blocked, s.Missing, s.Skipped)
+			return
+		}
 		fmt.Fprintf(out, l.T("report.dry_run_summary"),
 			s.Planned, s.UpToDate, s.Blocked, s.Missing, s.Skipped)
+		return
+	}
+	if report.Action == actionPullName {
+		fmt.Fprintf(out, l.T("report.pull_summary"),
+			s.Updated, s.UpToDate, s.Blocked, s.Missing, s.Failed, s.Skipped)
+		return
+	}
+	if isBidir || s.Pushed > 0 {
+		fmt.Fprintf(out, l.T("report.sync_bidir_summary"),
+			s.Updated, s.Pushed, s.UpToDate, s.Blocked, s.Missing, s.Failed, s.Skipped)
 		return
 	}
 	fmt.Fprintf(out, l.T("report.sync_summary"),

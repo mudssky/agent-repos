@@ -33,6 +33,7 @@ type cliDiscoverRequest struct {
 	localLimit      int
 	scanTimeout     time.Duration
 	observer        workspace.ScanObserver
+	initObserver    workspace.BatchObserver
 }
 
 // resolveWakePathsFromDir returns workspace-relative paths owning dir (when dir is inside root)
@@ -180,7 +181,10 @@ func isDeferredInspectAction(req cliDiscoverRequest) bool {
 }
 
 func discoverForInit(ctx context.Context, root string, req cliDiscoverRequest) (*workspace.Workspace, error) {
-	initOpts := workspace.InitOptions{IncludeLazy: req.includeLazy}
+	initOpts := workspace.InitOptions{
+		IncludeLazy: req.includeLazy,
+		Observer:    req.initObserver,
+	}
 	if req.action == initAction && len(req.selectors) > 0 {
 		pre, err := workspace.DiscoverManifestOnly(ctx, root, req.localLimit)
 		if err != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/ops"
+	"github.com/mudssky/agent-repos/internal/ui"
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
@@ -24,17 +25,20 @@ const (
 )
 
 type hooksCLIConfig struct {
-	dir        string
-	dirSet     bool
-	top        bool
-	force      bool
-	dryRun     bool
-	writeFile  bool
-	asJSON     bool
-	timeout    time.Duration
-	localLimit int
-	rf         workspace.Filter
-	listOpts   workspace.ListRenderOptions
+	dir          string
+	dirSet       bool
+	top          bool
+	force        bool
+	dryRun       bool
+	writeFile    bool
+	asJSON       bool
+	progressMode string
+	plainMode    bool
+	debugLog     bool
+	timeout      time.Duration
+	localLimit   int
+	rf           workspace.Filter
+	listOpts     workspace.ListRenderOptions
 }
 
 func resolveCurrentGitRepo(ctx context.Context, dir string, explicit bool) (string, error) {
@@ -115,10 +119,18 @@ func runHooksWorkspaceCLI(ctx context.Context, l i18n.Language, cmd *cobra.Comma
 	if err := workspace.CheckOperationalLinkHealth(repos); err != nil {
 		return err
 	}
-	rep, instErr := ops.RunHooksInstallWithPolicies(ctx, repos, policyCtx, ops.HooksInstallOptions{
-		Force:  cfg.force,
-		DryRun: cfg.dryRun,
+	batchProg := ui.NewBatchProgress(ui.BatchProgressOptions{
+		Enabled:  !cfg.plainMode && !cfg.asJSON && !cfg.debugLog && !cfg.dryRun,
+		Mode:     cfg.progressMode,
+		Language: l,
+		Writer:   cmd.ErrOrStderr(),
 	})
+	rep, instErr := ops.RunHooksInstallWithPolicies(ctx, repos, policyCtx, ops.HooksInstallOptions{
+		Force:    cfg.force,
+		DryRun:   cfg.dryRun,
+		Observer: batchProg.Observer(),
+	})
+	batchProg.Finish()
 	if renderErr := ops.RenderHooksInstallReportWithOptions(l, cmd.OutOrStdout(), rep, cfg.asJSON, cfg.listOpts); renderErr != nil {
 		return renderErr
 	}

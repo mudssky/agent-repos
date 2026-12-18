@@ -46,15 +46,18 @@ agent-repos status <scope> --json   # 延迟检查（仅对命中仓库执行 gi
 
 ## 3. 安全同步与确定性交付流程
 
-### 日常同步仓库（用户说“同步仓库”时）
-`agent-repos sync` 默认采用安全分流同步（自动快进干净仓、跳过未检出 `missing` 仓与受阻仓）。执行 `--json` 并严格依据 CLI 返回的结构化 `attention` 与 `nextSteps` 向用户汇报与确认：
-
-```bash
-agent-repos sync --json          # 安全快进全部干净仓，跳过受阻仓并输出选项与推荐方案
-agent-repos sync --dry-run --json # 仅预演（不修改任何仓库）
-```
-
-- **严格同步模式**：需要全仓强一致（如父子联调/CI）或单仓精确同步时，用 `agent-repos sync --strict [范围]`（也可通过 `sync.mode=strict` / `sync.missing=fail` 持久化配置）；`--skip-blocked` 保留为显式覆盖开关。
+### 日常同步仓库（只拉 `pull` 与双向 `sync`）
+- **安全只拉（Agent 默认首选）**：`agent-repos pull` 只拉取快进干净的落后仓、**绝不推送**，自动跳过未检出 `missing` 仓与受阻仓并输出结构化 `attention` 与 `nextSteps`：
+  ```bash
+  agent-repos pull --json          # 安全只拉：快进干净落后仓，跳过受阻与未检出仓，永不推送
+  agent-repos pull --dry-run --json # 仅预演（不修改任何仓库）
+  ```
+- **双向同步（拉取 + 推送，仅经用户明确要求双向同步或授权推送时执行）**：`agent-repos sync` 先子后父快进落后仓，再推送可安全推送的领先提交（允许工作树有未提交改动，前提是无冲突/无进行中操作且经 fetch 校验未分叉）。可用 `--no-push` 或配置 `sync.push=false` 关闭推送。
+  ```bash
+  agent-repos sync --json          # 双向同步：快进落后仓并推送领先提交
+  agent-repos sync --dry-run --json # 预演待拉取与待推送仓库（不修改任何仓库）
+  ```
+- **严格同步模式**：需要全仓强一致（如父子联调/CI）或单仓精确同步时，对 `pull` / `sync` 传 `--strict`（也可通过 `sync.mode=strict` / `sync.missing=fail` 持久化配置）；`--skip-blocked` 保留为显式覆盖开关。
 - **遵循 CLI 提示向用户确认**：对 `attention` 中的 `conflicts` / `diverged` / `local_changes` / `branch_or_upstream`，直接向用户展示 CLI 给出的 `options` 与 `recommended`，**绝不擅自 `stash`/`rebase`/`merge`/`reset`/切分支或 `init` 缺失仓**。
 - **`@runtime` 运行配置仓**：`nextSteps` 提醒存在未纳入的运行仓时，仅按需提示或经用户确认后执行 `agent-repos status @runtime --json`；**绝不读取凭据内容**，先区分运行态噪声（建议补 `.gitignore`）与真实配置改动再决定处理。
 

@@ -43,15 +43,18 @@ Child clone directories are anchored in the parent `.gitignore` (e.g. `/apps/foo
 
 ## 3. Safe Sync & Deterministic Delivery Workflow
 
-### Routine Workspace Sync (When Asked to "Sync Repos")
-`agent-repos sync` now defaults to best-effort safe fast-forward syncing (skipping uncloned `missing` checkouts and blocked repos cleanly). Use `--json` to read structured `attention` and `nextSteps`:
-
-```bash
-agent-repos sync --json           # Fast-forward all clean tracking repos; report blocked repos with options & recommendations
-agent-repos sync --dry-run --json # Preview without mutating any repository
-```
-
-- **Strict mode**: Use `agent-repos sync --strict [scope]` (or configure `sync.mode=strict` / `sync.missing=fail`) when strict all-or-nothing preflight is desired (coupled repos, CI, or explicit single-repo sync). `--skip-blocked` remains accepted as an explicit override.
+### Routine Workspace Sync (Pull vs Bidirectional Sync)
+- **Safe pull-only (default for agents)**: `agent-repos pull` fetches and fast-forwards clean behind tracking repos without ever pushing, skipping uncloned `missing` and blocked repos cleanly:
+  ```bash
+  agent-repos pull --json           # Pull-only: fast-forward clean behind repos; never pushes
+  agent-repos pull --dry-run --json # Preview without mutating any repository
+  ```
+- **Bidirectional sync (pull + push, only with explicit user push/sync authorization)**: `agent-repos sync` pulls clean behind repos AND pushes eligible ahead commits children-first (including repos with uncommitted worktree edits when their committed history is strictly ahead of `origin/<branch>` without conflicts or divergence). Use `--no-push` or `sync.push=false` to restrict `sync` to pull-only.
+  ```bash
+  agent-repos sync --json           # Bidirectional: fast-forward behind + push ahead commits
+  agent-repos sync --dry-run --json # Preview planned pulls and pushes without mutating
+  ```
+- **Strict mode**: Use `--strict` (or configure `sync.mode=strict` / `sync.missing=fail`) on `pull` or `sync` when strict all-or-nothing preflight is desired (coupled repos, CI, or explicit single-repo sync). `--skip-blocked` remains accepted as an explicit override.
 - **Follow CLI guidance to ask the user**: For `attention` items (`conflicts`, `diverged`, `local_changes`, `branch_or_upstream`), present the CLI's `options` and `recommended` action to the user — never auto-`stash`, `rebase`, `merge`, `reset`, switch branches, or `init` missing repos.
 - **`@runtime` runtime links**: When `nextSteps` notes excluded runtime link repos, mention them and only inspect via `agent-repos status @runtime --json` if relevant/requested. Never read credentials; distinguish runtime noise (`.gitignore`) from real config edits before acting.
 

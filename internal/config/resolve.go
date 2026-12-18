@@ -47,6 +47,7 @@ var envKeys = map[string]string{
 	"ui.columns":        "AGENT_REPOS_UI_COLUMNS",
 	"ui.showMissing":    "AGENT_REPOS_UI_SHOW_MISSING",
 	"ui.showClean":      "AGENT_REPOS_UI_SHOW_CLEAN",
+	"ui.progress":       "AGENT_REPOS_UI_PROGRESS",
 	keyScanTimeout:      EnvScanTimeout,
 	keyScanConcurrency:  EnvScanConcurrency,
 	keyScanCacheTTL:     EnvScanCacheTTL,
@@ -56,6 +57,7 @@ var envKeys = map[string]string{
 	"sync.fetchOnStart": "AGENT_REPOS_SYNC_FETCH_ON_START",
 	"sync.mode":         "AGENT_REPOS_SYNC_MODE",
 	"sync.missing":      "AGENT_REPOS_SYNC_MISSING",
+	"sync.push":         "AGENT_REPOS_SYNC_PUSH",
 }
 
 func defaults() map[string]string {

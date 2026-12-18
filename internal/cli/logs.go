@@ -29,13 +29,12 @@ type logsCLIConfig struct {
 	maxAgeSet  bool
 }
 
-func bindExecRunStateFlags(sub *cobra.Command, resumeRef, retryFailedRef *string, noVerifyDirty, noProgress, noRecord *bool) {
+func bindExecRunStateFlags(sub *cobra.Command, resumeRef, retryFailedRef *string, noVerifyDirty, noRecord *bool) {
 	sub.Flags().StringVar(resumeRef, "resume", "", "resume an interrupted/failed run (defaults to latest; pass --resume=<run-id> for a specific run)")
 	sub.Flags().Lookup("resume").NoOptDefVal = "last"
 	sub.Flags().StringVar(retryFailedRef, "retry-failed", "", "re-run only failed/timed-out/interrupted repositories from a previous run (defaults to latest; pass --retry-failed=<run-id>)")
 	sub.Flags().Lookup("retry-failed").NoOptDefVal = "last"
 	sub.Flags().BoolVar(noVerifyDirty, "no-verify-dirty", false, "with --resume, skip Git HEAD/dirty fingerprint checks and strictly skip previously succeeded repositories")
-	sub.Flags().BoolVar(noProgress, "no-progress", false, "disable stderr progress output")
 	sub.Flags().BoolVar(noRecord, "no-record", false, "do not persist run checkpoints or per-repository job logs")
 }
 

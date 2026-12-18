@@ -64,58 +64,98 @@ func (r Repository) Blocker() string {
 	return ""
 }
 
+type syncPlanResult struct {
+	ffTarget     string
+	pushEligible bool
+}
+
+// canDirtyRepoPush reports whether a repository with uncommitted worktree edits can still
+// safely fetch-check and push its already-committed ahead history during bidirectional sync.
+func canDirtyRepoPush(r Repository) bool {
+	return !r.Missing && !r.IsDirLink() && r.Conflicts == 0 && r.Operation == "" &&
+		(r.Staged || r.Changes > 0) && r.Ahead > 0 && r.CanPush()
+}
+
 // Inspect both the detached checkout and the intended branch. An unpublished
 // commit on either one must not be lost when resuming branch-based development.
 func (r Repository) planContext(ctx context.Context) (string, error) {
+	res, err := r.planSyncContext(ctx, false)
+	return res.ffTarget, err
+}
+
+func withNetworkTimeout(parent context.Context) (context.Context, context.CancelFunc) {
+	if _, hasDeadline := parent.Deadline(); hasDeadline {
+		return parent, func() {}
+	}
+	return context.WithTimeout(parent, DefaultNetworkOpTimeout)
+}
+
+func (r Repository) planSyncContext(ctx context.Context, dirtyPushOnly bool) (syncPlanResult, error) {
+	netCtx, cancel := withNetworkTimeout(ctx)
+	defer cancel()
 	branch := r.Branch
 	if r.DetachedModule() {
 		branch = r.Target
 	}
 	upstream := "refs/remotes/origin/" + branch
 	ref := "refs/heads/" + branch + ":" + upstream
-	if _, err := gitx.GitContext(ctx, r.Dir, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", ref); err != nil {
-		return "", err
+	if _, err := gitx.GitContext(netCtx, r.Dir, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", ref); err != nil {
+		return syncPlanResult{}, err
 	}
-	target, err := gitx.GitContext(ctx, r.Dir, "rev-parse", "--verify", upstream+"^{commit}")
+	target, err := gitx.GitContext(netCtx, r.Dir, "rev-parse", "--verify", upstream+"^{commit}")
 	if err != nil {
-		return "", err
+		return syncPlanResult{}, err
 	}
 	if r.DetachedModule() {
-		if _, err := gitx.GitContext(ctx, r.Dir, "merge-base", "--is-ancestor", r.Head, target); err != nil {
-			return "", errors.New("detached HEAD has unpublished or unrelated commits")
-		}
-		local := "refs/heads/" + branch
-		current, err := gitx.GitContext(ctx, r.Dir, "for-each-ref", "--format=%(refname)", "--count=1", local)
-		if err != nil {
-			return "", err
-		}
-		if current == local {
-			if _, err := gitx.GitContext(ctx, r.Dir, "merge-base", "--is-ancestor", local, target); err != nil {
-				return "", errors.New("configured branch has unpublished commits")
-			}
-			tracking, err := gitx.GitContext(ctx, r.Dir, "for-each-ref", "--format=%(upstream)", "--count=1", local)
-			if err != nil || tracking != upstream {
-				return "", errors.New("configured branch must track origin/" + branch)
-			}
-		}
-		return target, nil
+		return r.planDetachedModuleContext(ctx, branch, upstream, target)
 	}
 	base, err := gitx.GitContext(ctx, r.Dir, "merge-base", r.Head, target)
 	switch {
 	case err != nil:
-		return "", errors.New("unrelated history")
+		return syncPlanResult{}, errors.New("unrelated history")
 	case base == target:
-		return "", nil // Already current or ahead.
+		if r.Head != target {
+			return syncPlanResult{pushEligible: true}, nil
+		}
+		return syncPlanResult{}, nil // Already current.
 	case base != r.Head:
-		return "", errors.New("diverged history")
+		return syncPlanResult{}, errors.New("diverged history")
+	case dirtyPushOnly:
+		// Remote moved ahead while worktree has uncommitted edits; cannot fast-forward or push safely.
+		return syncPlanResult{}, errors.New("local changes")
+	default:
+		return syncPlanResult{ffTarget: target}, nil
 	}
-	return target, nil
 }
 
-// SyncOptions configures strict fast-forward syncing.
+func (r Repository) planDetachedModuleContext(ctx context.Context, branch, upstream, target string) (syncPlanResult, error) {
+	if _, err := gitx.GitContext(ctx, r.Dir, "merge-base", "--is-ancestor", r.Head, target); err != nil {
+		return syncPlanResult{}, errors.New("detached HEAD has unpublished or unrelated commits")
+	}
+	local := "refs/heads/" + branch
+	current, err := gitx.GitContext(ctx, r.Dir, "for-each-ref", "--format=%(refname)", "--count=1", local)
+	if err != nil {
+		return syncPlanResult{}, err
+	}
+	if current == local {
+		if _, err := gitx.GitContext(ctx, r.Dir, "merge-base", "--is-ancestor", local, target); err != nil {
+			return syncPlanResult{}, errors.New("configured branch has unpublished commits")
+		}
+		tracking, err := gitx.GitContext(ctx, r.Dir, "for-each-ref", "--format=%(upstream)", "--count=1", local)
+		if err != nil || tracking != upstream {
+			return syncPlanResult{}, errors.New("configured branch must track origin/" + branch)
+		}
+	}
+	return syncPlanResult{ffTarget: target}, nil
+}
+
+// SyncOptions configures strict pull or bidirectional sync behavior.
 type SyncOptions struct {
+	Action        string // "sync" (default) or "pull"
 	NetLimit      int
-	FailOnMissing bool // When true (sync.missing=fail), uncloned checkouts fail strict preflight instead of being skipped.
+	FailOnMissing bool          // When true (sync.missing=fail), uncloned checkouts fail strict preflight instead of being skipped.
+	Push          bool          // When true, push ahead commits children-first after fast-forwarding behind repos.
+	Observer      BatchObserver // Optional real-time progress observer for fetch/fast-forward/push stages.
 }
 
 // SyncRepos preflights and fast-forwards all selected repositories, children first.
@@ -137,11 +177,17 @@ func SyncReposWithOptions(ctx context.Context, repos []Repository, netLimit int)
 
 type strictSyncPreflight struct {
 	targets         map[string]string
+	pushTargets     map[string]bool
 	failedPreflight map[string]string
 	failedCategory  map[string]string
 	skipped         map[string]bool
 	missingRepos    []Repository
 	err             error
+}
+
+type preflightCandidate struct {
+	index         int
+	dirtyPushOnly bool
 }
 
 func runStrictSyncPreflight(ctx context.Context, repos []Repository, opts SyncOptions) strictSyncPreflight {
@@ -151,12 +197,13 @@ func runStrictSyncPreflight(ctx context.Context, repos []Repository, opts SyncOp
 	}
 	res := strictSyncPreflight{
 		targets:         map[string]string{},
+		pushTargets:     map[string]bool{},
 		failedPreflight: map[string]string{},
 		failedCategory:  map[string]string{},
 		skipped:         map[string]bool{},
 	}
 	planErrs := make([]error, len(repos))
-	var planIndices []int
+	var planCands []preflightCandidate
 	for i, r := range repos {
 		if r.IsLazyUncloned() || r.IsDirLink() {
 			res.skipped[r.Path] = true
@@ -165,6 +212,10 @@ func runStrictSyncPreflight(ctx context.Context, repos []Repository, opts SyncOp
 		if r.Missing && r.Kind != kindLinked && !opts.FailOnMissing {
 			res.skipped[r.Path] = true
 			res.missingRepos = append(res.missingRepos, r)
+			continue
+		}
+		if opts.Push && canDirtyRepoPush(r) {
+			planCands = append(planCands, preflightCandidate{index: i, dirtyPushOnly: true})
 			continue
 		}
 		if why := r.Blocker(); why != "" {
@@ -178,23 +229,49 @@ func runStrictSyncPreflight(ctx context.Context, repos []Repository, opts SyncOp
 			res.skipped[r.Path] = true
 			continue
 		}
-		planIndices = append(planIndices, i)
+		planCands = append(planCands, preflightCandidate{index: i})
 	}
-	fetchedTargets, fetchErrs := gitx.RunBounded(ctx, len(planIndices), netLimit, func(ctx context.Context, k int) (string, error) {
-		return repos[planIndices[k]].planContext(ctx)
+	if len(planCands) > 0 {
+		EmitBatchEvent(opts.Observer, BatchEvent{Kind: BatchEventPhase, Phase: PhaseFetch, Total: len(planCands)})
+	}
+	fetched, fetchErrs := gitx.RunBounded(ctx, len(planCands), netLimit, func(ctx context.Context, k int) (syncPlanResult, error) {
+		c := planCands[k]
+		r := repos[c.index]
+		started := time.Now()
+		EmitBatchEvent(opts.Observer, BatchEvent{Kind: BatchEventItemStart, Phase: PhaseFetch, Total: len(planCands), RepoPath: r.Path, Operation: PhaseFetch})
+		planRes, err := r.planSyncContext(ctx, c.dirtyPushOnly)
+		ev := BatchEvent{
+			Kind:      BatchEventItemDone,
+			Phase:     PhaseFetch,
+			Total:     len(planCands),
+			RepoPath:  r.Path,
+			Operation: opFastForward,
+			Status:    resultStatusSkipped,
+			Duration:  time.Since(started),
+		}
+		if err != nil {
+			ev.Status = resultStatusFailed
+			ev.Detail = err.Error()
+			ev.Highlight = true
+		}
+		EmitBatchEvent(opts.Observer, ev)
+		return planRes, err
 	})
-	for k, idx := range planIndices {
-		r := repos[idx]
+	for k, c := range planCands {
+		r := repos[c.index]
 		if fetchErrs[k] != nil {
 			item, _ := classifyPreflightError(r, fetchErrs[k])
 			res.failedPreflight[r.Path] = fetchErrs[k].Error()
 			res.failedCategory[r.Path] = item.Category
-			planErrs[idx] = fmt.Errorf("%s: %w", r.Path, fetchErrs[k])
+			planErrs[c.index] = fmt.Errorf("%s: %w", r.Path, fetchErrs[k])
 			continue
 		}
-		if fetchedTargets[k] != "" {
-			res.targets[r.Path] = fetchedTargets[k]
-		} else {
+		switch {
+		case fetched[k].ffTarget != "":
+			res.targets[r.Path] = fetched[k].ffTarget
+		case opts.Push && fetched[k].pushEligible && r.CanPush():
+			res.pushTargets[r.Path] = true
+		default:
 			res.skipped[r.Path] = true
 		}
 	}
@@ -203,10 +280,14 @@ func runStrictSyncPreflight(ctx context.Context, repos []Repository, opts SyncOp
 }
 
 // SyncReposWithConfig preflights all selected repositories in parallel using opts, then fast-forwards
-// serially children-first to the exact fetched commit SHAs. By default, uncloned missing checkouts
-// are skipped and summarized at the bottom unless opts.FailOnMissing is true.
+// serially children-first to the exact fetched commit SHAs and optionally pushes ahead commits
+// children-first when opts.Push is true.
 func SyncReposWithConfig(ctx context.Context, repos []Repository, opts SyncOptions) (ExecutionReport, error) {
-	report := ExecutionReport{Action: actionSyncName, Results: []RepoResult{}}
+	action := opts.Action
+	if action == "" {
+		action = actionSyncName
+	}
+	report := ExecutionReport{Action: action, Results: []RepoResult{}}
 	pre := runStrictSyncPreflight(ctx, repos, opts)
 
 	appendMissingAttention := func() {
@@ -223,42 +304,111 @@ func SyncReposWithConfig(ctx context.Context, repos []Repository, opts SyncOptio
 		return report, pre.err
 	}
 
-	// Build children-first execution queue so remaining targets can be marked not_run on partial failure.
-	var queue []Repository
+	ffQueue, pushQueue := buildStrictSyncQueues(repos, pre, &report)
+	if err := runStrictFastForwardQueue(ctx, ffQueue, pushQueue, pre.targets, opts.Observer, &report); err != nil {
+		appendMissingAttention()
+		report.Error = err.Error()
+		return report, err
+	}
+	if err := runStrictPushQueue(ctx, pushQueue, opts.Observer, &report); err != nil {
+		appendMissingAttention()
+		report.Error = err.Error()
+		return report, err
+	}
+	appendMissingAttention()
+	report.Success = true
+	return report, nil
+}
+
+func buildStrictSyncQueues(repos []Repository, pre strictSyncPreflight, report *ExecutionReport) (ffQueue, pushQueue []Repository) {
 	for _, r := range slices.Backward(repos) {
 		if _, ok := pre.targets[r.Path]; ok {
-			queue = append(queue, r)
+			ffQueue = append(ffQueue, r)
+		} else if pre.pushTargets[r.Path] {
+			pushQueue = append(pushQueue, r)
 		} else {
 			report.Results = append(report.Results, RepoResult{
 				Path: r.Path, Operation: opFastForward, Status: resultStatusSkipped, BeforeHead: r.Head, AfterHead: r.Head,
 			})
 		}
 	}
+	return ffQueue, pushQueue
+}
 
+func runStrictFastForwardQueue(ctx context.Context, ffQueue, pushQueue []Repository, targets map[string]string, obs BatchObserver, report *ExecutionReport) error {
+	if len(ffQueue) > 0 {
+		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventPhase, Phase: PhaseFastForward, Total: len(ffQueue)})
+	}
 	// Children first, so a parent update cannot redirect a later child operation.
-	for qi, r := range queue {
-		target := pre.targets[r.Path]
-		stepErr := applySingleFastForward(ctx, r, target)
-		if stepErr != nil {
+	for qi, r := range ffQueue {
+		target := targets[r.Path]
+		started := time.Now()
+		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventItemStart, Phase: PhaseFastForward, Total: len(ffQueue), RepoPath: r.Path, Operation: opFastForward})
+		if stepErr := applySingleFastForward(ctx, r, target); stepErr != nil {
+			EmitBatchEvent(obs, BatchEvent{
+				Kind: BatchEventItemDone, Phase: PhaseFastForward, Total: len(ffQueue),
+				RepoPath: r.Path, Operation: opFastForward, Status: resultStatusFailed, Detail: stepErr.Error(),
+				Duration: time.Since(started), Highlight: true,
+			})
 			report.Results = append(report.Results, RepoResult{
 				Path: r.Path, Operation: opFastForward, Status: resultStatusFailed, BeforeHead: r.Head, Error: stepErr.Error(),
 			})
-			for _, rem := range queue[qi+1:] {
+			for _, rem := range ffQueue[qi+1:] {
 				report.Results = append(report.Results, RepoResult{
 					Path: rem.Path, Operation: opFastForward, Status: resultStatusNotRun, BeforeHead: rem.Head,
 				})
 			}
-			appendMissingAttention()
-			report.Error = stepErr.Error()
-			return report, stepErr
+			for _, rem := range pushQueue {
+				report.Results = append(report.Results, RepoResult{
+					Path: rem.Path, Operation: opPush, Status: resultStatusNotRun, BeforeHead: rem.Head,
+				})
+			}
+			return stepErr
 		}
+		EmitBatchEvent(obs, BatchEvent{
+			Kind: BatchEventItemDone, Phase: PhaseFastForward, Total: len(ffQueue),
+			RepoPath: r.Path, Operation: opFastForward, Status: resultStatusSucceeded,
+			Detail: ShortSHA(r.Head) + "->" + ShortSHA(target), Duration: time.Since(started), Highlight: true,
+		})
 		report.Results = append(report.Results, RepoResult{
 			Path: r.Path, Operation: opFastForward, Status: resultStatusSucceeded, BeforeHead: r.Head, AfterHead: target,
 		})
 	}
-	appendMissingAttention()
-	report.Success = true
-	return report, nil
+	return nil
+}
+
+func runStrictPushQueue(ctx context.Context, pushQueue []Repository, obs BatchObserver, report *ExecutionReport) error {
+	if len(pushQueue) > 0 {
+		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventPhase, Phase: PhasePush, Total: len(pushQueue)})
+	}
+	for qi, r := range pushQueue {
+		started := time.Now()
+		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventItemStart, Phase: PhasePush, Total: len(pushQueue), RepoPath: r.Path, Operation: opPush})
+		if stepErr := applySinglePush(ctx, r); stepErr != nil {
+			EmitBatchEvent(obs, BatchEvent{
+				Kind: BatchEventItemDone, Phase: PhasePush, Total: len(pushQueue),
+				RepoPath: r.Path, Operation: opPush, Status: resultStatusFailed, Detail: stepErr.Error(),
+				Duration: time.Since(started), Highlight: true,
+			})
+			report.Results = append(report.Results, RepoResult{
+				Path: r.Path, Operation: opPush, Status: resultStatusFailed, BeforeHead: r.Head, Error: stepErr.Error(),
+			})
+			for _, rem := range pushQueue[qi+1:] {
+				report.Results = append(report.Results, RepoResult{
+					Path: rem.Path, Operation: opPush, Status: resultStatusNotRun, BeforeHead: rem.Head,
+				})
+			}
+			return stepErr
+		}
+		EmitBatchEvent(obs, BatchEvent{
+			Kind: BatchEventItemDone, Phase: PhasePush, Total: len(pushQueue),
+			RepoPath: r.Path, Operation: opPush, Status: resultStatusSucceeded, Duration: time.Since(started), Highlight: true,
+		})
+		report.Results = append(report.Results, RepoResult{
+			Path: r.Path, Operation: opPush, Status: resultStatusSucceeded, BeforeHead: r.Head, AfterHead: r.Head,
+		})
+	}
+	return nil
 }
 
 func joinSortedPreflightErrors(repos []Repository, planErrs []error, failedCategory map[string]string) error {
@@ -400,7 +550,12 @@ func RefreshContext(parent context.Context, repos []Repository) error {
 
 // RefreshWithConcurrency fetches remote-tracking refs in parallel using at most netLimit workers.
 func RefreshWithConcurrency(parent context.Context, repos []Repository, netLimit int) error {
-	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	return RefreshWithObserver(parent, repos, netLimit, nil)
+}
+
+// RefreshWithObserver fetches remote-tracking refs in parallel while emitting real-time batch progress events.
+func RefreshWithObserver(parent context.Context, repos []Repository, netLimit int, obs BatchObserver) error {
+	ctx, cancel := context.WithTimeout(parent, DefaultNetworkOpTimeout)
 	defer cancel()
 	var indices []int
 	for i, r := range repos {
@@ -408,12 +563,26 @@ func RefreshWithConcurrency(parent context.Context, repos []Repository, netLimit
 			indices = append(indices, i)
 		}
 	}
+	if len(indices) > 0 {
+		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventPhase, Phase: PhaseRefresh, Total: len(indices)})
+	}
 	_, errs := gitx.RunBounded(ctx, len(indices), netLimit, func(ctx context.Context, k int) (struct{}, error) {
 		r := repos[indices[k]]
+		started := time.Now()
+		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventItemStart, Phase: PhaseRefresh, Total: len(indices), RepoPath: r.Path, Operation: PhaseRefresh})
 		ref := "refs/heads/" + r.Branch + ":refs/remotes/origin/" + r.Branch
 		if _, err := gitx.GitContext(ctx, r.Dir, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", ref); err != nil {
+			EmitBatchEvent(obs, BatchEvent{
+				Kind: BatchEventItemDone, Phase: PhaseRefresh, Total: len(indices),
+				RepoPath: r.Path, Operation: PhaseRefresh, Status: resultStatusFailed, Detail: err.Error(),
+				Duration: time.Since(started), Highlight: true,
+			})
 			return struct{}{}, fmt.Errorf("%s: %w", r.Path, err)
 		}
+		EmitBatchEvent(obs, BatchEvent{
+			Kind: BatchEventItemDone, Phase: PhaseRefresh, Total: len(indices),
+			RepoPath: r.Path, Operation: PhaseRefresh, Status: resultStatusSucceeded, Duration: time.Since(started),
+		})
 		return struct{}{}, nil
 	})
 	return errors.Join(errs...)
@@ -432,6 +601,11 @@ func SyncBehindWithReport(repos []Repository) (ExecutionReport, error) {
 
 // SyncBehindWithOptions runs SyncBehind with ctx and explicit network concurrency.
 func SyncBehindWithOptions(ctx context.Context, repos []Repository, netLimit int) (ExecutionReport, error) {
+	return SyncBehindWithObserver(ctx, repos, netLimit, nil)
+}
+
+// SyncBehindWithObserver runs SyncBehind with ctx, explicit concurrency, and optional progress observer.
+func SyncBehindWithObserver(ctx context.Context, repos []Repository, netLimit int, obs BatchObserver) (ExecutionReport, error) {
 	var behind []Repository
 	var skipped []RepoResult
 	for _, r := range repos {
@@ -439,11 +613,11 @@ func SyncBehindWithOptions(ctx context.Context, repos []Repository, netLimit int
 			behind = append(behind, r)
 		} else {
 			skipped = append(skipped, RepoResult{
-				Path: r.Path, Operation: "fast-forward", Status: "skipped", BeforeHead: r.Head, AfterHead: r.Head,
+				Path: r.Path, Operation: opFastForward, Status: resultStatusSkipped, BeforeHead: r.Head, AfterHead: r.Head,
 			})
 		}
 	}
-	report, err := SyncReposWithOptions(ctx, behind, netLimit)
+	report, err := SyncReposWithConfig(ctx, behind, SyncOptions{NetLimit: netLimit, Observer: obs})
 	report.Action = "sync --behind"
 	report.Results = append(report.Results, skipped...)
 	return report, err

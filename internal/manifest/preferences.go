@@ -31,9 +31,11 @@ var Preferences = map[string][]string{
 	"ui.icons":          {autoPreference, "nerdfont", "unicode", "ascii"},
 	"ui.showMissing":    {"summary", "all", "hide"},
 	"ui.showClean":      {"all", "summary", "hide"},
+	"ui.progress":       {"stream", "bar", "log", "off"},
 	"sync.fetchOnStart": {"false", "true"},
 	"sync.mode":         {"best-effort", "strict"},
 	"sync.missing":      {"skip", "fail"},
+	"sync.push":         {"true", "false"},
 }
 
 // ValidateSharedPreference limits tracked files to non-executable preferences.

@@ -35,7 +35,7 @@ func guardView(root, action string, unsafe bool) error {
 		return err
 	}
 	// Commands with alternate discovery paths must opt in after a boundary review.
-	allowed := strings.Fields("agent-repos status root catalog list search tree plan commit push sync exec workspace prompt")
+	allowed := strings.Fields("agent-repos status root catalog list search tree plan commit push pull sync exec workspace prompt")
 	if !unsafe && slices.Contains(allowed, action) {
 		return nil
 	}

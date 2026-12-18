@@ -55,8 +55,9 @@ type HooksStatusReport struct {
 
 // HooksInstallOptions configures `agent-repos hooks install`.
 type HooksInstallOptions struct {
-	Force  bool
-	DryRun bool
+	Force    bool
+	DryRun   bool
+	Observer workspace.BatchObserver
 }
 
 // RepoHookInstallResult records the install outcome for one repository.
@@ -418,9 +419,33 @@ func RunHooksInstall(ctx context.Context, repos []workspace.Repository, opts Hoo
 // `.githooks/`, standalone `lefthook.yml`, or declarative manifest `hooks:` across repos.
 func RunHooksInstallWithPolicies(ctx context.Context, repos []workspace.Repository, policyCtx HookPolicyContext, opts HooksInstallOptions) (HooksInstallReport, error) {
 	rep := HooksInstallReport{DryRun: opts.DryRun, Results: make([]RepoHookInstallResult, 0, len(repos))}
+	if len(repos) > 0 {
+		workspace.EmitBatchEvent(opts.Observer, workspace.BatchEvent{Kind: workspace.BatchEventPhase, Phase: workspace.PhaseHooks, Total: len(repos)})
+	}
 	var firstErr error
 	for _, r := range repos {
+		started := time.Now()
+		workspace.EmitBatchEvent(opts.Observer, workspace.BatchEvent{
+			Kind: workspace.BatchEventItemStart, Phase: workspace.PhaseHooks, Total: len(repos),
+			RepoPath: r.Path, Operation: workspace.PhaseHooks,
+		})
 		res, err := installRepoHooks(ctx, r, policyCtx, opts)
+		ev := workspace.BatchEvent{
+			Kind: workspace.BatchEventItemDone, Phase: workspace.PhaseHooks, Total: len(repos),
+			RepoPath: r.Path, Operation: workspace.PhaseHooks, Status: hookStatusSkipped,
+			Duration: time.Since(started),
+		}
+		switch res.Status {
+		case hookStatusFailed:
+			ev.Status = hookStatusFailed
+			ev.Detail = res.Reason
+			ev.Highlight = true
+		case hookStatusInstalled:
+			ev.Status = "succeeded"
+			ev.Detail = res.Provider
+			ev.Highlight = true
+		}
+		workspace.EmitBatchEvent(opts.Observer, ev)
 		rep.Results = append(rep.Results, res)
 		if err != nil && firstErr == nil {
 			firstErr = err

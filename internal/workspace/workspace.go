@@ -137,6 +137,7 @@ func (r Repository) EffectiveURL() string {
 type InitOptions struct {
 	IncludeLazy bool
 	Targets     map[string]bool
+	Observer    BatchObserver
 }
 
 func (o InitOptions) shouldInit(repoPath string, lazy bool) bool {
@@ -710,8 +711,27 @@ func (w *Workspace) visitChild(ctx context.Context, r Repository, c manifest.Chi
 		}
 	}
 	if init && !c.Discovered && opts.shouldInit(sub.Path, c.Lazy) {
+		needsClone := !gitx.Exists(filepath.Join(sub.Dir, ".git"))
+		started := time.Now()
+		if needsClone {
+			EmitBatchEvent(opts.Observer, BatchEvent{Kind: BatchEventItemStart, Phase: PhaseInit, RepoPath: sub.Path, Operation: PhaseInit})
+		}
 		if err := InitializeContext(ctx, r.Dir, c); err != nil {
+			if needsClone {
+				EmitBatchEvent(opts.Observer, BatchEvent{
+					Kind: BatchEventItemDone, Phase: PhaseInit, RepoPath: sub.Path,
+					Operation: PhaseInit, Status: resultStatusFailed, Detail: err.Error(),
+					Duration: time.Since(started), Highlight: true,
+				})
+			}
 			return fmt.Errorf("%s: %w", sub.Path, err)
+		}
+		if needsClone {
+			EmitBatchEvent(opts.Observer, BatchEvent{
+				Kind: BatchEventItemDone, Phase: PhaseInit, RepoPath: sub.Path,
+				Operation: PhaseInit, Status: resultStatusSucceeded, Detail: "cloned",
+				Duration: time.Since(started), Highlight: true,
+			})
 		}
 	}
 	if !gitx.Exists(filepath.Join(sub.Dir, ".git")) {

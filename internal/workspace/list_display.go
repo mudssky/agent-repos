@@ -20,9 +20,10 @@ const (
 
 // ListRenderOptions controls unified folding and verbosity for CLI repository lists and execution reports.
 type ListRenderOptions struct {
-	Verbose     bool
-	ShowAll     bool
-	ShowMissing string // "summary" (default), "all", or "hide"
+	Verbose         bool
+	ShowAll         bool
+	ShowMissing     string // "summary" (default), "all", or "hide"
+	StreamedResults bool   // When true, highlighted per-repo result lines were already streamed live to the terminal.
 }
 
 // ResolveShowMode normalizes a ui.showMissing / ui.showClean value with fallback.
