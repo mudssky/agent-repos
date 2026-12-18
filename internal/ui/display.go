@@ -34,18 +34,13 @@ type DisplayOptions struct {
 }
 
 const (
-	showModeSummary = "summary"
-	showModeAll     = "all"
-	showModeHide    = "hide"
+	showModeSummary = workspace.ShowModeSummary
+	showModeAll     = workspace.ShowModeAll
+	showModeHide    = workspace.ShowModeHide
 )
 
 func resolveShowMode(raw, fallback string) string {
-	switch strings.TrimSpace(strings.ToLower(raw)) {
-	case showModeSummary, showModeAll, showModeHide:
-		return strings.TrimSpace(strings.ToLower(raw))
-	default:
-		return fallback
-	}
+	return workspace.ResolveShowMode(raw, fallback)
 }
 
 // SummaryRow holds one formatted repository row for overview and dashboard views.
@@ -1109,7 +1104,9 @@ func formatEffects(l i18n.Language, se workspace.PlanSideEffects) string {
 	return strings.Join(items, ", ")
 }
 
-func renderActionPlanItem(l i18n.Language, out io.Writer, p workspace.ActionPlan, label string) {
+const actionInit = "init"
+
+func renderActionPlanItem(l i18n.Language, out io.Writer, p workspace.ActionPlan, label string, listOpts workspace.ListRenderOptions) {
 	if label == "" {
 		if p.Action == "sync" {
 			label = l.T("menu.opt.sync")
@@ -1131,15 +1128,23 @@ func renderActionPlanItem(l i18n.Language, out io.Writer, p workspace.ActionPlan
 	}
 	fmt.Fprintf(out, "      %s: %s\n", l.T("plan.label.effects"), formatEffects(l, p.SideEffects))
 	if len(p.Targets) > 0 {
-		var parts []string
-		for _, t := range p.Targets {
-			parts = append(parts, fmt.Sprintf("%d.%s(%s)", t.Order, t.Path, t.Operation))
+		if p.Action == actionInit && !listOpts.ShouldExpandMissing() {
+			var initPaths []string
+			for _, t := range p.Targets {
+				initPaths = append(initPaths, t.Path)
+			}
+			workspace.RenderFoldedMissing(l, out, initPaths, listOpts)
+		} else {
+			var parts []string
+			for _, t := range p.Targets {
+				parts = append(parts, fmt.Sprintf("%d.%s(%s)", t.Order, t.Path, t.Operation))
+			}
+			orderLabel := ""
+			if p.Order == "children-first" {
+				orderLabel = l.T("plan.label.children_first")
+			}
+			fmt.Fprintf(out, "      %s%s: %s\n", l.T("plan.label.targets"), orderLabel, strings.Join(parts, " -> "))
 		}
-		orderLabel := ""
-		if p.Order == "children-first" {
-			orderLabel = l.T("plan.label.children_first")
-		}
-		fmt.Fprintf(out, "      %s%s: %s\n", l.T("plan.label.targets"), orderLabel, strings.Join(parts, " -> "))
 	}
 	if len(p.Blocked) > 0 {
 		var parts []string
@@ -1151,10 +1156,24 @@ func renderActionPlanItem(l i18n.Language, out io.Writer, p workspace.ActionPlan
 	if p.PointerDifferences != nil && len(p.PointerDifferences.Predicted) > 0 {
 		fmt.Fprintf(out, "      %s: %s\n", l.T("plan.label.predicted_snapshots"), strings.Join(p.PointerDifferences.Predicted, ", "))
 	}
+	var missingSkipped []string
+	for _, sk := range p.Skipped {
+		if sk.Reason == "missing checkout" {
+			missingSkipped = append(missingSkipped, sk.Path)
+		}
+	}
+	if len(missingSkipped) > 0 {
+		workspace.RenderFoldedMissing(l, out, missingSkipped, listOpts)
+	}
 }
 
-// RenderDryRun renders a read-only dry-run preview for sync, commit, or push.
+// RenderDryRun renders a read-only dry-run preview for sync, commit, or push using default display options.
 func RenderDryRun(l i18n.Language, out io.Writer, w *workspace.Workspace, actionID string, scope workspace.PlanScope, verbose, asJSON bool) error {
+	return RenderDryRunWithOptions(l, out, w, actionID, scope, verbose, asJSON, DisplayOptions{})
+}
+
+// RenderDryRunWithOptions renders a read-only dry-run preview for sync, commit, or push honoring dispOpts.
+func RenderDryRunWithOptions(l i18n.Language, out io.Writer, w *workspace.Workspace, actionID string, scope workspace.PlanScope, verbose, asJSON bool, dispOpts DisplayOptions) error {
 	repoFPs := workspace.RepoFingerprintMap(w.Repos)
 	ap := workspace.BuildActionPlan(actionID, w, scope, false)
 	for j := range ap.Targets {
@@ -1176,21 +1195,31 @@ func RenderDryRun(l i18n.Language, out io.Writer, w *workspace.Workspace, action
 		enc.SetIndent("", "  ")
 		return enc.Encode(doc)
 	}
-	if err := Overview(l, out, w, verbose); err != nil {
+	if err := OverviewWithOptions(l, out, w, verbose, dispOpts); err != nil {
 		return err
 	}
 	fmt.Fprintln(out, l.T("plan.dry_run_header"))
-	renderActionPlanItem(l, out, ap, "")
+	listOpts := workspace.ListRenderOptions{
+		Verbose:     verbose,
+		ShowAll:     dispOpts.ShowAll,
+		ShowMissing: dispOpts.ShowMissing,
+	}
+	renderActionPlanItem(l, out, ap, "", listOpts)
 	return nil
 }
 
-// RenderPlan renders a read-only plan preview as JSON or human-readable text.
+// RenderPlan renders a read-only plan preview as JSON or human-readable text using default display options.
 func RenderPlan(l i18n.Language, out io.Writer, w *workspace.Workspace, choices []workspace.Choice, scope workspace.PlanScope, verbose, asJSON bool) error {
+	return RenderPlanWithOptions(l, out, w, choices, scope, verbose, asJSON, DisplayOptions{})
+}
+
+// RenderPlanWithOptions renders a read-only plan preview as JSON or human-readable text honoring dispOpts.
+func RenderPlanWithOptions(l i18n.Language, out io.Writer, w *workspace.Workspace, choices []workspace.Choice, scope workspace.PlanScope, verbose, asJSON bool, dispOpts DisplayOptions) error {
 	doc := workspace.BuildPlanDocument(w, choices, scope)
 	if asJSON {
 		return json.NewEncoder(out).Encode(doc)
 	}
-	if err := Overview(l, out, w, verbose); err != nil {
+	if err := OverviewWithOptions(l, out, w, verbose, dispOpts); err != nil {
 		return err
 	}
 	fmt.Fprintln(out, l.T("plan.header"))
@@ -1198,8 +1227,13 @@ func RenderPlan(l i18n.Language, out io.Writer, w *workspace.Workspace, choices 
 	for _, c := range choices {
 		labelByAction[c.Action] = c.Label
 	}
+	listOpts := workspace.ListRenderOptions{
+		Verbose:     verbose,
+		ShowAll:     dispOpts.ShowAll,
+		ShowMissing: dispOpts.ShowMissing,
+	}
 	for _, p := range doc.Plans {
-		renderActionPlanItem(l, out, p, labelByAction[p.Action])
+		renderActionPlanItem(l, out, p, labelByAction[p.Action], listOpts)
 	}
 	return nil
 }

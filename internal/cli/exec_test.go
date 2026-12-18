@@ -40,12 +40,19 @@ groups:
 	// Poison ambient GIT_DIR to verify exec strips it so git runs inside each repo.
 	t.Setenv("GIT_DIR", filepath.Join(d, "nonexistent.git"))
 
-	out := run(t, root, "exec", "@work", "--", "git", "rev-parse", "--show-toplevel")
+	out := run(t, root, "--lang", "en", "exec", "@work", "--", "git", "rev-parse", "--show-toplevel")
 	idxA := strings.Index(out, "==> apps/a (succeeded")
 	idxB := strings.Index(out, "==> apps/b (succeeded")
-	idxM := strings.Index(out, "==> apps/missing (skipped: missing checkout)")
+	idxM := strings.Index(out, "1 uncloned repo(s) ignored")
 	if idxA < 0 || idxB < 0 || idxM < 0 || (idxA >= idxB || idxB >= idxM) {
-		t.Fatalf("expected deterministic grouped output order, got:\n%s", out)
+		t.Fatalf("expected deterministic grouped output with folded missing footer, got:\n%s", out)
+	}
+	if strings.Contains(out, "==> apps/missing") {
+		t.Fatalf("default exec should fold missing checkout instead of printing an inline block:\n%s", out)
+	}
+	verboseOut := run(t, root, "--lang", "en", "exec", "-v", "@work", "--", "git", "rev-parse", "--show-toplevel")
+	if !strings.Contains(verboseOut, "apps/missing") {
+		t.Fatalf("exec -v should expand folded missing repo path, got:\n%s", verboseOut)
 	}
 	if !strings.Contains(out, filepath.Join(root, "apps/a")) || !strings.Contains(out, filepath.Join(root, "apps/b")) {
 		t.Fatalf("exec did not isolate GIT_DIR per repo:\n%s", out)

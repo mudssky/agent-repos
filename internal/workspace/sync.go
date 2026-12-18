@@ -112,6 +112,12 @@ func (r Repository) planContext(ctx context.Context) (string, error) {
 	return target, nil
 }
 
+// SyncOptions configures strict fast-forward syncing.
+type SyncOptions struct {
+	NetLimit      int
+	FailOnMissing bool // When true (sync.missing=fail), uncloned checkouts fail strict preflight instead of being skipped.
+}
+
 // SyncRepos preflights and fast-forwards all selected repositories, children first.
 func SyncRepos(repos []Repository) error {
 	_, err := SyncReposWithReport(repos)
@@ -126,143 +132,203 @@ func SyncReposWithReport(repos []Repository) (ExecutionReport, error) {
 // SyncReposWithOptions preflights all selected repositories in parallel, then fast-forwards
 // serially children-first to the exact fetched commit SHAs.
 func SyncReposWithOptions(ctx context.Context, repos []Repository, netLimit int) (ExecutionReport, error) {
-	report := ExecutionReport{Action: "sync", Results: []RepoResult{}}
-	targets := map[string]string{}
-	failedPreflight := map[string]string{}
-	skipped := map[string]bool{}
-	planErrs := make([]error, len(repos))
+	return SyncReposWithConfig(ctx, repos, SyncOptions{NetLimit: netLimit})
+}
 
+type strictSyncPreflight struct {
+	targets         map[string]string
+	failedPreflight map[string]string
+	failedCategory  map[string]string
+	skipped         map[string]bool
+	missingRepos    []Repository
+	err             error
+}
+
+func runStrictSyncPreflight(ctx context.Context, repos []Repository, opts SyncOptions) strictSyncPreflight {
+	netLimit := opts.NetLimit
+	if netLimit <= 0 {
+		netLimit = gitx.DefaultNetworkConcurrency()
+	}
+	res := strictSyncPreflight{
+		targets:         map[string]string{},
+		failedPreflight: map[string]string{},
+		failedCategory:  map[string]string{},
+		skipped:         map[string]bool{},
+	}
+	planErrs := make([]error, len(repos))
 	var planIndices []int
 	for i, r := range repos {
 		if r.IsLazyUncloned() || r.IsDirLink() {
-			skipped[r.Path] = true
+			res.skipped[r.Path] = true
+			continue
+		}
+		if r.Missing && r.Kind != kindLinked && !opts.FailOnMissing {
+			res.skipped[r.Path] = true
+			res.missingRepos = append(res.missingRepos, r)
 			continue
 		}
 		if why := r.Blocker(); why != "" {
-			failedPreflight[r.Path] = why
+			res.failedPreflight[r.Path] = why
+			res.failedCategory[r.Path] = buildBlockedAttention(r, why).Category
 			planErrs[i] = fmt.Errorf("%s: %s", r.Path, why)
 			continue
 		}
 		// Without a configured branch, a submodule follows the parent's pin.
 		if r.Kind == "submodule" && r.Target == "" {
-			skipped[r.Path] = true
+			res.skipped[r.Path] = true
 			continue
 		}
 		planIndices = append(planIndices, i)
 	}
-
 	fetchedTargets, fetchErrs := gitx.RunBounded(ctx, len(planIndices), netLimit, func(ctx context.Context, k int) (string, error) {
 		return repos[planIndices[k]].planContext(ctx)
 	})
 	for k, idx := range planIndices {
 		r := repos[idx]
 		if fetchErrs[k] != nil {
-			failedPreflight[r.Path] = fetchErrs[k].Error()
+			item, _ := classifyPreflightError(r, fetchErrs[k])
+			res.failedPreflight[r.Path] = fetchErrs[k].Error()
+			res.failedCategory[r.Path] = item.Category
 			planErrs[idx] = fmt.Errorf("%s: %w", r.Path, fetchErrs[k])
 			continue
 		}
 		if fetchedTargets[k] != "" {
-			targets[r.Path] = fetchedTargets[k]
+			res.targets[r.Path] = fetchedTargets[k]
 		} else {
-			skipped[r.Path] = true
+			res.skipped[r.Path] = true
 		}
+	}
+	res.err = joinSortedPreflightErrors(repos, planErrs, res.failedCategory)
+	return res
+}
+
+// SyncReposWithConfig preflights all selected repositories in parallel using opts, then fast-forwards
+// serially children-first to the exact fetched commit SHAs. By default, uncloned missing checkouts
+// are skipped and summarized at the bottom unless opts.FailOnMissing is true.
+func SyncReposWithConfig(ctx context.Context, repos []Repository, opts SyncOptions) (ExecutionReport, error) {
+	report := ExecutionReport{Action: actionSyncName, Results: []RepoResult{}}
+	pre := runStrictSyncPreflight(ctx, repos, opts)
+
+	appendMissingAttention := func() {
+		for _, mr := range pre.missingRepos {
+			report.Attention = append(report.Attention, buildBlockedAttention(mr, "missing checkout; run init"))
+		}
+		sortAttentionItems(report.Attention)
 	}
 
-	var problems []error
-	for _, err := range planErrs {
-		if err != nil {
-			problems = append(problems, err)
-		}
-	}
-	if err := errors.Join(problems...); err != nil {
-		for _, r := range slices.Backward(repos) {
-			if why, ok := failedPreflight[r.Path]; ok {
-				report.Results = append(report.Results, RepoResult{
-					Path: r.Path, Operation: "fast-forward", Status: "failed", BeforeHead: r.Head, Error: why,
-				})
-			} else if skipped[r.Path] {
-				report.Results = append(report.Results, RepoResult{
-					Path: r.Path, Operation: "fast-forward", Status: "skipped", BeforeHead: r.Head, AfterHead: r.Head,
-				})
-			} else {
-				report.Results = append(report.Results, RepoResult{
-					Path: r.Path, Operation: "fast-forward", Status: "not_run", BeforeHead: r.Head,
-				})
-			}
-		}
-		report.Error = err.Error()
-		return report, err
+	if pre.err != nil {
+		report.Results = buildStrictPreflightResults(repos, pre.failedPreflight, pre.failedCategory, pre.skipped)
+		appendMissingAttention()
+		report.Error = pre.err.Error()
+		return report, pre.err
 	}
 
 	// Build children-first execution queue so remaining targets can be marked not_run on partial failure.
 	var queue []Repository
 	for _, r := range slices.Backward(repos) {
-		if _, ok := targets[r.Path]; ok {
+		if _, ok := pre.targets[r.Path]; ok {
 			queue = append(queue, r)
 		} else {
 			report.Results = append(report.Results, RepoResult{
-				Path: r.Path, Operation: "fast-forward", Status: "skipped", BeforeHead: r.Head, AfterHead: r.Head,
+				Path: r.Path, Operation: opFastForward, Status: resultStatusSkipped, BeforeHead: r.Head, AfterHead: r.Head,
 			})
 		}
 	}
 
 	// Children first, so a parent update cannot redirect a later child operation.
 	for qi, r := range queue {
-		target := targets[r.Path]
-		var stepErr error
-		now := Repository{Dir: r.Dir, Path: r.Path, Kind: r.Kind, URL: r.URL, Target: r.Target}
-		if err := now.Inspect(); err != nil {
-			stepErr = err
-		} else if now.Head != r.Head || now.Branch != r.Branch || now.Blocker() != "" {
-			stepErr = fmt.Errorf("%s changed during sync; inspect status", r.Path)
-		} else if r.DetachedModule() {
-			ref := "refs/remotes/origin/" + r.Target
-			tip, err := gitx.Git(r.Dir, "rev-parse", ref)
-			if err != nil || tip != target {
-				stepErr = fmt.Errorf("%s: origin moved; retry sync", r.Path)
-			} else {
-				args := []string{"checkout", "--no-recurse-submodules", "--no-overwrite-ignore", "--no-guess"}
-				_, err = gitx.Git(r.Dir, "show-ref", "--verify", "--quiet", "refs/heads/"+r.Target)
-				switch {
-				case gitx.NoMatch(err):
-					args = append(args, "--track", "-b", r.Target, ref)
-				case err != nil:
-					stepErr = err
-				default:
-					args = append(args, r.Target, "--")
-				}
-				if stepErr == nil {
-					if _, err := gitx.Git(r.Dir, args...); err != nil {
-						stepErr = err
-					} else if branch, err := gitx.Git(r.Dir, "branch", "--show-current"); err != nil || branch != r.Target {
-						stepErr = fmt.Errorf("%s: expected branch %s after checkout", r.Path, r.Target)
-					}
-				}
-			}
-		}
-		if stepErr == nil {
-			if _, err := gitx.Git(r.Dir, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", target); err != nil {
-				stepErr = err
-			}
-		}
+		target := pre.targets[r.Path]
+		stepErr := applySingleFastForward(ctx, r, target)
 		if stepErr != nil {
 			report.Results = append(report.Results, RepoResult{
-				Path: r.Path, Operation: "fast-forward", Status: "failed", BeforeHead: r.Head, Error: stepErr.Error(),
+				Path: r.Path, Operation: opFastForward, Status: resultStatusFailed, BeforeHead: r.Head, Error: stepErr.Error(),
 			})
 			for _, rem := range queue[qi+1:] {
 				report.Results = append(report.Results, RepoResult{
-					Path: rem.Path, Operation: "fast-forward", Status: "not_run", BeforeHead: rem.Head,
+					Path: rem.Path, Operation: opFastForward, Status: resultStatusNotRun, BeforeHead: rem.Head,
 				})
 			}
+			appendMissingAttention()
 			report.Error = stepErr.Error()
 			return report, stepErr
 		}
 		report.Results = append(report.Results, RepoResult{
-			Path: r.Path, Operation: "fast-forward", Status: "succeeded", BeforeHead: r.Head, AfterHead: target,
+			Path: r.Path, Operation: opFastForward, Status: resultStatusSucceeded, BeforeHead: r.Head, AfterHead: target,
 		})
 	}
+	appendMissingAttention()
 	report.Success = true
 	return report, nil
+}
+
+func joinSortedPreflightErrors(repos []Repository, planErrs []error, failedCategory map[string]string) error {
+	type indexedErr struct {
+		path string
+		cat  string
+		err  error
+	}
+	var list []indexedErr
+	for i, err := range planErrs {
+		if err != nil {
+			list = append(list, indexedErr{path: repos[i].Path, cat: failedCategory[repos[i].Path], err: err})
+		}
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	slices.SortStableFunc(list, func(a, b indexedErr) int {
+		if c := attentionPriority(a.cat) - attentionPriority(b.cat); c != 0 {
+			return c
+		}
+		if a.path < b.path {
+			return -1
+		}
+		if a.path > b.path {
+			return 1
+		}
+		return 0
+	})
+	problems := make([]error, len(list))
+	for i, item := range list {
+		problems[i] = item.err
+	}
+	return errors.Join(problems...)
+}
+
+func buildStrictPreflightResults(repos []Repository, failedPreflight, failedCategory map[string]string, skipped map[string]bool) []RepoResult {
+	var failed, notRun, skippedList []RepoResult
+	for _, r := range repos {
+		if why, ok := failedPreflight[r.Path]; ok {
+			failed = append(failed, RepoResult{
+				Path: r.Path, Operation: opFastForward, Status: resultStatusFailed, BeforeHead: r.Head, Error: why,
+			})
+		} else if skipped[r.Path] {
+			skippedList = append(skippedList, RepoResult{
+				Path: r.Path, Operation: opFastForward, Status: resultStatusSkipped, BeforeHead: r.Head, AfterHead: r.Head,
+			})
+		} else {
+			notRun = append(notRun, RepoResult{
+				Path: r.Path, Operation: opFastForward, Status: resultStatusNotRun, BeforeHead: r.Head,
+			})
+		}
+	}
+	slices.SortStableFunc(failed, func(a, b RepoResult) int {
+		if c := attentionPriority(failedCategory[a.Path]) - attentionPriority(failedCategory[b.Path]); c != 0 {
+			return c
+		}
+		if a.Path < b.Path {
+			return -1
+		}
+		if a.Path > b.Path {
+			return 1
+		}
+		return 0
+	})
+	out := make([]RepoResult, 0, len(failed)+len(notRun)+len(skippedList))
+	out = append(out, failed...)
+	out = append(out, notRun...)
+	out = append(out, skippedList...)
+	return out
 }
 
 // RestorePins recursively restores direct submodule gitlinks from parent index without pulling branches.

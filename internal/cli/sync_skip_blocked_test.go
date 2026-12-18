@@ -70,10 +70,10 @@ repos:
 	// 4. Switch apps/custombranch to a custom branch so it has branch_or_upstream blocker.
 	mustGit(t, filepath.Join(root, "apps", "custombranch"), "checkout", "-qb", "custom/feat")
 
-	// Strict default `sync` must still fail-fast before mutating apps/clean.
+	// Strict `sync --strict` must fail-fast before mutating apps/clean when checked-out repos are blocked.
 	beforeCleanHead := mustGit(t, filepath.Join(root, "apps", "clean"), "rev-parse", "HEAD")
-	if _, err := runWithErr(root, "sync"); err == nil {
-		t.Fatalf("expected default strict sync to fail when workspace has blocked/missing repos")
+	if _, err := runWithErr(root, "sync", "--strict"); err == nil {
+		t.Fatalf("expected sync --strict to fail when workspace has blocked repos")
 	}
 	if got := mustGit(t, filepath.Join(root, "apps", "clean"), "rev-parse", "HEAD"); got != beforeCleanHead {
 		t.Fatalf("strict sync should not have moved apps/clean before failing")
@@ -138,13 +138,28 @@ repos:
 		t.Fatalf("expected non-empty NextSteps guidance")
 	}
 
-	// Text rendering shows summary, recommendations, and collapses missing into a single line.
-	textOut := run(t, root, "sync", "--skip-blocked")
-	if !strings.Contains(textOut, "Sync summary:") || !strings.Contains(textOut, "Needs attention:") || !strings.Contains(textOut, "recommended:") {
-		t.Fatalf("expected human-readable summary and recommendations, got:\n%s", textOut)
+	// Default text rendering is compact (1 line per blocked repo) and collapses missing into a single line;
+	// -v expands per-repo localized recommendations.
+	textOut := run(t, root, "--lang", "en", "sync", "--skip-blocked")
+	if !strings.Contains(textOut, "Sync summary:") || !strings.Contains(textOut, "Needs attention:") || !strings.Contains(textOut, "pass -v") {
+		t.Fatalf("expected compact human-readable summary and blocked list, got:\n%s", textOut)
+	}
+	if strings.Contains(textOut, "Present options and recommended actions") {
+		t.Fatalf("agent-oriented NextSteps prose should stay in --json, not spam human text:\n%s", textOut)
 	}
 	if !strings.Contains(textOut, "1 uncloned repo(s) ignored") {
 		t.Fatalf("expected collapsed missing line in text output, got:\n%s", textOut)
+	}
+	verboseText := run(t, root, "--lang", "en", "sync", "--skip-blocked", "-v")
+	if !strings.Contains(verboseText, "recommended:") {
+		t.Fatalf("expected per-repo recommendations under -v, got:\n%s", verboseText)
+	}
+	zhText := run(t, root, "--lang", "zh-CN", "sync")
+	if !strings.Contains(zhText, "同步汇总：") || !strings.Contains(zhText, "已跳过受阻仓库：") || !strings.Contains(zhText, "本地有改动") || !strings.Contains(zhText, "分支已分叉") {
+		t.Fatalf("expected fully localized Chinese sync output, got:\n%s", zhText)
+	}
+	if strings.Contains(zhText, "Review local changes") || strings.Contains(zhText, "Present options") {
+		t.Fatalf("Chinese sync output must not leak untranslated English agent prompts:\n%s", zhText)
 	}
 }
 

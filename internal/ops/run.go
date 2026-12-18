@@ -183,6 +183,7 @@ type RunRequest struct {
 	NoVerifyDirty     bool
 	Progress          bool
 	Retention         runstate.RetentionPolicy
+	ListOpts          workspace.ListRenderOptions
 }
 
 func findRepoByPath(w *workspace.Workspace, p string) (workspace.Repository, bool) {
@@ -386,9 +387,23 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 			return enc.Encode(plan)
 		}
 		fmt.Fprintf(out, l.T("run.dry_run_header"), plan.Script, plan.Concurrency, plan.Timeout)
+		var missingSkipped []string
+		otherSkipped := map[string][]string{}
+		var otherSkipOrder []string
 		for _, t := range plan.Targets {
 			if t.Status == "skipped" {
-				fmt.Fprintf(out, "  - %-20s %s (%s)\n", t.Path, l.T("common.skipped"), t.SkipReason)
+				if t.SkipReason == hookReasonMissing {
+					missingSkipped = append(missingSkipped, t.Path)
+					continue
+				}
+				reason := t.SkipReason
+				if reason == "" {
+					reason = l.T("common.skipped")
+				}
+				if _, exists := otherSkipped[reason]; !exists {
+					otherSkipOrder = append(otherSkipOrder, reason)
+				}
+				otherSkipped[reason] = append(otherSkipped[reason], t.Path)
 				continue
 			}
 			displayCmd := workspace.FormatCLI(t.Command)
@@ -397,6 +412,10 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 			}
 			fmt.Fprintf(out, "  • %-20s [%s] %s\n", t.Path, t.Mode, displayCmd)
 		}
+		for _, reason := range otherSkipOrder {
+			workspace.RenderFoldedSkipped(l, out, reason, otherSkipped[reason], req.ListOpts)
+		}
+		workspace.RenderFoldedMissing(l, out, missingSkipped, req.ListOpts)
 		return nil
 	}
 
@@ -420,7 +439,7 @@ func ExecuteRunCommand(l i18n.Language, ctx context.Context, out, errOut io.Writ
 		Retention:      req.Retention,
 	})
 	rep.Script = req.ScriptName
-	if renderErr := RenderExecReport(l, out, rep, req.AsJSON, req.Stream); renderErr != nil {
+	if renderErr := RenderExecReportWithOptions(l, out, rep, req.AsJSON, req.Stream, req.ListOpts); renderErr != nil {
 		return renderErr
 	}
 	if execErr != nil {

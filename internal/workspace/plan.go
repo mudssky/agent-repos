@@ -127,18 +127,22 @@ func Options(l i18n.Language, repos []Repository) []Choice {
 			{"quit", l.T("menu.opt.quit")},
 		}
 	}
-	var conflict, missing, dirty, blocked, tracked, lag, lagBlocked, pins bool
+	var conflict, missing, hasCheckedOut, dirty, blocked, tracked, lag, lagBlocked, pins bool
 	for _, r := range repos {
 		if r.IsLazyUncloned() || r.IsDirLink() {
 			continue
 		}
+		if r.Missing && r.Kind != kindLinked {
+			missing = true
+			continue
+		}
+		hasCheckedOut = true
 		if r.Behind > 0 && (r.Kind != "submodule" || r.Target != "") {
 			lag = true
 			lagBlocked = lagBlocked || r.Blocker() != ""
 		}
 		pins = pins || r.PointerChanged
 		conflict = conflict || r.Conflicts > 0
-		missing = missing || (r.Missing && r.Kind != "linked")
 		dirty = dirty || r.Staged || r.Changes > 0
 		blocked = blocked || r.Blocker() != ""
 		tracked = tracked || r.Kind != "submodule" || r.Target != ""
@@ -149,7 +153,7 @@ func Options(l i18n.Language, repos []Repository) []Choice {
 		list = append(list, Choice{"prompt", l.T("menu.opt.prompt_conflict")})
 	case lagBlocked:
 		list = append(list, Choice{"prompt", l.T("menu.opt.prompt_blocked_sync")})
-	case missing:
+	case missing && !hasCheckedOut:
 		if !dirty && !lagBlocked {
 			list = append(list, Choice{"init-sync", l.T("menu.opt.init_sync")})
 		}
@@ -186,6 +190,9 @@ func Options(l i18n.Language, repos []Repository) []Choice {
 			if _, err := (Delivery{Snapshot: true}).Plan(repos); err == nil {
 				list = append(list, Choice{"snapshot", l.T("menu.opt.snapshot")})
 			}
+		}
+		if missing {
+			list = append(list, Choice{"init", l.T("menu.opt.init")})
 		}
 	}
 	return append(list, Choice{"details", l.T("menu.opt.details")}, Choice{"quit", l.T("menu.opt.quit")})
@@ -308,6 +315,10 @@ func BuildActionPlan(action string, w *Workspace, scope PlanScope, recommended b
 			}
 			if r.IsDirLink() {
 				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: dirLinkSkipReason})
+				continue
+			}
+			if r.Missing && r.Kind != kindLinked {
+				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "missing checkout"})
 				continue
 			}
 			if why := r.Blocker(); why != "" {
@@ -687,6 +698,9 @@ func BuildPlanDocument(w *Workspace, choices []Choice, scope PlanScope) PlanDocu
 	blocked := map[string]string{}
 	hasTracked := false
 	for _, r := range w.Repos {
+		if r.Missing && r.Kind != kindLinked {
+			continue
+		}
 		if why := r.Blocker(); why != "" {
 			blocked[r.Path] = why
 		}

@@ -235,22 +235,31 @@ func TestWriteCommandsDryRun(t *testing.T) {
 	rootHeadBefore := mustGit(t, root, "rev-parse", "HEAD")
 	libHeadBefore := mustGit(t, lib, "rev-parse", "HEAD")
 
-	// 1. sync --dry-run reports blocked root (available=false) without modifying anything.
+	// 1. Default sync --dry-run previews best-effort sync (plans clean lib, reports blocked root).
+	var dryBest workspace.ExecutionReport
+	if err := json.Unmarshal([]byte(run(t, root, "sync", "--dry-run", "--json")), &dryBest); err != nil {
+		t.Fatal(err)
+	}
+	if !dryBest.DryRun || !dryBest.Success || dryBest.Summary == nil || dryBest.Summary.Planned != 1 || dryBest.Summary.Blocked != 1 {
+		t.Fatalf("unexpected default sync --dry-run: %+v", dryBest)
+	}
+
+	// 1b. Strict sync --strict --dry-run reports blocked root (available=false) without modifying anything.
 	var drySync workspace.DryRunDocument
-	if err := json.Unmarshal([]byte(run(t, root, "sync", "--dry-run", "--json")), &drySync); err != nil {
+	if err := json.Unmarshal([]byte(run(t, root, "sync", "--strict", "--dry-run", "--json")), &drySync); err != nil {
 		t.Fatal(err)
 	}
 	if !drySync.DryRun || drySync.Plan.Action != "sync" || drySync.Plan.Available || len(drySync.Plan.Blocked) != 1 || drySync.Plan.Blocked[0].Path != "." {
-		t.Fatalf("unexpected sync --dry-run: %+v", drySync)
+		t.Fatalf("unexpected sync --strict --dry-run: %+v", drySync)
 	}
 
-	// 2. sync --behind --dry-run reports lib as target (available=true).
+	// 2. sync --behind --strict --dry-run reports lib as target (available=true).
 	var dryBehind workspace.DryRunDocument
-	if err := json.Unmarshal([]byte(run(t, root, "sync", "--behind", "--dry-run", "--json")), &dryBehind); err != nil {
+	if err := json.Unmarshal([]byte(run(t, root, "sync", "--behind", "--strict", "--dry-run", "--json")), &dryBehind); err != nil {
 		t.Fatal(err)
 	}
 	if !dryBehind.Plan.Available || len(dryBehind.Plan.Targets) != 1 || dryBehind.Plan.Targets[0].Path != "lib" {
-		t.Fatalf("unexpected sync --behind --dry-run: %+v", dryBehind)
+		t.Fatalf("unexpected sync --behind --strict --dry-run: %+v", dryBehind)
 	}
 
 	// 3. commit --sync-first --push --dry-run previews without requiring -m or pushing.

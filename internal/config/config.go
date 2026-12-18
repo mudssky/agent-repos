@@ -54,7 +54,7 @@ var localTemplate []byte
 // Keys lists all supported configuration keys for config get/set/unset.
 var Keys = []string{
 	"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt",
-	"sync.fetchOnStart", keyScanTimeout, keyScanConcurrency, keyScanCacheTTL, keyConcurrency, keyLogsKeep, keyLogsMaxAge,
+	"sync.fetchOnStart", "sync.mode", "sync.missing", keyScanTimeout, keyScanConcurrency, keyScanCacheTTL, keyConcurrency, keyLogsKeep, keyLogsMaxAge,
 	"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns", "ui.showMissing", "ui.showClean",
 	keyViewBase, keyViewMode, keyViewBranch,
 }

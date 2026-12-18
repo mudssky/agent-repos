@@ -54,6 +54,8 @@ var envKeys = map[string]string{
 	keyLogsKeep:         "AGENT_REPOS_LOGS_KEEP",
 	keyLogsMaxAge:       "AGENT_REPOS_LOGS_MAX_AGE",
 	"sync.fetchOnStart": "AGENT_REPOS_SYNC_FETCH_ON_START",
+	"sync.mode":         "AGENT_REPOS_SYNC_MODE",
+	"sync.missing":      "AGENT_REPOS_SYNC_MISSING",
 }
 
 func defaults() map[string]string {

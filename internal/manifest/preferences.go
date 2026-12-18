@@ -32,6 +32,8 @@ var Preferences = map[string][]string{
 	"ui.showMissing":    {"summary", "all", "hide"},
 	"ui.showClean":      {"all", "summary", "hide"},
 	"sync.fetchOnStart": {"false", "true"},
+	"sync.mode":         {"best-effort", "strict"},
+	"sync.missing":      {"skip", "fail"},
 }
 
 // ValidateSharedPreference limits tracked files to non-executable preferences.

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/mudssky/agent-repos/internal/config"
@@ -34,6 +35,7 @@ type DoctorReport struct {
 	Warnings int           `json:"warnings"`
 	Passed   int           `json:"passed"`
 	Checks   []DoctorCheck `json:"checks"`
+	Missing  []string      `json:"missing,omitempty"`
 }
 
 func (r *DoctorReport) add(c DoctorCheck) {
@@ -176,12 +178,7 @@ func RunDoctor(ctx context.Context, root string, localLimit int) DoctorReport {
 					continue
 				}
 				if r.Missing {
-					repoIssues++
-					rep.add(DoctorCheck{
-						Category: "repo", Status: "warn", Path: r.Path,
-						Summary: "missing checkout",
-						Hint:    "run 'agent-repos init' on a trusted workspace",
-					})
+					rep.Missing = append(rep.Missing, r.Path)
 					continue
 				}
 				if r.Conflicts > 0 {
@@ -356,15 +353,36 @@ func InspectLargeRepoUntrackedCache(ctx context.Context, repos []workspace.Repos
 	return checks
 }
 
-// RenderDoctorReport prints a DoctorReport in JSON or human-readable form.
+// RenderDoctorReport prints a DoctorReport in JSON or human-readable form using default folding options.
 func RenderDoctorReport(l i18n.Language, out io.Writer, rep DoctorReport, asJSON bool) error {
+	return RenderDoctorReportWithOptions(l, out, rep, asJSON, workspace.ListRenderOptions{})
+}
+
+func doctorStatusPriority(status string) int {
+	switch status {
+	case "error":
+		return 0
+	case "warn":
+		return 1
+	default:
+		return 2
+	}
+}
+
+// RenderDoctorReportWithOptions prints a DoctorReport in JSON or prioritized human-readable form,
+// placing errors and warnings first and folding uncloned/missing repositories at the bottom according to opts.
+func RenderDoctorReportWithOptions(l i18n.Language, out io.Writer, rep DoctorReport, asJSON bool, opts workspace.ListRenderOptions) error {
 	if asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(rep)
 	}
 	fmt.Fprintf(out, l.T("doctor.header"), rep.Root)
-	for _, c := range rep.Checks {
+	checks := slices.Clone(rep.Checks)
+	slices.SortStableFunc(checks, func(a, b DoctorCheck) int {
+		return doctorStatusPriority(a.Status) - doctorStatusPriority(b.Status)
+	})
+	for _, c := range checks {
 		mark := "✓"
 		switch c.Status {
 		case "warn":
@@ -381,6 +399,7 @@ func RenderDoctorReport(l i18n.Language, out io.Writer, rep DoctorReport, asJSON
 			fmt.Fprintf(out, "      %s: %s\n", l.T("doctor.hint"), c.Hint)
 		}
 	}
+	workspace.RenderFoldedMissing(l, out, rep.Missing, opts)
 	fmt.Fprintf(out, l.T("doctor.summary"), rep.Passed, rep.Warnings, rep.Errors)
 	return nil
 }

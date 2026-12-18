@@ -491,53 +491,50 @@ func RunExecTasks(parentCtx context.Context, tasks []RepoExecTask, opts ExecOpti
 	return report, nil
 }
 
-// RenderExecReport renders an ExecReport as JSON, grouped text, or a post-stream summary.
+// RenderExecReport renders an ExecReport as JSON, grouped text, or a post-stream summary using default folding options.
 func RenderExecReport(l i18n.Language, out io.Writer, report ExecReport, asJSON bool, streamed bool) error {
+	return RenderExecReportWithOptions(l, out, report, asJSON, streamed, workspace.ListRenderOptions{})
+}
+
+// RenderExecReportWithOptions renders an ExecReport as JSON, grouped text, or a post-stream summary,
+// folding skipped missing/other repositories into unified footer summaries unless expanded via opts.
+func RenderExecReportWithOptions(l i18n.Language, out io.Writer, report ExecReport, asJSON bool, streamed bool, opts workspace.ListRenderOptions) error {
 	if asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(report)
 	}
+	var missingSkipped []string
+	otherSkipped := map[string][]string{}
+	var otherSkipOrder []string
+	collectSkipped := func(res ExecResult) {
+		reason := strings.TrimSpace(res.Error)
+		if reason == hookReasonMissing {
+			missingSkipped = append(missingSkipped, res.Path)
+			return
+		}
+		if reason == "" {
+			reason = l.T("common.skipped")
+		}
+		if _, exists := otherSkipped[reason]; !exists {
+			otherSkipOrder = append(otherSkipOrder, reason)
+		}
+		otherSkipped[reason] = append(otherSkipped[reason], res.Path)
+	}
 	if !streamed {
 		for _, res := range report.Results {
 			if res.Status == "skipped" {
-				fmt.Fprintf(out, "==> %s (%s: %s)\n", res.Path, l.T("common.skipped"), res.Error)
+				collectSkipped(res)
 				continue
 			}
-			header := fmt.Sprintf("==> %s (%s", res.Path, res.Status)
-			if res.Status == "failed" || (res.Status == "succeeded" && res.ExitCode != 0) {
-				header += fmt.Sprintf(", exit %d", res.ExitCode)
-			}
-			header += fmt.Sprintf(", %dms)", res.DurationMs)
-			fmt.Fprintln(out, header)
-			if res.Stdout != "" {
-				fmt.Fprint(out, res.Stdout)
-				if !strings.HasSuffix(res.Stdout, "\n") {
-					fmt.Fprintln(out)
-				}
-			}
-			if res.Stderr != "" {
-				fmt.Fprint(out, res.Stderr)
-				if !strings.HasSuffix(res.Stderr, "\n") {
-					fmt.Fprintln(out)
-				}
-			}
-			if res.Truncated {
-				if res.LogFile != "" {
-					fmt.Fprintf(out, "%s (%s)\n", l.T("exec.output_truncated"), res.LogFile)
-				} else {
-					fmt.Fprintln(out, l.T("exec.output_truncated"))
-				}
-			}
-			if res.Error != "" && res.Stderr == "" && res.Status != "succeeded" {
-				fmt.Fprintln(out, res.Error)
-			}
-			if res.Status != "succeeded" && res.LogFile != "" {
-				fmt.Fprintf(out, l.T("exec.log_file_hint"), res.LogFile)
-			}
+			renderExecResultBlock(l, out, res)
 		}
 	} else {
 		for _, res := range report.Results {
+			if res.Status == "skipped" {
+				collectSkipped(res)
+				continue
+			}
 			if res.Status == "failed" || res.Status == "timed_out" || res.Status == "canceled" {
 				if res.LogFile != "" {
 					fmt.Fprintf(out, "[%s] %s: %s (log: %s)\n", res.Path, res.Status, res.Error, res.LogFile)
@@ -547,9 +544,47 @@ func RenderExecReport(l i18n.Language, out io.Writer, report ExecReport, asJSON 
 			}
 		}
 	}
+	for _, reason := range otherSkipOrder {
+		workspace.RenderFoldedSkipped(l, out, reason, otherSkipped[reason], opts)
+	}
+	workspace.RenderFoldedMissing(l, out, missingSkipped, opts)
 	fmt.Fprintf(out, l.T("exec.summary"), report.Succeeded, report.Failed, report.TimedOut, report.Canceled, report.Skipped, report.Concurrency, report.DurationMs)
 	if !report.Success && report.RunID != "" {
 		fmt.Fprintf(out, l.T("exec.resume_hint"), report.RunID, report.RunID)
 	}
 	return nil
+}
+
+func renderExecResultBlock(l i18n.Language, out io.Writer, res ExecResult) {
+	header := fmt.Sprintf("==> %s (%s", res.Path, res.Status)
+	if res.Status == "failed" || (res.Status == "succeeded" && res.ExitCode != 0) {
+		header += fmt.Sprintf(", exit %d", res.ExitCode)
+	}
+	header += fmt.Sprintf(", %dms)", res.DurationMs)
+	fmt.Fprintln(out, header)
+	if res.Stdout != "" {
+		fmt.Fprint(out, res.Stdout)
+		if !strings.HasSuffix(res.Stdout, "\n") {
+			fmt.Fprintln(out)
+		}
+	}
+	if res.Stderr != "" {
+		fmt.Fprint(out, res.Stderr)
+		if !strings.HasSuffix(res.Stderr, "\n") {
+			fmt.Fprintln(out)
+		}
+	}
+	if res.Truncated {
+		if res.LogFile != "" {
+			fmt.Fprintf(out, "%s (%s)\n", l.T("exec.output_truncated"), res.LogFile)
+		} else {
+			fmt.Fprintln(out, l.T("exec.output_truncated"))
+		}
+	}
+	if res.Error != "" && res.Stderr == "" && res.Status != "succeeded" {
+		fmt.Fprintln(out, res.Error)
+	}
+	if res.Status != "succeeded" && res.LogFile != "" {
+		fmt.Fprintf(out, l.T("exec.log_file_hint"), res.LogFile)
+	}
 }

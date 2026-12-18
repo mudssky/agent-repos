@@ -35,17 +35,18 @@ const (
 // SyncSkipBlockedOptions configures best-effort fast-forward syncing that skips blocked
 // repositories and returns structured options + recommended actions for humans and agents.
 type SyncSkipBlockedOptions struct {
-	NetLimit   int
-	BehindOnly bool
-	DryRun     bool
-	AllRepos   []Repository // Full workspace repository list for runtime/deferred next-step hints
+	NetLimit      int
+	BehindOnly    bool
+	DryRun        bool
+	FailOnMissing bool         // When true (sync.missing=fail), uncloned repositories fail the sync report.
+	AllRepos      []Repository // Full workspace repository list for runtime/deferred next-step hints
 }
 
 // SyncSkipBlockedWithOptions fast-forwards every clean, tracking repository in repos
 // (children first), skips blocked repositories without aborting healthy ones, and populates
 // structured Attention items (with Options and Recommended guidance) plus NextSteps.
 // It returns a non-nil error only when an eligible repository encounters a real fetch or
-// fast-forward execution failure.
+// fast-forward execution failure (or when FailOnMissing is enabled and missing repos exist).
 func SyncSkipBlockedWithOptions(ctx context.Context, repos []Repository, opts SyncSkipBlockedOptions) (ExecutionReport, error) {
 	if opts.NetLimit <= 0 {
 		opts.NetLimit = gitx.DefaultNetworkConcurrency()
@@ -58,13 +59,13 @@ func SyncSkipBlockedWithOptions(ctx context.Context, repos []Repository, opts Sy
 		Results: []RepoResult{},
 	}
 
-	candidates, attention, skippedResults := partitionSkipBlockedRepos(repos, opts.BehindOnly, report.Summary)
+	candidates, attention, skippedResults, missingErrs := partitionSkipBlockedRepos(repos, opts.BehindOnly, opts.FailOnMissing, report.Summary)
 	if opts.DryRun {
 		return finalizeSkipBlockedDryRun(repos, candidates, attention, skippedResults, opts, report), nil
 	}
 
 	targets, fetchErrs := preflightSkipBlockedTargets(ctx, repos, candidates, opts.NetLimit)
-	var execErrs []error
+	execErrs := append([]error(nil), missingErrs...)
 	var queue []Repository
 	for k, idx := range candidates {
 		r := repos[idx]
@@ -118,7 +119,10 @@ func SyncSkipBlockedWithOptions(ctx context.Context, repos []Repository, opts Sy
 	report.Results = append(report.Results, skippedResults...)
 	sortAttentionItems(attention)
 	report.Attention = attention
-	report.NextSteps = buildSyncNextSteps(attention, opts.AllRepos, repos)
+	excludedRuntime, excludedDeferred := countUnselectedScope(opts.AllRepos, repos)
+	report.Summary.ExcludedRuntime = excludedRuntime
+	report.Summary.ExcludedDeferred = excludedDeferred
+	report.NextSteps = buildSyncNextSteps(attention, excludedRuntime, excludedDeferred)
 	if err := errors.Join(execErrs...); err != nil {
 		report.Success = false
 		report.Error = err.Error()
@@ -127,7 +131,7 @@ func SyncSkipBlockedWithOptions(ctx context.Context, repos []Repository, opts Sy
 	return report, nil
 }
 
-func partitionSkipBlockedRepos(repos []Repository, behindOnly bool, summary *SyncSummary) (candidates []int, attention []AttentionItem, skipped []RepoResult) {
+func partitionSkipBlockedRepos(repos []Repository, behindOnly, failOnMissing bool, summary *SyncSummary) (candidates []int, attention []AttentionItem, skipped []RepoResult, missingErrs []error) {
 	for i, r := range repos {
 		if r.IsLazyUncloned() || r.IsDirLink() || (r.Kind == kindSubmodule && r.Target == "") {
 			summary.Skipped++
@@ -148,9 +152,20 @@ func partitionSkipBlockedRepos(repos []Repository, behindOnly bool, summary *Syn
 			attention = append(attention, item)
 			if item.Category == AttentionMissing {
 				summary.Missing++
-			} else {
-				summary.Blocked++
+				if failOnMissing {
+					summary.Failed++
+					missingErrs = append(missingErrs, fmt.Errorf("%s: %s", r.Path, why))
+					skipped = append(skipped, RepoResult{
+						Path: r.Path, Operation: opFastForward, Status: resultStatusFailed, BeforeHead: r.Head, Error: why,
+					})
+				} else {
+					skipped = append(skipped, RepoResult{
+						Path: r.Path, Operation: opFastForward, Status: resultStatusSkipped, BeforeHead: r.Head, Error: why,
+					})
+				}
+				continue
 			}
+			summary.Blocked++
 			skipped = append(skipped, RepoResult{
 				Path: r.Path, Operation: opFastForward, Status: resultStatusBlocked, BeforeHead: r.Head, Error: why,
 			})
@@ -165,7 +180,7 @@ func partitionSkipBlockedRepos(repos []Repository, behindOnly bool, summary *Syn
 		}
 		candidates = append(candidates, i)
 	}
-	return candidates, attention, skipped
+	return candidates, attention, skipped, missingErrs
 }
 
 func finalizeSkipBlockedDryRun(
@@ -193,7 +208,10 @@ func finalizeSkipBlockedDryRun(
 	report.Results = append(report.Results, skipped...)
 	sortAttentionItems(attention)
 	report.Attention = attention
-	report.NextSteps = buildSyncNextSteps(attention, opts.AllRepos, repos)
+	excludedRuntime, excludedDeferred := countUnselectedScope(opts.AllRepos, repos)
+	report.Summary.ExcludedRuntime = excludedRuntime
+	report.Summary.ExcludedDeferred = excludedDeferred
+	report.NextSteps = buildSyncNextSteps(attention, excludedRuntime, excludedDeferred)
 	return report
 }
 
@@ -423,7 +441,25 @@ func sortAttentionItems(items []AttentionItem) {
 	})
 }
 
-func buildSyncNextSteps(attention []AttentionItem, allRepos, selectedRepos []Repository) []string {
+func countUnselectedScope(allRepos, selectedRepos []Repository) (unselectedRuntime, unselectedDeferred int) {
+	selectedSet := make(map[string]bool, len(selectedRepos))
+	for _, r := range selectedRepos {
+		selectedSet[r.Path] = true
+	}
+	for _, r := range allRepos {
+		if selectedSet[r.Path] {
+			continue
+		}
+		if r.IsExplicitOnly() {
+			unselectedRuntime++
+		} else if r.IsScanDeferred() {
+			unselectedDeferred++
+		}
+	}
+	return unselectedRuntime, unselectedDeferred
+}
+
+func buildSyncNextSteps(attention []AttentionItem, unselectedRuntime, unselectedDeferred int) []string {
 	var steps []string
 	askCount := 0
 	missingCount := 0
@@ -440,23 +476,6 @@ func buildSyncNextSteps(attention []AttentionItem, allRepos, selectedRepos []Rep
 	}
 	if missingCount > 0 {
 		steps = append(steps, fmt.Sprintf("Leave %d uncloned repository(ies) untouched unless the user explicitly asks to run 'agent-repos init <path>'.", missingCount))
-	}
-
-	selectedSet := make(map[string]bool, len(selectedRepos))
-	for _, r := range selectedRepos {
-		selectedSet[r.Path] = true
-	}
-	unselectedRuntime := 0
-	unselectedDeferred := 0
-	for _, r := range allRepos {
-		if selectedSet[r.Path] {
-			continue
-		}
-		if r.IsExplicitOnly() {
-			unselectedRuntime++
-		} else if r.IsScanDeferred() {
-			unselectedDeferred++
-		}
 	}
 	if unselectedRuntime > 0 {
 		steps = append(steps, fmt.Sprintf("%d explicit runtime link repository(ies) were excluded by default; if the user also wants to inspect/sync them, run 'agent-repos status @runtime --json', classify runtime noise (.gitignore) vs real config edits, never read credentials, and ask before syncing.", unselectedRuntime))

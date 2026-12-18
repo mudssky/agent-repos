@@ -113,12 +113,12 @@ func TestSyncBehindAndPushSyncFirst(t *testing.T) {
 	child := filepath.Join(root, "lib")
 	latest := advance(t, lib, "upstream-1")
 	mustGit(t, child, "fetch")
-	// Root has local dirty edits: global sync is blocked, but sync --behind fast-forwards only lib.
+	// Root has local dirty edits: strict sync is blocked, while sync --behind fast-forwards only lib.
 	write(t, root, "data", "dirty root")
 	cmd := NewCommand()
-	cmd.SetArgs([]string{"-C", root, "sync"})
+	cmd.SetArgs([]string{"-C", root, "sync", "--strict"})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "local changes") {
-		t.Fatalf("expected global sync blocked by dirty root, got %v", err)
+		t.Fatalf("expected strict sync blocked by dirty root, got %v", err)
 	}
 	run(t, root, "sync", "--behind")
 	if mustGit(t, child, "rev-parse", "HEAD") != latest {

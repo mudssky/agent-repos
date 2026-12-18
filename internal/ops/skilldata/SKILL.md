@@ -44,14 +44,14 @@ Child clone directories are anchored in the parent `.gitignore` (e.g. `/apps/foo
 ## 3. Safe Sync & Deterministic Delivery Workflow
 
 ### Routine Workspace Sync (When Asked to "Sync Repos")
-Run best-effort safe fast-forward sync first, then follow the structured `attention` and `nextSteps` returned by the CLI:
+`agent-repos sync` now defaults to best-effort safe fast-forward syncing (skipping uncloned `missing` checkouts and blocked repos cleanly). Use `--json` to read structured `attention` and `nextSteps`:
 
 ```bash
-agent-repos sync --skip-blocked --json           # Fast-forward all clean tracking repos; report blocked repos with options & recommendations
-agent-repos sync --skip-blocked --dry-run --json # Preview without mutating any repository
+agent-repos sync --json           # Fast-forward all clean tracking repos; report blocked repos with options & recommendations
+agent-repos sync --dry-run --json # Preview without mutating any repository
 ```
 
-- **Strict default**: Use plain `agent-repos sync [scope]` when strict all-or-nothing preflight is desired (coupled repos, CI, or explicit single-repo sync).
+- **Strict mode**: Use `agent-repos sync --strict [scope]` (or configure `sync.mode=strict` / `sync.missing=fail`) when strict all-or-nothing preflight is desired (coupled repos, CI, or explicit single-repo sync). `--skip-blocked` remains accepted as an explicit override.
 - **Follow CLI guidance to ask the user**: For `attention` items (`conflicts`, `diverged`, `local_changes`, `branch_or_upstream`), present the CLI's `options` and `recommended` action to the user — never auto-`stash`, `rebase`, `merge`, `reset`, switch branches, or `init` missing repos.
 - **`@runtime` runtime links**: When `nextSteps` notes excluded runtime link repos, mention them and only inspect via `agent-repos status @runtime --json` if relevant/requested. Never read credentials; distinguish runtime noise (`.gitignore`) from real config edits before acting.
 

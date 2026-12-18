@@ -47,7 +47,7 @@ groups: {product: ["apps/*"]}
 	advance(t, web, "web next")
 	write(t, filepath.Join(root, "apps/web"), "untracked", "local")
 	cmd := NewCommand()
-	cmd.SetArgs([]string{"-C", root, "sync", "@product"})
+	cmd.SetArgs([]string{"-C", root, "sync", "--strict", "@product"})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "local changes") {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ groups: {product: ["apps/*"]}
 	local := advance(t, checkout, "private")
 	advance(t, api, "remote")
 	cmd = NewCommand()
-	cmd.SetArgs([]string{"-C", root, "sync", "apps/api"})
+	cmd.SetArgs([]string{"-C", root, "sync", "--strict", "apps/api"})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "diverged") {
 		t.Fatal(err)
 	}

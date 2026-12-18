@@ -1,12 +1,14 @@
 package workspace
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/mudssky/agent-repos/internal/i18n"
@@ -58,15 +60,17 @@ type AttentionItem struct {
 	Recommended string   `json:"recommended,omitempty"`
 }
 
-// SyncSummary summarizes counts for sync --skip-blocked execution or preview.
+// SyncSummary summarizes counts for sync execution or preview.
 type SyncSummary struct {
-	Updated  int `json:"updated"`
-	Planned  int `json:"planned,omitempty"`
-	UpToDate int `json:"upToDate"`
-	Blocked  int `json:"blocked"`
-	Missing  int `json:"missing"`
-	Failed   int `json:"failed"`
-	Skipped  int `json:"skipped"`
+	Updated          int `json:"updated"`
+	Planned          int `json:"planned,omitempty"`
+	UpToDate         int `json:"upToDate"`
+	Blocked          int `json:"blocked"`
+	Missing          int `json:"missing"`
+	Failed           int `json:"failed"`
+	Skipped          int `json:"skipped"`
+	ExcludedRuntime  int `json:"excludedRuntime,omitempty"`
+	ExcludedDeferred int `json:"excludedDeferred,omitempty"`
 }
 
 // ExecutionReport is the structured per-repo receipt for sync, commit, and push commands.
@@ -191,8 +195,14 @@ func ShortSHA(sha string) string {
 	return sha
 }
 
-// RenderExecutionReport formats report as JSON or concise human-readable lines.
+// RenderExecutionReport formats report as JSON or concise human-readable lines using default folding options.
 func RenderExecutionReport(l i18n.Language, out io.Writer, report ExecutionReport, asJSON bool) error {
+	return RenderExecutionReportWithOptions(l, out, report, asJSON, ListRenderOptions{})
+}
+
+// RenderExecutionReportWithOptions formats report as JSON or prioritized human-readable lines,
+// folding uncloned/missing and not_run repositories at the bottom according to opts.
+func RenderExecutionReportWithOptions(l i18n.Language, out io.Writer, report ExecutionReport, asJSON bool, opts ListRenderOptions) error {
 	if asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
@@ -204,73 +214,208 @@ func RenderExecutionReport(l i18n.Language, out io.Writer, report ExecutionRepor
 			fmt.Fprintf(out, "  ! %s  %s\n", d.Path, d.Reason)
 		}
 	}
-	if len(report.Results) > 0 {
-		for _, res := range report.Results {
-			if res.Status == resultStatusSkipped || res.Status == resultStatusBlocked {
-				continue
-			}
-			mark := "•"
-			switch res.Status {
-			case resultStatusSucceeded:
-				mark = "✓"
-			case resultStatusPlanned:
-				mark = "→"
-			case resultStatusFailed:
-				mark = "✗"
-			case resultStatusNotRun:
-				mark = "-"
-			}
-			detail := res.Status
-			if res.Commit != "" {
-				detail += " " + ShortSHA(res.Commit)
-			} else if res.AfterHead != "" && res.AfterHead != res.BeforeHead {
-				detail += " " + ShortSHA(res.BeforeHead) + "->" + ShortSHA(res.AfterHead)
-			}
-			if res.Error != "" {
-				detail += ": " + res.Error
-			}
-			fmt.Fprintf(out, "  %s %-20s %-12s %s\n", mark, res.Path, res.Operation, detail)
-		}
-	}
-	renderExecutionSummaryAndAttention(out, report)
+	renderExecutionResults(l, out, report.Action, report.Results, opts)
+	renderExecutionSummaryAndAttention(l, out, report, opts)
 	return nil
 }
 
-func renderExecutionSummaryAndAttention(out io.Writer, report ExecutionReport) {
-	if report.Summary != nil {
-		s := report.Summary
-		if report.DryRun {
-			fmt.Fprintf(out, "Dry run summary: %d planned, %d up-to-date, %d blocked, %d missing, %d skipped\n",
-				s.Planned, s.UpToDate, s.Blocked, s.Missing, s.Skipped)
+func renderExecutionResults(l i18n.Language, out io.Writer, action string, results []RepoResult, opts ListRenderOptions) {
+	if len(results) == 0 {
+		return
+	}
+	var failed, active, notRun []RepoResult
+	for _, res := range results {
+		switch res.Status {
+		case resultStatusSkipped, resultStatusBlocked:
+			continue
+		case resultStatusFailed:
+			failed = append(failed, res)
+		case resultStatusNotRun:
+			notRun = append(notRun, res)
+		default:
+			active = append(active, res)
+		}
+	}
+	if strings.HasPrefix(action, actionSyncName) {
+		slices.SortStableFunc(active, func(a, b RepoResult) int {
+			return cmp.Compare(a.Path, b.Path)
+		})
+		slices.SortStableFunc(notRun, func(a, b RepoResult) int {
+			return cmp.Compare(a.Path, b.Path)
+		})
+	}
+	for _, res := range failed {
+		printRepoResultLine(out, res)
+	}
+	for _, res := range active {
+		printRepoResultLine(out, res)
+	}
+	if len(notRun) > 0 {
+		if opts.Verbose || opts.ShowAll {
+			for _, res := range notRun {
+				printRepoResultLine(out, res)
+			}
 		} else {
-			fmt.Fprintf(out, "Sync summary: %d updated, %d up-to-date, %d blocked, %d missing, %d failed, %d skipped\n",
-				s.Updated, s.UpToDate, s.Blocked, s.Missing, s.Failed, s.Skipped)
+			fmt.Fprintf(out, l.T("report.not_run_folded"), len(notRun))
 		}
 	}
-	if len(report.Attention) > 0 {
-		fmt.Fprintln(out, "\nNeeds attention:")
-		var missingPaths []string
-		for _, item := range report.Attention {
-			if item.Category == AttentionMissing {
-				missingPaths = append(missingPaths, item.Path)
-				continue
-			}
-			fmt.Fprintf(out, "  ! [%s] %s — %s\n", item.Category, item.Path, item.Reason)
-			if item.Recommended != "" {
-				fmt.Fprintf(out, "      recommended: %s\n", item.Recommended)
-			}
-			for i, opt := range item.Options {
-				fmt.Fprintf(out, "      option %d: %s\n", i+1, opt)
-			}
-		}
-		if len(missingPaths) > 0 {
-			fmt.Fprintf(out, "  · [missing] %d uncloned repo(s) ignored (run 'agent-repos init <path>' only if requested)\n", len(missingPaths))
+}
+
+func printRepoResultLine(out io.Writer, res RepoResult) {
+	mark := "•"
+	switch res.Status {
+	case resultStatusSucceeded:
+		mark = "✓"
+	case resultStatusPlanned:
+		mark = "→"
+	case resultStatusFailed:
+		mark = "✗"
+	case resultStatusNotRun:
+		mark = "-"
+	}
+	detail := res.Status
+	if res.Commit != "" {
+		detail += " " + ShortSHA(res.Commit)
+	} else if res.AfterHead != "" && res.AfterHead != res.BeforeHead {
+		detail += " " + ShortSHA(res.BeforeHead) + "->" + ShortSHA(res.AfterHead)
+	}
+	if res.Error != "" {
+		detail += ": " + res.Error
+	}
+	fmt.Fprintf(out, "  %s %-20s %-12s %s\n", mark, res.Path, res.Operation, detail)
+}
+
+func renderSnapshotDiffNotice(l i18n.Language, out io.Writer, repos []Repository) {
+	var pins []string
+	for _, r := range repos {
+		if r.PointerChanged {
+			pins = append(pins, r.Path)
 		}
 	}
-	if len(report.NextSteps) > 0 {
-		fmt.Fprintln(out, "\nNext steps:")
-		for _, step := range report.NextSteps {
-			fmt.Fprintf(out, "  - %s\n", step)
+	if len(pins) > 0 {
+		fmt.Fprintf(out, l.T("report.snapshot_differs"), strings.Join(pins, ", "))
+	}
+}
+
+func formatAttentionSummary(l i18n.Language, item AttentionItem) string {
+	switch item.Category {
+	case AttentionConflicts:
+		if item.Conflicts > 0 {
+			return l.Tf("report.attention.conflicts", item.Conflicts)
 		}
+		return l.Reason(item.Reason)
+	case AttentionDiverged:
+		if item.Ahead > 0 || item.Behind > 0 {
+			return l.Tf("report.attention.diverged", item.Ahead, item.Behind)
+		}
+		return l.Reason(item.Reason)
+	case AttentionLocalChanges:
+		var base string
+		switch {
+		case strings.HasPrefix(item.Reason, "finish "):
+			base = l.Reason(item.Reason)
+		case item.Changes > 0:
+			base = l.Tf("report.attention.local_changes", item.Changes)
+		case item.Staged:
+			base = l.T("report.attention.staged_only")
+		default:
+			base = l.Reason("local changes")
+		}
+		if item.Ahead > 0 || item.Behind > 0 {
+			return fmt.Sprintf("%s (↑%d ↓%d)", base, item.Ahead, item.Behind)
+		}
+		return base
+	case AttentionFetchFailed:
+		return l.Tf("report.attention.fetch_failed", item.Reason)
+	case AttentionFFFailed:
+		return l.Tf("report.attention.ff_failed", item.Reason)
+	default:
+		return l.Reason(item.Reason)
+	}
+}
+
+func formatAttentionHint(l i18n.Language, item AttentionItem) string {
+	switch item.Category {
+	case AttentionConflicts:
+		return l.Tf("report.hint.conflicts", item.Path)
+	case AttentionDiverged:
+		return l.Tf("report.hint.diverged", item.Path)
+	case AttentionLocalChanges:
+		return l.Tf("report.hint.local_changes", item.Path)
+	case AttentionBranchOrUpstream:
+		return l.Tf("report.hint.branch_or_upstream", item.Path)
+	default:
+		return l.Tf("report.hint.failed", item.Path)
+	}
+}
+
+func renderSyncSummaryLine(l i18n.Language, out io.Writer, report ExecutionReport) {
+	if report.Summary == nil {
+		return
+	}
+	s := report.Summary
+	if report.DryRun {
+		fmt.Fprintf(out, l.T("report.dry_run_summary"),
+			s.Planned, s.UpToDate, s.Blocked, s.Missing, s.Skipped)
+		return
+	}
+	fmt.Fprintf(out, l.T("report.sync_summary"),
+		s.Updated, s.UpToDate, s.Blocked, s.Missing, s.Failed, s.Skipped)
+}
+
+func renderActionableAttention(l i18n.Language, out io.Writer, actionable []AttentionItem, opts ListRenderOptions) {
+	if len(actionable) == 0 {
+		return
+	}
+	pathWidth := 20
+	for _, item := range actionable {
+		if n := len(item.Path); n > pathWidth && n <= 36 {
+			pathWidth = n
+		}
+	}
+	fmt.Fprintf(out, "\n%s\n", l.T("report.needs_attention"))
+	for _, item := range actionable {
+		fmt.Fprintf(out, "  ! %-*s  %s\n", pathWidth, item.Path, formatAttentionSummary(l, item))
+		if opts.Verbose || opts.ShowAll {
+			fmt.Fprintf(out, "      %s: %s\n", l.T("report.recommended_prefix"), formatAttentionHint(l, item))
+		}
+	}
+}
+
+func renderFoldedSyncFooters(l i18n.Language, out io.Writer, summary *SyncSummary, missingPaths []string, hasActionable bool, opts ListRenderOptions) {
+	hasMissing := len(missingPaths) > 0 && !opts.ShouldHideMissing()
+	hasExcluded := summary != nil && (summary.ExcludedRuntime > 0 || summary.ExcludedDeferred > 0)
+	if (hasMissing || hasExcluded) && hasActionable {
+		fmt.Fprintln(out)
+	}
+	RenderFoldedMissing(l, out, missingPaths, opts)
+	if summary == nil {
+		return
+	}
+	if summary.ExcludedRuntime > 0 {
+		fmt.Fprintf(out, l.T("list.folded_runtime"), summary.ExcludedRuntime)
+	}
+	if summary.ExcludedDeferred > 0 {
+		fmt.Fprintf(out, l.T("list.folded_deferred"), summary.ExcludedDeferred)
+	}
+}
+
+func renderExecutionSummaryAndAttention(l i18n.Language, out io.Writer, report ExecutionReport, opts ListRenderOptions) {
+	renderSyncSummaryLine(l, out, report)
+	renderSnapshotDiffNotice(l, out, report.Repositories)
+
+	var actionable []AttentionItem
+	var missingPaths []string
+	for _, item := range report.Attention {
+		if item.Category == AttentionMissing {
+			missingPaths = append(missingPaths, item.Path)
+			continue
+		}
+		actionable = append(actionable, item)
+	}
+	renderActionableAttention(l, out, actionable, opts)
+	renderFoldedSyncFooters(l, out, report.Summary, missingPaths, len(actionable) > 0, opts)
+	if len(actionable) > 0 && !opts.Verbose && !opts.ShowAll {
+		fmt.Fprint(out, l.T("report.blocked_tip"))
 	}
 }

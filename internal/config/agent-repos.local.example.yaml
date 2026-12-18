@@ -11,6 +11,8 @@ syncPrompt:
 # shared and global values; explicit false and auto are real overrides.
 # sync:
 #   fetchOnStart: false
+#   mode: best-effort # best-effort (default: sync clean repos & report blocked) or strict (fail fast)
+#   missing: skip # skip (default: ignore uncloned repos with footer summary) or fail (block sync on missing)
 # scan:
 #   timeout: 15s # per-repository Git scan timeout (e.g. 15s, 30s, or 0 to disable)
 #   concurrency: auto # auto or 1-32 (per-machine local scan workers; lower e.g. 2 on slow USB disks)

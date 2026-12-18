@@ -33,6 +33,7 @@ const (
 	hookStatusFailed     = "failed"
 	hookStatusUnchanged  = "unchanged"
 	hookReasonMissing    = "missing checkout"
+	hookProviderMissing  = "missing"
 )
 
 // RepoHookStatus summarizes Git hook configuration and activation state for one repository.
@@ -164,7 +165,7 @@ func InspectRepoHooksWithPoliciesContext(ctx context.Context, r workspace.Reposi
 		return st
 	}
 	if r.Missing {
-		st.Provider = "missing"
+		st.Provider = hookProviderMissing
 		return st
 	}
 
@@ -352,7 +353,7 @@ func installRepoHooks(ctx context.Context, r workspace.Repository, policyCtx Hoo
 	}
 	st := InspectRepoHooksWithPoliciesContext(ctx, r, policyCtx)
 	if r.Missing {
-		return RepoHookInstallResult{Path: r.Path, Provider: "missing", Status: hookStatusSkipped, Reason: hookReasonMissing}, nil
+		return RepoHookInstallResult{Path: r.Path, Provider: hookProviderMissing, Status: hookStatusSkipped, Reason: hookReasonMissing}, nil
 	}
 	if (st.Provider == "husky" || st.Provider == "custom") && !opts.Force {
 		return RepoHookInstallResult{
@@ -628,18 +629,45 @@ func RunHookStage(ctx context.Context, repoDir, stage string, hookArgs []string,
 	return rep, nil
 }
 
-// RenderHooksStatusReport prints HooksStatusReport in JSON or human-readable form.
+// RenderHooksStatusReport prints HooksStatusReport in JSON or human-readable form using default folding options.
 func RenderHooksStatusReport(l i18n.Language, out io.Writer, rep HooksStatusReport, asJSON bool) error {
+	return RenderHooksStatusReportWithOptions(l, out, rep, asJSON, workspace.ListRenderOptions{})
+}
+
+func hookStatusPriority(r RepoHookStatus) int {
+	switch {
+	case r.NeedsInstall:
+		return 0
+	case r.Active:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// RenderHooksStatusReportWithOptions prints HooksStatusReport in JSON or prioritized human-readable form,
+// placing inactive hooks first and folding uncloned/missing repositories at the bottom according to opts.
+func RenderHooksStatusReportWithOptions(l i18n.Language, out io.Writer, rep HooksStatusReport, asJSON bool, opts workspace.ListRenderOptions) error {
 	if asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(rep)
 	}
+	var active []RepoHookStatus
+	var missingPaths []string
 	for _, r := range rep.Repositories {
+		if r.Provider == hookProviderMissing {
+			missingPaths = append(missingPaths, r.Path)
+			continue
+		}
+		active = append(active, r)
+	}
+	slices.SortStableFunc(active, func(a, b RepoHookStatus) int {
+		return hookStatusPriority(a) - hookStatusPriority(b)
+	})
+	for _, r := range active {
 		state := l.T("hooks.state.none")
 		switch {
-		case r.Provider == "missing":
-			state = l.T("common.missing")
 		case r.NeedsInstall:
 			state = fmt.Sprintf("%s (%s)", r.Provider, l.T("hooks.state.inactive"))
 		case r.Active:
@@ -654,11 +682,29 @@ func RenderHooksStatusReport(l i18n.Language, out io.Writer, rep HooksStatusRepo
 		}
 		fmt.Fprintf(out, "  %-32s %-28s%s\n", r.Path, state, extra)
 	}
+	workspace.RenderFoldedMissing(l, out, missingPaths, opts)
 	return nil
 }
 
-// RenderHooksInstallReport prints HooksInstallReport in JSON or human-readable form.
+// RenderHooksInstallReport prints HooksInstallReport in JSON or human-readable form using default folding options.
 func RenderHooksInstallReport(l i18n.Language, out io.Writer, rep HooksInstallReport, asJSON bool) error {
+	return RenderHooksInstallReportWithOptions(l, out, rep, asJSON, workspace.ListRenderOptions{})
+}
+
+func hookInstallPriority(status string) int {
+	switch status {
+	case hookStatusFailed:
+		return 0
+	case hookStatusSkipped:
+		return 2
+	default:
+		return 1
+	}
+}
+
+// RenderHooksInstallReportWithOptions prints HooksInstallReport in JSON or prioritized human-readable form,
+// placing failures first and folding uncloned/missing repositories at the bottom according to opts.
+func RenderHooksInstallReportWithOptions(l i18n.Language, out io.Writer, rep HooksInstallReport, asJSON bool, opts workspace.ListRenderOptions) error {
 	if asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
@@ -669,10 +715,22 @@ func RenderHooksInstallReport(l i18n.Language, out io.Writer, rep HooksInstallRe
 		header = l.T("hooks.install_dry_run_header")
 	}
 	fmt.Fprintln(out, header)
+	var rows []RepoHookInstallResult
+	var missingPaths []string
 	for _, r := range rep.Results {
 		if r.Status == hookStatusSkipped && r.Provider == "none" {
 			continue
 		}
+		if r.Status == hookStatusSkipped && r.Provider == hookProviderMissing {
+			missingPaths = append(missingPaths, r.Path)
+			continue
+		}
+		rows = append(rows, r)
+	}
+	slices.SortStableFunc(rows, func(a, b RepoHookInstallResult) int {
+		return hookInstallPriority(a.Status) - hookInstallPriority(b.Status)
+	})
+	for _, r := range rows {
 		line := fmt.Sprintf("  %-32s %-16s %s", r.Path, r.Provider, r.Status)
 		if len(r.Policies) > 0 {
 			line += " policies:" + strings.Join(r.Policies, ",")
@@ -685,6 +743,7 @@ func RenderHooksInstallReport(l i18n.Language, out io.Writer, rep HooksInstallRe
 		}
 		fmt.Fprintln(out, line)
 	}
+	workspace.RenderFoldedMissing(l, out, missingPaths, opts)
 	return nil
 }
 

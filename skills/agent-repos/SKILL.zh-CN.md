@@ -47,14 +47,14 @@ agent-repos status <scope> --json   # 延迟检查（仅对命中仓库执行 gi
 ## 3. 安全同步与确定性交付流程
 
 ### 日常同步仓库（用户说“同步仓库”时）
-直接用安全分流同步把所有可快进的干净仓一键拉齐，并严格依据 CLI 返回的结构化 `attention` 与 `nextSteps` 向用户汇报与确认：
+`agent-repos sync` 默认采用安全分流同步（自动快进干净仓、跳过未检出 `missing` 仓与受阻仓）。执行 `--json` 并严格依据 CLI 返回的结构化 `attention` 与 `nextSteps` 向用户汇报与确认：
 
 ```bash
-agent-repos sync --skip-blocked --json          # 安全快进全部干净仓，跳过受阻仓并输出选项与推荐方案
-agent-repos sync --skip-blocked --dry-run --json # 仅预演（不修改任何仓库）
+agent-repos sync --json          # 安全快进全部干净仓，跳过受阻仓并输出选项与推荐方案
+agent-repos sync --dry-run --json # 仅预演（不修改任何仓库）
 ```
 
-- **默认严格同步**：需要全仓强一致（如父子联调/CI）或单仓精确同步时，用 `agent-repos sync [范围]`（遇任何受阻立刻失败）。
+- **严格同步模式**：需要全仓强一致（如父子联调/CI）或单仓精确同步时，用 `agent-repos sync --strict [范围]`（也可通过 `sync.mode=strict` / `sync.missing=fail` 持久化配置）；`--skip-blocked` 保留为显式覆盖开关。
 - **遵循 CLI 提示向用户确认**：对 `attention` 中的 `conflicts` / `diverged` / `local_changes` / `branch_or_upstream`，直接向用户展示 CLI 给出的 `options` 与 `recommended`，**绝不擅自 `stash`/`rebase`/`merge`/`reset`/切分支或 `init` 缺失仓**。
 - **`@runtime` 运行配置仓**：`nextSteps` 提醒存在未纳入的运行仓时，仅按需提示或经用户确认后执行 `agent-repos status @runtime --json`；**绝不读取凭据内容**，先区分运行态噪声（建议补 `.gitignore`）与真实配置改动再决定处理。
 

@@ -34,6 +34,7 @@ type hooksCLIConfig struct {
 	timeout    time.Duration
 	localLimit int
 	rf         workspace.Filter
+	listOpts   workspace.ListRenderOptions
 }
 
 func resolveCurrentGitRepo(ctx context.Context, dir string, explicit bool) (string, error) {
@@ -106,7 +107,7 @@ func runHooksWorkspaceCLI(ctx context.Context, l i18n.Language, cmd *cobra.Comma
 		return err
 	}
 	if sub == hooksActionStatus {
-		return ops.RenderHooksStatusReport(l, cmd.OutOrStdout(), ops.RunHooksStatusWithPolicies(ctx, repos, policyCtx), cfg.asJSON)
+		return ops.RenderHooksStatusReportWithOptions(l, cmd.OutOrStdout(), ops.RunHooksStatusWithPolicies(ctx, repos, policyCtx), cfg.asJSON, cfg.listOpts)
 	}
 	if err := workspace.CheckOperationalScanHealth(repos); err != nil {
 		return err
@@ -118,7 +119,7 @@ func runHooksWorkspaceCLI(ctx context.Context, l i18n.Language, cmd *cobra.Comma
 		Force:  cfg.force,
 		DryRun: cfg.dryRun,
 	})
-	if renderErr := ops.RenderHooksInstallReport(l, cmd.OutOrStdout(), rep, cfg.asJSON); renderErr != nil {
+	if renderErr := ops.RenderHooksInstallReportWithOptions(l, cmd.OutOrStdout(), rep, cfg.asJSON, cfg.listOpts); renderErr != nil {
 		return renderErr
 	}
 	if instErr != nil {
