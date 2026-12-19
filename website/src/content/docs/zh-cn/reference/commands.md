@@ -21,7 +21,7 @@ description: agent-repos（短命令 repos）全部常用子命令、短别名�
 | `agent-repos clone` | — | 多平台规范克隆（`--ref` / `--fork`） |
 | `agent-repos add <url> [path]` | — | 增量克隆或纳管单个仓库 |
 | `agent-repos adopt` | — | 扫描并纳管目录中已有 Git 仓库 |
-| `agent-repos relocate --from <dir>` | — | 按清单 origin 无损迁入已有外部克隆 |
+| `agent-repos relocate --from <dir>` | — | 按清单 origin 无损迁入已有外部克隆（支持 `--with-worktrees`、`--leave-symlink`） |
 | `agent-repos mv <src> <dst>` | — | 移动或归档仓库，同步清单与 `.gitignore` |
 | `agent-repos links` | — | 管理本机运行链接（`list` / `apply` / `doctor`） |
 | `agent-repos view` | — | 管理多仓联动 Git Worktree 视图 |

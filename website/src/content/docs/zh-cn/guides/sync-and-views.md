@@ -46,9 +46,16 @@ agent-repos status --exact . apps/beacon-api
 agent-repos relocate --from ../legacy-repos --json
 agent-repos relocate --from ../legacy-repos --apply
 
+# 迁移含相对路径子模块与仓内/仓外关联 worktree 的仓库，并在原路径保留兼容软链
+agent-repos relocate --from ../legacy-repos --with-worktrees --leave-symlink --json
+agent-repos relocate --from ../legacy-repos --with-worktrees --leave-symlink --apply
+
 # 移动或归档受管仓库，同步更新 agent-repos.yaml 与 .gitignore
 agent-repos mv apps/old-service archive/apps/old-service
 ```
+
+- `--with-worktrees`：允许迁移含相对路径子模块与关联 worktree 的仓库；搬迁后自动执行 `git worktree repair`（仓内 worktree 随仓同搬并同步双向指针，仓外 worktree 原地不动仅修指针，缺失项告警跳过，失败自动回滚）。
+- `--leave-symlink`：搬迁与 worktree 修复成功后在原源路径保留指向新目录的兼容软链，平滑过渡容器挂载或旧路径脚本引用。
 
 ## 多仓联动 Worktree 视图
 

@@ -48,9 +48,16 @@ Move existing clones into a manifest workspace or archive retired projects while
 agent-repos relocate --from ../legacy-repos --json
 agent-repos relocate --from ../legacy-repos --apply
 
+# Also relocate repos with relative submodules / linked worktrees and keep a legacy compatibility symlink
+agent-repos relocate --from ../legacy-repos --with-worktrees --leave-symlink --json
+agent-repos relocate --from ../legacy-repos --with-worktrees --leave-symlink --apply
+
 # Move or archive a managed repo and update manifest + .gitignore
 agent-repos mv apps/old-service archive/apps/old-service
 ```
+
+- `--with-worktrees`: safely relocates repositories with relative-path submodules and inside/outside linked worktrees, running `git worktree repair` automatically after the move (in-tree worktrees move with the repo, external worktrees stay put with repaired pointers, missing/prunable entries warn and skip, and repair failures roll back automatically).
+- `--leave-symlink`: creates a compatibility symlink at each original source path after move and repair succeed so container mounts or scripts referencing legacy paths stay uninterrupted.
 
 ## Multi-Repo Worktree Views
 

@@ -21,7 +21,7 @@ Both `agent-repos` and the short binary alias `repos` accept identical commands 
 | `agent-repos clone` | — | Multi-platform clone (`--ref`, `--fork`) |
 | `agent-repos add <url> [path]` | — | Clone or register a single repository |
 | `agent-repos adopt` | — | Discover and register existing nested Git repos |
-| `agent-repos relocate --from <dir>` | — | Relocate existing clones matching manifest origins |
+| `agent-repos relocate --from <dir>` | — | Relocate existing clones matching manifest origins (`--with-worktrees`, `--leave-symlink`) |
 | `agent-repos mv <src> <dst>` | — | Move or archive a repo and update manifest + `.gitignore` |
 | `agent-repos links` | — | Manage runtime links (`list`, `apply`, `doctor`) |
 | `agent-repos view` | — | Manage coordinated multi-repo Git worktrees |
