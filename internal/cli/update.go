@@ -21,6 +21,8 @@ type updateDeps struct {
 	installBinary  func(ctx context.Context, rel ops.Release, target string) error
 	previewManaged func(ctx context.Context, source ops.InstallSource) ([]string, error)
 	runManaged     func(ctx context.Context, opts ops.ManagedUpdateOptions) ([]string, error)
+	planSkillSync  func(lang i18n.Language) *ops.SkillSyncSummary
+	syncSkill      func(ctx context.Context, binaryPath string, source ops.InstallSource, lang i18n.Language) *ops.SkillSyncSummary
 }
 
 func defaultUpdateDeps() updateDeps {
@@ -36,23 +38,26 @@ func defaultUpdateDeps() updateDeps {
 		previewManaged: func(ctx context.Context, source ops.InstallSource) ([]string, error) {
 			return ops.PreviewManagedUpdateCommand(ctx, source, nil)
 		},
-		runManaged: ops.RunManagedUpdate,
+		runManaged:    ops.RunManagedUpdate,
+		planSkillSync: ops.PlanGlobalSkillSync,
+		syncSkill:     ops.SyncInstalledGlobalSkill,
 	}
 }
 
 type updateJSONOutput struct {
-	Current       string   `json:"current"`
-	Latest        string   `json:"latest"`
-	InstallSource string   `json:"installSource"`
-	Updated       bool     `json:"updated"`
-	Available     bool     `json:"available"`
-	DryRun        bool     `json:"dryRun,omitempty"`
-	Target        string   `json:"target,omitempty"`
-	Commands      []string `json:"commands,omitempty"`
+	Current       string                `json:"current"`
+	Latest        string                `json:"latest"`
+	InstallSource string                `json:"installSource"`
+	Updated       bool                  `json:"updated"`
+	Available     bool                  `json:"available"`
+	DryRun        bool                  `json:"dryRun,omitempty"`
+	Target        string                `json:"target,omitempty"`
+	Commands      []string              `json:"commands,omitempty"`
+	SkillSync     *ops.SkillSyncSummary `json:"skillSync,omitempty"`
 }
 
 func updateCommand() *cobra.Command {
-	var check, dryRun bool
+	var check, dryRun, noSyncSkill bool
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Check or install the latest stable GitHub release",
@@ -62,15 +67,16 @@ func updateCommand() *cobra.Command {
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			return executeUpdate(ctx, cmd, ui.CommandLanguage(cmd), check, dryRun, defaultUpdateDeps())
+			return executeUpdate(ctx, cmd, ui.CommandLanguage(cmd), check, dryRun, noSyncSkill, defaultUpdateDeps())
 		},
 	}
 	cmd.Flags().BoolVar(&check, "check", false, "check only, without installing")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview install source and update actions without modifying files")
+	cmd.Flags().BoolVar(&noSyncSkill, "no-sync-skill", false, "skip refreshing the installed global agent-repos skill after upgrade")
 	return cmd
 }
 
-func executeUpdate(ctx context.Context, cmd *cobra.Command, l i18n.Language, check, dryRun bool, deps updateDeps) error {
+func executeUpdate(ctx context.Context, cmd *cobra.Command, l i18n.Language, check, dryRun, noSyncSkill bool, deps updateDeps) error {
 	rel, err := deps.latestRelease(ctx)
 	if err != nil {
 		return err
@@ -84,6 +90,7 @@ func executeUpdate(ctx context.Context, cmd *cobra.Command, l i18n.Language, che
 	newer := rel.Newer()
 
 	var commands []string
+	var skillSync *ops.SkillSyncSummary
 	installed := false
 	switch {
 	case !newer || check:
@@ -94,6 +101,9 @@ func executeUpdate(ctx context.Context, cmd *cobra.Command, l i18n.Language, che
 			if err != nil {
 				return err
 			}
+		}
+		if !noSyncSkill && deps.planSkillSync != nil {
+			skillSync = deps.planSkillSync(l)
 		}
 	case source != ops.InstallSourceStandalone:
 		commands, err = deps.runManaged(ctx, ops.ManagedUpdateOptions{
@@ -113,6 +123,10 @@ func executeUpdate(ctx context.Context, cmd *cobra.Command, l i18n.Language, che
 		installed = true
 	}
 
+	if installed && !noSyncSkill && deps.syncSkill != nil {
+		skillSync = deps.syncSkill(ctx, target, source, l)
+	}
+
 	return renderUpdateOutput(cmd, l, jsonMode, updateRenderState{
 		rel:       rel,
 		source:    source,
@@ -121,6 +135,7 @@ func executeUpdate(ctx context.Context, cmd *cobra.Command, l i18n.Language, che
 		newer:     newer,
 		dryRun:    dryRun,
 		commands:  commands,
+		skillSync: skillSync,
 	})
 }
 
@@ -132,6 +147,7 @@ type updateRenderState struct {
 	newer     bool
 	dryRun    bool
 	commands  []string
+	skillSync *ops.SkillSyncSummary
 }
 
 func renderUpdateOutput(cmd *cobra.Command, l i18n.Language, jsonMode bool, st updateRenderState) error {
@@ -145,6 +161,7 @@ func renderUpdateOutput(cmd *cobra.Command, l i18n.Language, jsonMode bool, st u
 			Available:     st.newer && !st.installed,
 			DryRun:        st.dryRun,
 			Commands:      st.commands,
+			SkillSync:     st.skillSync,
 		}
 		if st.source == ops.InstallSourceStandalone && (st.dryRun || st.installed) {
 			payload.Target = st.target
@@ -170,5 +187,24 @@ func renderUpdateOutput(cmd *cobra.Command, l i18n.Language, jsonMode bool, st u
 	default:
 		fmt.Fprintf(out, l.T("update.up_to_date"), ops.Version)
 	}
+	renderUpdateSkillSync(out, l, st.skillSync)
 	return nil
+}
+
+func renderUpdateSkillSync(out interface{ Write([]byte) (int, error) }, l i18n.Language, s *ops.SkillSyncSummary) {
+	if s == nil {
+		return
+	}
+	switch s.Status {
+	case "planned":
+		fmt.Fprintf(out, l.T("update.skill_planned"), s.SkillFile)
+	case "updated":
+		fmt.Fprintf(out, l.T("update.skill_updated"), s.SkillFile)
+	case "unchanged":
+		fmt.Fprintf(out, l.T("update.skill_unchanged"), s.SkillFile)
+	case "skipped_symlink":
+		fmt.Fprintf(out, l.T("update.skill_skipped_symlink"), s.SkillFile)
+	case "failed":
+		fmt.Fprintf(out, l.T("update.skill_failed"), s.Error)
+	}
 }

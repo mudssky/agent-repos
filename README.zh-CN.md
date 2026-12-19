@@ -267,16 +267,21 @@ repos links rm live/example-config  # 安全解绑并清理验证过的入口，
 | 按现有清单迁入外部克隆（默认预演） | `agent-repos relocate --from ../forgejo --json` |
 | 移动或归档受管仓库（同步清单与 `.gitignore`） | `agent-repos mv apps/old archive/old [--drop]` |
 | 从清单自动生成 Markdown/JSON 目录文档 | `agent-repos catalog` / `agent-repos catalog --write README.md` |
-| 预演写命令影响（不改仓库不联网） | `agent-repos sync --dry-run` / `commit --dry-run` / `push --dry-run` |
-| 快进干净的同名跟踪分支 | `agent-repos sync` |
-| 仅快进已落后的干净仓库 | `agent-repos sync --behind` |
-| 安全分流同步（快进干净仓并跳过受阻仓给出选项与推荐方案） | `agent-repos sync --skip-blocked` |
+| 预演写命令影响（不改仓库不联网） | `agent-repos pull --dry-run` / `sync --dry-run` / `commit --dry-run` / `push --dry-run` |
+| 仅拉取并快进干净的跟踪分支（不推送） | `agent-repos pull` / `agent-repos pull --behind` |
+| 双向同步干净的同名跟踪分支（先拉后推） | `agent-repos sync` |
+| 仅同步已落后的干净仓库 | `agent-repos sync --behind` |
+| 安全分流同步（同步干净仓并跳过受阻仓给出选项与推荐方案） | `agent-repos sync --skip-blocked` |
 | 先初始化，再同步 | `agent-repos sync --init` |
 | 按父仓索引恢复子模块 | `agent-repos sync --locked` |
+| 管理本机运行态链接（`list` / `scan` / `apply` / `doctor` / `remove`） | `agent-repos links list` / `agent-repos links apply` |
+| 管理 worktree 友好的 Git Hook 与父仓 `hookPolicies` | `agent-repos hooks status` / `agent-repos hooks install` |
+| 查看最近 `exec` / `run` 批量执行日志 | `agent-repos logs` |
 | 在选中仓库受控并发执行命令（支持 `--allow-exit`） | `agent-repos exec --allow-exit 1 --since 30d '!@docs' -- rg -l TODO` |
 | 跨选中仓库并发 `rg` 代码搜索（别名 `grep`，无命中不报错） | `agent-repos search --tag go "ResolveColumns"` / `agent-repos search @apps -- -i "sitehub"` |
 | 列出或运行脚本（兼容 `.agent-repos.yaml` / `package.json` / `pyproject.toml`） | `agent-repos run` / `agent-repos run -l --tag go` / `agent-repos run -r test` |
 | 查看或安装内置的多仓 Agent Skill（支持 `zh-CN` / `en`） | `agent-repos skill install --global --lang zh-CN` / `agent-repos skill status` |
+| 升级 CLI 并自动刷新已安装的本机全局 Skill（可用 `--no-sync-skill` 跳过） | `agent-repos update` / `agent-repos update --dry-run` |
 | 导出 VS Code 多根工作区 | `agent-repos workspace > product.code-workspace` |
 
 `agent-repos exec [路径|@分组 ...] -- <命令> [参数...]` 直接以参数数组在选中仓库并发执行命令（不做隐式 shell 拼接，并隔离环境变量中的 `GIT_*` 变量），默认并发上限更保守（`max(2, min(NumCPU/2, 4))`，可用 `-j` / `--concurrency N` 覆盖），支持 `--timeout`（默认 `5m`）、`--fail-fast`、`--stream`（按 `[仓库]` 前缀实时流式输出）和 `--json` 逐仓退出码/耗时/截断日志回执；默认文本模式按仓归拢输出避免日志穿插，缺失检出自动跳过并标注。

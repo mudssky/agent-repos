@@ -2,12 +2,14 @@ package ops
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -305,4 +307,129 @@ func RenderSkillStatusReport(l i18n.Language, out io.Writer, rep SkillStatusRepo
 		fmt.Fprintf(out, "  %-10s %-24s %s%s\n", loc.Scope, state, loc.SkillFile, extra)
 	}
 	return nil
+}
+
+// SkillSyncSummary describes the post-update global skill synchronization outcome.
+type SkillSyncSummary struct {
+	Status    string `json:"status"` // planned, updated, unchanged, skipped_not_installed, skipped_symlink, failed
+	Lang      string `json:"lang,omitempty"`
+	SkillFile string `json:"skillFile,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+const (
+	skillSyncStatusPlanned             = "planned"
+	skillSyncStatusUpdated             = "updated"
+	skillSyncStatusSkippedNotInstalled = "skipped_not_installed"
+	skillSyncStatusSkippedSymlink      = "skipped_symlink"
+	skillSyncStatusFailed              = "failed"
+)
+
+// PlanGlobalSkillSync inspects whether an installed global agent-repos skill exists and
+// would be refreshed after a binary upgrade without modifying any files.
+func PlanGlobalSkillSync(lang i18n.Language) *SkillSyncSummary {
+	baseDir, _, err := globalSkillsBaseDir()
+	if err != nil {
+		return nil
+	}
+	skillDir := filepath.Join(baseDir, SkillName)
+	skillFile := filepath.Join(skillDir, "SKILL.md")
+	info, lerr := os.Lstat(skillDir)
+	if errors.Is(lerr, os.ErrNotExist) {
+		return &SkillSyncSummary{Status: skillSyncStatusSkippedNotInstalled, SkillFile: skillFile}
+	}
+	if lerr != nil {
+		return &SkillSyncSummary{Status: skillSyncStatusFailed, SkillFile: skillFile, Error: lerr.Error()}
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return &SkillSyncSummary{Status: skillSyncStatusSkippedSymlink, SkillFile: skillFile}
+	}
+	if _, err := os.Stat(skillFile); err != nil {
+		return &SkillSyncSummary{Status: skillSyncStatusSkippedNotInstalled, SkillFile: skillFile}
+	}
+	canon := "en"
+	if lang == "zh-CN" {
+		canon = "zh-CN"
+	}
+	return &SkillSyncSummary{Status: skillSyncStatusPlanned, Lang: canon, SkillFile: skillFile}
+}
+
+// SyncInstalledGlobalSkill refreshes an existing global agent-repos skill by invoking the
+// newly installed binary so embedded skill assets match the upgraded CLI version.
+func SyncInstalledGlobalSkill(ctx context.Context, binaryPath string, source InstallSource, lang i18n.Language) *SkillSyncSummary {
+	planned := PlanGlobalSkillSync(lang)
+	if planned == nil || planned.Status != skillSyncStatusPlanned {
+		return planned
+	}
+	exe := resolvePostUpdateBinary(binaryPath, source)
+	if exe == "" {
+		return &SkillSyncSummary{
+			Status:    skillSyncStatusFailed,
+			Lang:      planned.Lang,
+			SkillFile: planned.SkillFile,
+			Error:     "updated executable not found",
+		}
+	}
+
+	args := []string{"skill", "install", "--global", "--lang", planned.Lang, "--json"}
+	cmd := exec.CommandContext(ctx, exe, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return &SkillSyncSummary{
+			Status:    skillSyncStatusFailed,
+			Lang:      planned.Lang,
+			SkillFile: planned.SkillFile,
+			Error:     strings.TrimSpace(fmt.Sprintf("%v: %s", err, strings.TrimSpace(string(out)))),
+		}
+	}
+
+	var rep SkillInstallReport
+	if jerr := json.Unmarshal(out, &rep); jerr != nil {
+		return &SkillSyncSummary{
+			Status:    skillSyncStatusUpdated,
+			Lang:      planned.Lang,
+			SkillFile: planned.SkillFile,
+		}
+	}
+	// If ~/.claude/skills/agent-repos is an independent copied directory (not a symlink), keep it in sync too.
+	syncCopiedClaudeSkill(ctx, exe, planned.Lang)
+	status := rep.Status
+	if status == "installed" {
+		status = skillSyncStatusUpdated
+	}
+	return &SkillSyncSummary{
+		Status:    status,
+		Lang:      rep.Lang,
+		SkillFile: rep.SkillFile,
+	}
+}
+
+func resolvePostUpdateBinary(target string, source InstallSource) string {
+	if source != InstallSourceStandalone {
+		if found, err := exec.LookPath("agent-repos"); err == nil && found != "" {
+			return found
+		}
+	}
+	if strings.TrimSpace(target) != "" {
+		return target
+	}
+	found, _ := exec.LookPath("agent-repos")
+	return found
+}
+
+func syncCopiedClaudeSkill(ctx context.Context, exe, lang string) {
+	_, claudeBase, err := globalSkillsBaseDir()
+	if err != nil || claudeBase == "" {
+		return
+	}
+	claudeDir := filepath.Join(claudeBase, SkillName)
+	info, err := os.Lstat(claudeDir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(claudeDir, "SKILL.md")); err != nil {
+		return
+	}
+	cmd := exec.CommandContext(ctx, exe, "skill", "install", "--dir", claudeBase, "--lang", lang, "--json")
+	_, _ = cmd.CombinedOutput()
 }

@@ -100,9 +100,14 @@ agent-repos catalog         # generate a Markdown or JSON repository catalog fro
 agent-repos search <pat>    # search code concurrently across selected repos via ripgrep (alias: grep)
 agent-repos run -l          # list runnable scripts from .agent-repos.yaml, package.json, or pyproject.toml
 agent-repos skill install --global --lang en # install the bundled agent skill (en / zh-CN)
-agent-repos sync --dry-run  # preview fast-forward sync without modifying repositories
-agent-repos sync --skip-blocked # fast-forward clean tracking repos and report structured options for blocked ones
-agent-repos sync            # fetch and fast-forward tracking branches
+agent-repos links list      # inspect host-local runtime links (`apply`, `doctor`, `remove`)
+agent-repos hooks status    # inspect or install worktree-safe Git hooks & workspace hookPolicies
+agent-repos logs            # inspect structured execution logs from recent `exec` / `run` runs
+agent-repos pull --dry-run  # preview fetch + fast-forward pull without pushing
+agent-repos sync --dry-run  # preview bidirectional sync without modifying repositories
+agent-repos sync --skip-blocked # sync clean tracking repos and report structured options for blocked ones
+agent-repos sync            # fetch, fast-forward, and push clean tracking branches
+agent-repos update          # upgrade CLI and auto-refresh installed global skill (--no-sync-skill to skip)
 ```
 
 **Quick-cloning references and forks (`clone`):** Run `agent-repos clone <url>` to clone a third-party repository into `reference/<platform>/<owner>/<repo>` (`--ref`, default) or a personal fork into `forks/<repo>` (`--fork`, with optional `--upstream <url>`). Supports GitHub, GitLab, Codeberg, Gitea/Forgejo, Bitbucket, and custom SSH/HTTPS hosts; pass `--register` (with optional `--desc` and `--tag`) to also add it to `agent-repos.yaml` and `.gitignore`, or `--dry-run` to preview the target path first.

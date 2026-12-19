@@ -94,7 +94,7 @@ agent-repos links list --all / scan / apply --dry-run     # 按需探测并预�
 agent-repos links apply / doctor / rm <key>               # 显式激活目录映射（写 .git/info/exclude）、体检漂移或安全解绑（不动目标仓文件）
 agent-repos run -r qa --resume                            # 从上次中断/失败的批处理任务断点续跑（改过代码的仓自动重跑）
 agent-repos logs last --failed                            # 回查上次失败仓库的完整不截断日志（也支持 logs last <repo> / prune）
-agent-repos update --dry-run / update                     # 自动识别 Homebrew / Scoop / 独立二进制并委托升级（防 GitHub API 403 限流）
+agent-repos update --dry-run / update                     # 自动识别 Homebrew / Scoop / 独立二进制并委托升级，升级后联动刷新本机全局 Skill（--no-sync-skill 可跳过）
 agent-repos skill install --global --lang zh-CN           # 安装或更新本 Skill（支持 zh-CN / en）
 ```
 

@@ -10,25 +10,37 @@ description: agent-repos（短命令 repos）全部常用子命令、短别名�
 | 命令 | 短别名 | 用途 |
 | --- | --- | --- |
 | `agent-repos tui` | — | 启动交互式双栏控制塔 TUI |
+| `agent-repos menu` | — | 打开交互式快捷操作菜单 |
 | `agent-repos status` | `st` | 只读巡检工作区各仓库状态 |
 | `agent-repos list` | `ls` | 输出匹配范围内的仓库路径 |
+| `agent-repos tree` | — | 以树形层级展示工作区与子仓拓扑 |
+| `agent-repos root` | — | 输出当前解析到的工作区根目录 |
 | `agent-repos plan` | `p` | 生成确定性只读执行计划 |
-| `agent-repos sync` | — | 安全快进同步（支持 `--dry-run`、`--skip-blocked`） |
+| `agent-repos pull` | — | 仅拉取并快进干净的跟踪分支（不推送） |
+| `agent-repos sync` | — | 安全双向同步（支持 `--dry-run`、`--skip-blocked`） |
+| `agent-repos push` | — | 按先子后父顺序安全推送领先的本地提交 |
+| `agent-repos commit` | `ci` | 多仓作用域安全提交助手 |
+| `agent-repos auto` | — | 按安全策略执行全自动多仓提交/同步流程 |
+| `agent-repos prompt` | — | 生成面向外部编程 Agent 的上下文提示词 |
 | `agent-repos search <query>` | — | 并行跨仓代码检索 |
 | `agent-repos exec -- <cmd>` | `x` | 在指定仓库集合内并行执行命令 |
 | `agent-repos run <script>` | `r` | 执行仓库脚本（`package.json` / 清单自定义） |
-| `agent-repos commit` | `ci` | 多仓作用域安全提交助手 |
+| `agent-repos logs` | — | 查看最近 `exec` / `run` 批量执行日志 |
+| `agent-repos init` | — | 初始化新工作区模板或克隆缺失的非懒加载仓库 |
 | `agent-repos clone` | — | 多平台规范克隆（`--ref` / `--fork`） |
 | `agent-repos add <url> [path]` | — | 增量克隆或纳管单个仓库 |
 | `agent-repos adopt` | — | 扫描并纳管目录中已有 Git 仓库 |
 | `agent-repos relocate --from <dir>` | — | 按清单 origin 无损迁入已有外部克隆（支持 `--with-worktrees`、`--leave-symlink`） |
 | `agent-repos mv <src> <dst>` | — | 移动或归档仓库，同步清单与 `.gitignore` |
 | `agent-repos links` | — | 管理本机运行链接（`list` / `apply` / `doctor`） |
+| `agent-repos hooks` | — | 管理 worktree 友好的 Git Hook 与父仓 `hookPolicies` |
 | `agent-repos view` | — | 管理多仓联动 Git Worktree 视图 |
+| `agent-repos workspace` | — | 导出 VS Code 多根 `.code-workspace` 文件 |
+| `agent-repos config` | — | 查看或设置本机/全局偏好配置 |
 | `agent-repos catalog` | — | 自动生成 Markdown / JSON 仓库目录文档 |
 | `agent-repos doctor` | — | 诊断 Git 环境、清单规范与 `.gitignore` 健康度 |
 | `agent-repos skill` | — | 安装或检查内置编程 Agent Skill |
-| `agent-repos update` | — | 通过 Homebrew 或官方脚本升级 CLI |
+| `agent-repos update` | — | 升级 CLI 并自动刷新已安装的本机全局 Skill（`--no-sync-skill` 可跳过） |
 
 ## 常用全局参数
 

@@ -91,7 +91,7 @@ agent-repos links list --all / scan / apply --dry-run     # Inspect, probe on de
 agent-repos links apply / doctor / rm <key>               # Explicitly activate mounts (.git/info/exclude), diagnose drift, or safely unbind without touching target files
 agent-repos run -r qa --resume                            # Resume an interrupted/failed multi-repo run (auto re-runs changed repos)
 agent-repos logs last --failed                            # Inspect complete untruncated logs for failed repositories
-agent-repos update --dry-run / update                     # Package-manager-aware update (Homebrew / Scoop / standalone with 403 fallback)
+agent-repos update --dry-run / update                     # Package-manager-aware update (Homebrew / Scoop / standalone) and auto-refresh installed global skill (--no-sync-skill to skip)
 agent-repos skill install --global --lang en              # Install or update this skill (en / zh-CN)
 ```
 
