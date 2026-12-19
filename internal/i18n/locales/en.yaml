@@ -88,6 +88,7 @@ flags:
   from: "external directory or checkout (repeatable; relative to current directory)"
   apply: "move eligible checkouts; default is a read-only preview"
   with-worktrees: "also relocate repos with relative submodules and linked worktrees, repairing worktree links after move"
+  leave-symlink: "leave a compatibility symlink at each original source path pointing to the relocated checkout"
   drop: "remove the local checkout after verifying it is clean and pushed"
   template: "scaffold template for a new agent-repos.yaml: minimal, workspace, hybrid-submodules, monorepo-hub"
   git-init: "initialize a Git repository if the workspace root is not yet one"

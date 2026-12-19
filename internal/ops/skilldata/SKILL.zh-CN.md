@@ -84,7 +84,7 @@ agent-repos status <scope> --json   # 延迟检查（仅对命中仓库执行 gi
 agent-repos init --template workspace --git-init          # 用模板初始化新工作区
 agent-repos add <url|repo> <path> --desc "..." --tag a,b  # 登记并克隆单个仓库
 agent-repos mv <src> archive/<name> --drop                # 移动/归档并安全清理干净检出
-agent-repos relocate --from ../forgejo --json             # 默认预演迁入；含相对子模块/worktree 加 --with-worktrees，确认后加 --apply
+agent-repos relocate --from ../forgejo --json             # 默认预演迁入；含子模块/worktree 加 --with-worktrees，需兼容旧路径加 --leave-symlink，确认后加 --apply
 agent-repos adopt --dry-run                               # 扫描并纳管未登记的本地仓库
 agent-repos catalog --write README.md                     # 自动刷新 README.md 仓库目录区块
 agent-repos doctor --json                                 # 只读体检工作区、清单、大仓 untrackedCache 与配置

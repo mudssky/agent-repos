@@ -283,3 +283,49 @@ func TestRelocateWithWorktreesRejectsUnsafeCases(t *testing.T) {
 		}
 	})
 }
+
+func TestRelocateLeaveSymlinkWithWorktrees(t *testing.T) {
+	root, base, src := relocationFixture(t)
+	outsideWT := filepath.Join(filepath.Dir(root), "ext-link-wt")
+	mustGit(t, src, "worktree", "add", "-b", "feat/link", outsideWT)
+
+	// Dry-run preview marks compatSymlink without modifying source.
+	preview := relocateRows(t, root, "--from", base, "--with-worktrees", "--leave-symlink")
+	if preview[0].Status != "move" || preview[0].CompatSymlink != src {
+		t.Fatalf("unexpected leave-symlink preview: %+v", preview[0])
+	}
+	if info, err := os.Lstat(src); err != nil || info.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("dry-run should keep source as directory, err=%v", err)
+	}
+
+	// Apply relocates checkout, repairs worktree to real destination, then leaves compat symlink.
+	applied := relocateRows(t, root, "--from", base, "--with-worktrees", "--leave-symlink", "--apply")
+	if applied[0].Status != "moved" || applied[0].CompatSymlink != src || len(applied[0].Repaired) != 1 {
+		t.Fatalf("unexpected leave-symlink apply result: %+v", applied[0])
+	}
+
+	dst := filepath.Join(root, "apps", "renamed")
+	linkTarget, err := os.Readlink(src)
+	if err != nil {
+		t.Fatalf("expected compat symlink at %q: %v", src, err)
+	}
+	if filepath.Clean(linkTarget) != filepath.Clean(dst) {
+		t.Fatalf("compat symlink target = %q, want %q", linkTarget, dst)
+	}
+
+	// Worktree must point directly to dst/.git, not through the legacy symlink.
+	assertCommonDir(t, outsideWT, filepath.Join(dst, ".git"))
+	rawWTGit, err := os.ReadFile(filepath.Join(outsideWT, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawWTGit), dst) {
+		t.Fatalf("worktree .git should reference real dst %q, got %q", dst, string(rawWTGit))
+	}
+
+	// Rerunning relocate against parent --from skips the compat symlink and reports exists.
+	rerun := relocateRows(t, root, "--from", base, "--with-worktrees", "--leave-symlink")
+	if len(rerun) != 2 || rerun[0].Status != "exists" {
+		t.Fatalf("unexpected rerun result with compat symlink present: %+v", rerun)
+	}
+}

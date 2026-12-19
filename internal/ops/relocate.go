@@ -26,6 +26,7 @@ type RelocateOptions struct {
 	From          []string
 	Apply         bool
 	WithWorktrees bool
+	LeaveSymlink  bool
 }
 
 // Relocation records one source or manifest slot. Only moved entries need rollback.
@@ -38,9 +39,11 @@ type Relocation struct {
 	InsideWorktrees  int      `json:"insideWorktrees,omitempty"`
 	OutsideWorktrees int      `json:"outsideWorktrees,omitempty"`
 	Repaired         []string `json:"repaired,omitempty"`
+	CompatSymlink    string   `json:"compatSymlink,omitempty"`
 	Warnings         []string `json:"warnings,omitempty"`
 	identity         string
 	withWorktrees    bool
+	leaveSymlink     bool
 }
 
 // RelocateReport retains completed moves even when a later rename fails.
@@ -96,7 +99,7 @@ func RunRelocateWithOptions(root string, opts RelocateOptions) (RelocateReport, 
 			continue
 		}
 		id := remoteIdentity(c.URL)
-		report.Entries = append(report.Entries, planSlot(root, c.Path, id, targets[id], sources[id], opts.WithWorktrees)...)
+		report.Entries = append(report.Entries, planSlot(root, c.Path, id, targets[id], sources[id], opts.WithWorktrees, opts.LeaveSymlink)...)
 	}
 	for id, paths := range sources {
 		if targets[id] == 0 || id == "" {
@@ -112,8 +115,8 @@ func RunRelocateWithOptions(root string, opts RelocateOptions) (RelocateReport, 
 	return report, err
 }
 
-func planSlot(root, rel, id string, count int, sources []string, withWorktrees bool) []Relocation {
-	row := Relocation{Destination: rel, identity: id, withWorktrees: withWorktrees, Status: "missing"}
+func planSlot(root, rel, id string, count int, sources []string, withWorktrees, leaveSymlink bool) []Relocation {
+	row := Relocation{Destination: rel, identity: id, withWorktrees: withWorktrees, leaveSymlink: leaveSymlink, Status: "missing"}
 	dst := filepath.Join(root, rel)
 	switch {
 	case id == "":
@@ -132,11 +135,16 @@ func planSlot(root, rel, id string, count int, sources []string, withWorktrees b
 		plan, err := inspectRelocation(root, sources[0], rel, id, withWorktrees)
 		if err != nil {
 			row.Status, row.Reason = relocationConflict, err.Error()
-		} else if plan != nil {
-			row.Submodules = plan.submoduleCount
-			row.InsideWorktrees = plan.insideWorktrees
-			row.OutsideWorktrees = plan.outsideWorktrees
-			row.Warnings = append([]string(nil), plan.warnings...)
+		} else {
+			if plan != nil {
+				row.Submodules = plan.submoduleCount
+				row.InsideWorktrees = plan.insideWorktrees
+				row.OutsideWorktrees = plan.outsideWorktrees
+				row.Warnings = append([]string(nil), plan.warnings...)
+			}
+			if leaveSymlink {
+				row.CompatSymlink = sources[0]
+			}
 		}
 	}
 	if len(sources) == 0 {
@@ -180,6 +188,16 @@ func (e *Relocation) move(root string) error {
 	if err := renameExclusive(e.Source, dst); err != nil {
 		return err
 	}
+	if err := e.applyRepair(dst, plan); err != nil {
+		return err
+	}
+	if e.leaveSymlink {
+		return e.createCompatSymlink(dst, plan)
+	}
+	return nil
+}
+
+func (e *Relocation) applyRepair(dst string, plan *relocationPlan) error {
 	if plan == nil {
 		return nil
 	}
@@ -191,13 +209,32 @@ func (e *Relocation) move(root string) error {
 		return nil
 	}
 	repaired, repairErr := plan.repair(dst)
-	if repairErr != nil {
-		if rbErr := plan.rollback(e.Source, dst); rbErr != nil {
-			return fmt.Errorf("worktree repair failed (%w); rollback also failed (%w)", repairErr, rbErr)
-		}
-		return fmt.Errorf("worktree repair failed (rolled back to source): %w", repairErr)
+	if repairErr == nil {
+		e.Repaired = repaired
+		return nil
 	}
-	e.Repaired = repaired
+	if rbErr := plan.rollback(e.Source, dst); rbErr != nil {
+		return fmt.Errorf("worktree repair failed (%w); rollback also failed (%w)", repairErr, rbErr)
+	}
+	return fmt.Errorf("worktree repair failed (rolled back to source): %w", repairErr)
+}
+
+func (e *Relocation) createCompatSymlink(dst string, plan *relocationPlan) error {
+	// Create the compatibility symlink only AFTER worktree repair finishes so Git
+	// never resolves old paths through the symlink during repair verification.
+	if err := os.Symlink(dst, e.Source); err != nil {
+		var rbErr error
+		if plan != nil {
+			rbErr = plan.rollback(e.Source, dst)
+		} else {
+			rbErr = renameExclusive(dst, e.Source)
+		}
+		if rbErr != nil {
+			return fmt.Errorf("create compat symlink failed (%w); rollback also failed (%w)", err, rbErr)
+		}
+		return fmt.Errorf("create compat symlink failed (rolled back to source): %w", err)
+	}
+	e.CompatSymlink = e.Source
 	return nil
 }
 
@@ -211,6 +248,9 @@ func formatRelocationDetail(e Relocation) string {
 	}
 	if len(e.Repaired) > 0 {
 		meta = append(meta, fmt.Sprintf("repaired=%d", len(e.Repaired)))
+	}
+	if e.CompatSymlink != "" {
+		meta = append(meta, "compat-symlink")
 	}
 	if len(meta) == 0 {
 		return e.Reason

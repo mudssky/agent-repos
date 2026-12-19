@@ -69,7 +69,7 @@ func NewCommand() *cobra.Command {
 	var execTimeout time.Duration
 	var failFast, stream, runRecursive, runList, runDryRun, configGlobal, listAbs bool
 	var relocateFrom []string
-	var includeLazy, showAll, mvDrop, relocateApply, relocateWithWorktrees bool
+	var includeLazy, showAll, mvDrop, relocateApply, relocateWithWorktrees, relocateLeaveSymlink bool
 	var initTemplate string
 	var initGitInit, initScan bool
 	var addBranch, addRemote, addDesc string
@@ -284,6 +284,7 @@ func NewCommand() *cobra.Command {
 				From:          relocateFrom,
 				Apply:         relocateApply,
 				WithWorktrees: relocateWithWorktrees,
+				LeaveSymlink:  relocateLeaveSymlink,
 			})
 			if rep.Root != "" {
 				if renderErr := ops.RenderRelocateReport(l, cmd.OutOrStdout(), rep, asJSON); renderErr != nil {
@@ -1082,12 +1083,13 @@ func NewCommand() *cobra.Command {
 			sub.Flags().StringVar(&catalogWrite, "write", "", "update or append the generated catalog block in a Markdown file (e.g. README.md)")
 		}
 		if item.name == "relocate" {
-			sub.Use = "relocate --from <dir> [--from <dir> ...] [--with-worktrees] [--apply]"
+			sub.Use = "relocate --from <dir> [--from <dir> ...] [--with-worktrees] [--leave-symlink] [--apply]"
 			sub.Args = cobra.NoArgs
-			sub.Example = "  agent-repos relocate --from ../forgejo --json\n  agent-repos relocate --from ../forgejo --with-worktrees --apply"
+			sub.Example = "  agent-repos relocate --from ../forgejo --json\n  agent-repos relocate --from ../forgejo --with-worktrees --leave-symlink --apply"
 			sub.Flags().StringArrayVar(&relocateFrom, "from", nil, "external directory or checkout (repeatable; relative to current directory)")
 			sub.Flags().BoolVar(&relocateApply, "apply", false, "move eligible checkouts; default is a read-only preview")
 			sub.Flags().BoolVar(&relocateWithWorktrees, "with-worktrees", false, "also relocate repos with relative submodules and linked worktrees, repairing worktree links after move")
+			sub.Flags().BoolVar(&relocateLeaveSymlink, "leave-symlink", false, "leave a compatibility symlink at each original source path pointing to the relocated checkout")
 		}
 		if item.name == "mv" {
 			sub.Use = "mv <src> <dst>"
