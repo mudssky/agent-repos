@@ -283,7 +283,7 @@ repos links rm live/example-config  # 安全解绑并清理验证过的入口，
 
 在 `agent-repos.yaml` 中可通过 `scripts` 声明命名脚本（支持 shell 字符串、参数数组或 `{desc, cmd, scope, timeout, failFast}` 对象），解决根仓无 `package.json` 的场景：`agent-repos run <脚本>` 默认在根仓执行一次，`agent-repos run -r <脚本> [选择器/筛选标志]` 跨选中仓库受控并发执行（子仓各自 `agent-repos.yaml` 定义的同名脚本多态生效，未定义仓自动跳过，类似 `pnpm -r --if-present run`），支持 `--dry-run [--json]` 预演与 `-- <额外参数>` 透传；脚本仅在显式运行 `run` 时执行，只读与常规 Git 命令绝不隐式触发。
 
-**迁入旧克隆（Linux / macOS）**：在目标工作区执行 `agent-repos relocate --from ../forgejo`，按 Git 实际使用的 origin（含 `insteadOf`）匹配直属清单。可重复传入相对当前目录的来源，也可只指定一个克隆。先核对分支、本地修改和旧路径依赖，确认后加 `--apply`，重新扫描并整目录移动所有 MOVE 项。不会覆盖目标、修改清单、拉取或清理本地改动。重复匹配、跨卷、子模块、嵌套仓及关联 worktree 留在原地。执行出错即停止；保存 `--json` 的 moved 记录以便手动逆序回退。迁移后用 `agent-repos sync --dry-run --exact apps/api` 预演已迁入路径的同步，确认后再去掉 `--dry-run`。
+**迁入旧克隆（Linux / macOS）**：在目标工作区执行 `agent-repos relocate --from ../forgejo`，按 Git 实际使用的 origin（含 `insteadOf`）匹配直属清单。可重复传入相对当前目录的来源，也可只指定一个克隆。先核对分支、本地修改和旧路径依赖，确认后加 `--apply`，重新扫描并整目录移动所有 MOVE 项。不会覆盖目标、修改清单、拉取或清理本地改动。默认模式下重复匹配、跨卷、子模块、嵌套仓及关联 worktree 会留在原地；对包含相对路径子模块或仓内/仓外关联 worktree 的仓库，可显式加上 `--with-worktrees` 预演并迁入——搬迁后自动对主仓与各子模块执行 `git worktree repair`（仓内 worktree 随仓同搬并同步双向指针，仓外 worktree 原地不动仅修指针，缺失/prunable 项跳过并告警，修复失败自动回滚）。执行出错即停止；保存 `--json` 的 moved 记录以便手动逆序回退。迁移后用 `agent-repos sync --dry-run --exact apps/api` 预演已迁入路径的同步，确认后再去掉 `--dry-run`。
 
 所有多仓命令共用同一套筛选器：支持 `!` 前缀排除（如 `!.`、`!@docs`、`!apps/legacy`）与动态标志 `--since 30d` / `--since 2026-11-16`（按最近提交时间筛选活跃仓）、`--dirty`、`--clean`、`--staged`、`--ahead`、`--behind`（非 `sync` 命令）、`--branch <模式>`、`--kind <root|clone|submodule|linked|discovered>`、`--remote <别名或平台>`、`--tag <标签或通配符>`。定向选择器与静态筛选会自动启用延迟检查，跳过无关仓库的 `git status`。
 

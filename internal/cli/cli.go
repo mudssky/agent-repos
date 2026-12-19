@@ -69,7 +69,7 @@ func NewCommand() *cobra.Command {
 	var execTimeout time.Duration
 	var failFast, stream, runRecursive, runList, runDryRun, configGlobal, listAbs bool
 	var relocateFrom []string
-	var includeLazy, showAll, mvDrop, relocateApply bool
+	var includeLazy, showAll, mvDrop, relocateApply, relocateWithWorktrees bool
 	var initTemplate string
 	var initGitInit, initScan bool
 	var addBranch, addRemote, addDesc string
@@ -280,7 +280,11 @@ func NewCommand() *cobra.Command {
 			return configure(cmd, l, root, args, asJSON)
 		}
 		if action == "relocate" {
-			rep, err := ops.RunRelocate(root, relocateFrom, relocateApply)
+			rep, err := ops.RunRelocateWithOptions(root, ops.RelocateOptions{
+				From:          relocateFrom,
+				Apply:         relocateApply,
+				WithWorktrees: relocateWithWorktrees,
+			})
 			if rep.Root != "" {
 				if renderErr := ops.RenderRelocateReport(l, cmd.OutOrStdout(), rep, asJSON); renderErr != nil {
 					return renderErr
@@ -1078,11 +1082,12 @@ func NewCommand() *cobra.Command {
 			sub.Flags().StringVar(&catalogWrite, "write", "", "update or append the generated catalog block in a Markdown file (e.g. README.md)")
 		}
 		if item.name == "relocate" {
-			sub.Use = "relocate --from <dir> [--from <dir> ...] [--apply]"
+			sub.Use = "relocate --from <dir> [--from <dir> ...] [--with-worktrees] [--apply]"
 			sub.Args = cobra.NoArgs
-			sub.Example = "  agent-repos relocate --from ../forgejo --json\n  agent-repos relocate --from ../forgejo --apply"
+			sub.Example = "  agent-repos relocate --from ../forgejo --json\n  agent-repos relocate --from ../forgejo --with-worktrees --apply"
 			sub.Flags().StringArrayVar(&relocateFrom, "from", nil, "external directory or checkout (repeatable; relative to current directory)")
 			sub.Flags().BoolVar(&relocateApply, "apply", false, "move eligible checkouts; default is a read-only preview")
+			sub.Flags().BoolVar(&relocateWithWorktrees, "with-worktrees", false, "also relocate repos with relative submodules and linked worktrees, repairing worktree links after move")
 		}
 		if item.name == "mv" {
 			sub.Use = "mv <src> <dst>"

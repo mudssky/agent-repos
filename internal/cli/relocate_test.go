@@ -131,3 +131,155 @@ func TestRelocateRejectsPathEscape(t *testing.T) {
 		t.Fatal("accepted symlink escape")
 	}
 }
+
+func assertCommonDir(t *testing.T, wtDir, wantGitDir string) {
+	t.Helper()
+	got := mustGit(t, wtDir, "rev-parse", "--git-common-dir")
+	if !filepath.IsAbs(got) {
+		got = filepath.Join(wtDir, got)
+	}
+	gotReal, err := filepath.EvalSymlinks(got)
+	if err != nil {
+		t.Fatalf("eval got common dir %q: %v", got, err)
+	}
+	wantReal, err := filepath.EvalSymlinks(wantGitDir)
+	if err != nil {
+		t.Fatalf("eval want git dir %q: %v", wantGitDir, err)
+	}
+	if filepath.Clean(gotReal) != filepath.Clean(wantReal) {
+		t.Fatalf("worktree %q common dir = %q, want %q", wtDir, gotReal, wantReal)
+	}
+}
+
+func TestRelocateWithWorktreesRepairsInsideAndOutside(t *testing.T) {
+	root, base, src := relocationFixture(t)
+	outsideWT := filepath.Join(filepath.Dir(root), "ext-wt")
+	insideWT := filepath.Join(src, "local", "worktrees", "in-wt")
+
+	mustGit(t, src, "worktree", "add", "-b", "feat/ext", outsideWT)
+	mustGit(t, src, "worktree", "add", "-b", "feat/in", insideWT)
+	write(t, outsideWT, "ext-dirty.txt", "keep-outside")
+	write(t, insideWT, "in-dirty.txt", "keep-inside")
+
+	outsideBefore := mustGit(t, outsideWT, "status", "--porcelain")
+	insideBefore := mustGit(t, insideWT, "status", "--porcelain")
+
+	// Dry-run preview reports inside/outside counts without moving files.
+	preview := relocateRows(t, root, "--from", base, "--with-worktrees")
+	if preview[0].Status != "move" || preview[0].InsideWorktrees != 1 || preview[0].OutsideWorktrees != 1 {
+		t.Fatalf("unexpected preview: %+v", preview[0])
+	}
+	if !gitx.Exists(src) {
+		t.Fatal("dry-run moved source")
+	}
+
+	// Apply moves source and repairs both outside and inside worktrees.
+	applied := relocateRows(t, root, "--from", base, "--with-worktrees", "--apply")
+	if applied[0].Status != "moved" || len(applied[0].Repaired) != 2 {
+		t.Fatalf("unexpected apply result: %+v", applied[0])
+	}
+
+	dst := filepath.Join(root, "apps", "renamed")
+	movedInsideWT := filepath.Join(dst, "local", "worktrees", "in-wt")
+	if gitx.Exists(src) || !gitx.Exists(dst) || !gitx.Exists(movedInsideWT) {
+		t.Fatal("expected relocated repo and in-tree worktree at destination")
+	}
+
+	dstGitDir := filepath.Join(dst, ".git")
+	assertCommonDir(t, outsideWT, dstGitDir)
+	assertCommonDir(t, movedInsideWT, dstGitDir)
+
+	if mustGit(t, outsideWT, "status", "--porcelain") != outsideBefore {
+		t.Fatal("outside worktree status changed after relocate")
+	}
+	if mustGit(t, movedInsideWT, "status", "--porcelain") != insideBefore {
+		t.Fatal("inside worktree status changed after relocate")
+	}
+
+	// Verify both worktrees remain fully usable for new Git commits after relocation.
+	mustGit(t, outsideWT, "add", "ext-dirty.txt")
+	mustGit(t, outsideWT, "commit", "-q", "-m", "commit in outside wt")
+	mustGit(t, movedInsideWT, "add", "in-dirty.txt")
+	mustGit(t, movedInsideWT, "commit", "-q", "-m", "commit in inside wt")
+}
+
+func TestRelocateWithWorktreesSubmodulesAndMissing(t *testing.T) {
+	root, base, src := relocationFixture(t)
+	subOrigin := seed(t, filepath.Dir(root), "sub-origin")
+
+	// Add a real relative-path submodule using local file protocol.
+	mustGit(t, src, "-c", "protocol.file.allow=always", "submodule", "add", "-q", subOrigin, "submod")
+	mustGit(t, src, "commit", "-q", "-m", "add submodule")
+
+	subDir := filepath.Join(src, "submod")
+	subOutsideWT := filepath.Join(filepath.Dir(root), "sub-ext-wt")
+	subInsideWT := filepath.Join(src, "local", "worktrees", "sub-in-wt")
+	subMissingWT := filepath.Join(filepath.Dir(root), "sub-gone-wt")
+
+	mustGit(t, subDir, "worktree", "add", "-b", "sub/ext", subOutsideWT)
+	mustGit(t, subDir, "worktree", "add", "-b", "sub/in", subInsideWT)
+	mustGit(t, subDir, "worktree", "add", "-b", "sub/gone", subMissingWT)
+	if err := os.RemoveAll(subMissingWT); err != nil {
+		t.Fatal(err)
+	}
+	// Also place a self-contained nested Git cache repo inside src.
+	cacheDir := filepath.Join(src, ".cache-verify")
+	if err := os.MkdirAll(cacheDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	seed(t, cacheDir, "nested-ok")
+
+	applied := relocateRows(t, root, "--from", base, "--with-worktrees", "--apply")
+	if applied[0].Status != "moved" || applied[0].Submodules != 1 || applied[0].InsideWorktrees != 1 || applied[0].OutsideWorktrees != 1 || len(applied[0].Repaired) != 2 {
+		t.Fatalf("unexpected submodule relocate result: %+v", applied[0])
+	}
+	if len(applied[0].Warnings) < 2 {
+		t.Fatalf("expected warnings for missing worktree and nested repo, got: %+v", applied[0].Warnings)
+	}
+
+	dst := filepath.Join(root, "apps", "renamed")
+	dstSubModGitDir := filepath.Join(dst, ".git", "modules", "submod")
+	movedSubInsideWT := filepath.Join(dst, "local", "worktrees", "sub-in-wt")
+
+	assertCommonDir(t, subOutsideWT, dstSubModGitDir)
+	assertCommonDir(t, movedSubInsideWT, dstSubModGitDir)
+	if out := mustGit(t, filepath.Join(dst, "submod"), "status", "--porcelain"); out != "" {
+		t.Fatalf("unexpected dirty submodule after relocate: %q", out)
+	}
+}
+
+func TestRelocateWithWorktreesRejectsUnsafeCases(t *testing.T) {
+	t.Run("external linked worktree inside source", func(t *testing.T) {
+		root, base, src := relocationFixture(t)
+		extRepo := seed(t, filepath.Dir(root), "ext-owner")
+		mustGit(t, extRepo, "worktree", "add", "--detach", filepath.Join(src, "borrowed-wt"))
+		rows := relocateRows(t, root, "--from", base, "--with-worktrees", "--apply")
+		if rows[0].Status != "conflict" || !gitx.Exists(src) {
+			t.Fatalf("expected conflict for foreign worktree inside src: %+v", rows[0])
+		}
+	})
+
+	t.Run("active worktree index lock", func(t *testing.T) {
+		root, base, src := relocationFixture(t)
+		extWT := filepath.Join(filepath.Dir(root), "locked-wt")
+		mustGit(t, src, "worktree", "add", "--detach", extWT)
+		write(t, src, filepath.Join(".git", "worktrees", "locked-wt", "index.lock"), "")
+		rows := relocateRows(t, root, "--from", base, "--with-worktrees", "--apply")
+		if rows[0].Status != "conflict" || !gitx.Exists(src) {
+			t.Fatalf("expected conflict for locked worktree: %+v", rows[0])
+		}
+	})
+
+	t.Run("submodule with absolute gitdir", func(t *testing.T) {
+		root, base, src := relocationFixture(t)
+		subOrigin := seed(t, filepath.Dir(root), "sub-abs")
+		mustGit(t, src, "-c", "protocol.file.allow=always", "submodule", "add", "-q", subOrigin, "submod")
+		mustGit(t, src, "commit", "-q", "-m", "add submodule")
+		absTarget := filepath.Join(src, ".git", "modules", "submod")
+		write(t, src, filepath.Join("submod", ".git"), "gitdir: "+absTarget+"\n")
+		rows := relocateRows(t, root, "--from", base, "--with-worktrees", "--apply")
+		if rows[0].Status != "conflict" || !gitx.Exists(src) {
+			t.Fatalf("expected conflict for absolute submodule gitdir: %+v", rows[0])
+		}
+	})
+}

@@ -87,6 +87,7 @@ flags:
   all: "在表格中显示未检出的 lazy 仓库"
   from: "外部目录或单个克隆，可重复指定，相对当前目录解析"
   apply: "重新扫描并移动符合条件的仓库；默认只读预演"
+  with-worktrees: "允许迁移含相对路径子模块与关联 worktree 的仓库，并在搬迁后自动修复 worktree 引用"
   drop: "确认工作区干净且已推送后，删除本地检出以释放空间"
   template: "新建 agent-repos.yaml 的脚手架模板：minimal、workspace、hybrid-submodules、monorepo-hub"
   git-init: "若工作区目录尚非 Git 仓库，先执行 git init 初始化父仓"

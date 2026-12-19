@@ -144,44 +144,50 @@ func overlaps(a, b string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
-func checkRelocation(root, src, rel, id string) error {
+func inspectRelocation(root, src, rel, id string, withWorktrees bool) (*relocationPlan, error) {
 	if err := manifest.CheckPath(root, rel); err != nil {
-		return err
+		return nil, err
 	}
 	dst := filepath.Join(root, rel)
 	if !absent(dst) {
-		return errors.New("destination occupied")
+		return nil, errors.New("destination occupied")
 	}
 	resolved, err := filepath.EvalSymlinks(src)
 	if err != nil || resolved != src || checkoutIdentity(src) != id {
-		return errors.New("source changed")
+		return nil, errors.New("source changed")
 	}
 	gitDir := filepath.Join(src, ".git")
 	info, err := os.Lstat(gitDir)
 	if err != nil || !info.IsDir() {
-		return errors.New("linked worktree or external Git directory")
-	}
-	for _, p := range []string{"worktrees", "modules", "objects/info/alternates", "commondir", "index.lock"} {
-		if !absent(filepath.Join(gitDir, p)) {
-			return fmt.Errorf("manual review: .git/%s", p)
-		}
-	}
-	if _, err := gitx.Git(src, "config", "--get", "core.worktree"); !gitx.NoMatch(err) {
-		return errors.New("explicit core.worktree")
-	}
-	if !absent(filepath.Join(src, ".gitmodules")) {
-		return errors.New("submodules require manual review")
+		return nil, errors.New("linked worktree or external Git directory")
 	}
 	parent := filepath.Dir(dst)
 	for absent(parent) {
 		parent = filepath.Dir(parent)
 	}
 	if err := checkVolume(src, parent); err != nil {
-		return err
+		return nil, err
+	}
+	if withWorktrees {
+		return inspectComplexRelocation(src, dst)
+	}
+	for _, p := range []string{"worktrees", "modules", "objects/info/alternates", "commondir", "index.lock"} {
+		if !absent(filepath.Join(gitDir, p)) {
+			if p == "worktrees" || p == "modules" {
+				return nil, fmt.Errorf("manual review: .git/%s (pass --with-worktrees to relocate and repair)", p)
+			}
+			return nil, fmt.Errorf("manual review: .git/%s", p)
+		}
+	}
+	if _, err := gitx.Git(src, "config", "--get", "core.worktree"); !gitx.NoMatch(err) {
+		return nil, errors.New("explicit core.worktree")
+	}
+	if !absent(filepath.Join(src, ".gitmodules")) {
+		return nil, errors.New("submodules require manual review (pass --with-worktrees to relocate relative submodules)")
 	}
 	// Even ignored directories may contain a linked checkout; moving its parent
 	// would invalidate the back-reference in the external Git directory.
-	return filepath.WalkDir(src, func(name string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(src, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -189,8 +195,9 @@ func checkRelocation(root, src, rel, id string) error {
 			return filepath.SkipDir
 		}
 		if strings.EqualFold(d.Name(), ".git") {
-			return errors.New("nested checkout requires manual review")
+			return errors.New("nested checkout requires manual review (pass --with-worktrees to inspect)")
 		}
 		return nil
 	})
+	return nil, err
 }

@@ -21,13 +21,26 @@ const (
 	relocationConflict = "conflict"
 )
 
+// RelocateOptions configures `agent-repos relocate`.
+type RelocateOptions struct {
+	From          []string
+	Apply         bool
+	WithWorktrees bool
+}
+
 // Relocation records one source or manifest slot. Only moved entries need rollback.
 type Relocation struct {
-	Status      string `json:"status"`
-	Source      string `json:"source,omitempty"`
-	Destination string `json:"destination,omitempty"`
-	Reason      string `json:"reason,omitempty"`
-	identity    string
+	Status           string   `json:"status"`
+	Source           string   `json:"source,omitempty"`
+	Destination      string   `json:"destination,omitempty"`
+	Reason           string   `json:"reason,omitempty"`
+	Submodules       int      `json:"submodules,omitempty"`
+	InsideWorktrees  int      `json:"insideWorktrees,omitempty"`
+	OutsideWorktrees int      `json:"outsideWorktrees,omitempty"`
+	Repaired         []string `json:"repaired,omitempty"`
+	Warnings         []string `json:"warnings,omitempty"`
+	identity         string
+	withWorktrees    bool
 }
 
 // RelocateReport retains completed moves even when a later rename fails.
@@ -39,6 +52,11 @@ type RelocateReport struct {
 
 // RunRelocate matches external checkouts to direct manifest clones without registering them.
 func RunRelocate(root string, from []string, apply bool) (RelocateReport, error) {
+	return RunRelocateWithOptions(root, RelocateOptions{From: from, Apply: apply})
+}
+
+// RunRelocateWithOptions matches external checkouts to direct manifest clones with explicit options.
+func RunRelocateWithOptions(root string, opts RelocateOptions) (RelocateReport, error) {
 	var report RelocateReport
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -55,18 +73,18 @@ func RunRelocate(root string, from []string, apply bool) (RelocateReport, error)
 	if err != nil {
 		return report, err
 	}
-	if len(from) == 0 || len(m.Repos) == 0 {
+	if len(opts.From) == 0 || len(m.Repos) == 0 {
 		return report, errors.New("relocate requires --from and explicit manifest repositories")
 	}
 	children, err := m.Children(root)
 	if err != nil {
 		return report, err
 	}
-	sources, err := relocationSources(root, from)
+	sources, err := relocationSources(root, opts.From)
 	if err != nil {
 		return report, err
 	}
-	report.Root, report.DryRun = root, !apply
+	report.Root, report.DryRun = root, !opts.Apply
 	targets := map[string]int{}
 	for _, c := range children {
 		if _, ok := m.Repos[c.Path]; ok {
@@ -78,7 +96,7 @@ func RunRelocate(root string, from []string, apply bool) (RelocateReport, error)
 			continue
 		}
 		id := remoteIdentity(c.URL)
-		report.Entries = append(report.Entries, planSlot(root, c.Path, id, targets[id], sources[id])...)
+		report.Entries = append(report.Entries, planSlot(root, c.Path, id, targets[id], sources[id], opts.WithWorktrees)...)
 	}
 	for id, paths := range sources {
 		if targets[id] == 0 || id == "" {
@@ -88,14 +106,14 @@ func RunRelocate(root string, from []string, apply bool) (RelocateReport, error)
 		}
 	}
 	sortRelocations(report.Entries)
-	if apply {
+	if opts.Apply {
 		err = report.apply()
 	}
 	return report, err
 }
 
-func planSlot(root, rel, id string, count int, sources []string) []Relocation {
-	row := Relocation{Destination: rel, identity: id, Status: "missing"}
+func planSlot(root, rel, id string, count int, sources []string, withWorktrees bool) []Relocation {
+	row := Relocation{Destination: rel, identity: id, withWorktrees: withWorktrees, Status: "missing"}
 	dst := filepath.Join(root, rel)
 	switch {
 	case id == "":
@@ -111,8 +129,14 @@ func planSlot(root, rel, id string, count int, sources []string) []Relocation {
 		}
 	case len(sources) == 1:
 		row.Status = relocationMove
-		if err := checkRelocation(root, sources[0], rel, id); err != nil {
+		plan, err := inspectRelocation(root, sources[0], rel, id, withWorktrees)
+		if err != nil {
 			row.Status, row.Reason = relocationConflict, err.Error()
+		} else if plan != nil {
+			row.Submodules = plan.submoduleCount
+			row.InsideWorktrees = plan.insideWorktrees
+			row.OutsideWorktrees = plan.outsideWorktrees
+			row.Warnings = append([]string(nil), plan.warnings...)
 		}
 	}
 	if len(sources) == 0 {
@@ -141,8 +165,9 @@ func (r *RelocateReport) apply() error {
 	return nil
 }
 
-func (e Relocation) move(root string) error {
-	if err := checkRelocation(root, e.Source, e.Destination, e.identity); err != nil {
+func (e *Relocation) move(root string) error {
+	plan, err := inspectRelocation(root, e.Source, e.Destination, e.identity, e.withWorktrees)
+	if err != nil {
 		return err
 	}
 	dst := filepath.Join(root, e.Destination)
@@ -152,7 +177,49 @@ func (e Relocation) move(root string) error {
 	if err := manifest.CheckPath(root, e.Destination); err != nil {
 		return err
 	}
-	return renameExclusive(e.Source, dst)
+	if err := renameExclusive(e.Source, dst); err != nil {
+		return err
+	}
+	if plan == nil {
+		return nil
+	}
+	e.Submodules = plan.submoduleCount
+	e.InsideWorktrees = plan.insideWorktrees
+	e.OutsideWorktrees = plan.outsideWorktrees
+	e.Warnings = append([]string(nil), plan.warnings...)
+	if !plan.needsRepair() {
+		return nil
+	}
+	repaired, repairErr := plan.repair(dst)
+	if repairErr != nil {
+		if rbErr := plan.rollback(e.Source, dst); rbErr != nil {
+			return fmt.Errorf("worktree repair failed (%w); rollback also failed (%w)", repairErr, rbErr)
+		}
+		return fmt.Errorf("worktree repair failed (rolled back to source): %w", repairErr)
+	}
+	e.Repaired = repaired
+	return nil
+}
+
+func formatRelocationDetail(e Relocation) string {
+	var meta []string
+	if e.Submodules > 0 {
+		meta = append(meta, fmt.Sprintf("submodules=%d", e.Submodules))
+	}
+	if e.InsideWorktrees > 0 || e.OutsideWorktrees > 0 {
+		meta = append(meta, fmt.Sprintf("worktrees=%d inside/%d outside", e.InsideWorktrees, e.OutsideWorktrees))
+	}
+	if len(e.Repaired) > 0 {
+		meta = append(meta, fmt.Sprintf("repaired=%d", len(e.Repaired)))
+	}
+	if len(meta) == 0 {
+		return e.Reason
+	}
+	tag := "[" + strings.Join(meta, ", ") + "]"
+	if e.Reason == "" {
+		return tag
+	}
+	return e.Reason + " " + tag
 }
 
 // RenderRelocateReport prints the plan or the actual partial/full result, never remote URLs.
@@ -168,7 +235,10 @@ func RenderRelocateReport(l i18n.Language, out io.Writer, r RelocateReport, asJS
 	moved := false
 	for _, e := range r.Entries {
 		moved = moved || e.Status == relocationMoved
-		fmt.Fprintf(out, "%-9s %q → %q  %s\n", strings.ToUpper(e.Status), e.Source, e.Destination, e.Reason)
+		fmt.Fprintf(out, "%-9s %q → %q  %s\n", strings.ToUpper(e.Status), e.Source, e.Destination, formatRelocationDetail(e))
+		for _, w := range e.Warnings {
+			fmt.Fprintf(out, "          warning: %s\n", w)
+		}
 	}
 	if moved {
 		fmt.Fprintln(out, l.T("relocate.sync"))

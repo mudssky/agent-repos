@@ -87,6 +87,7 @@ flags:
   all: "include lazy uncloned repositories in table output"
   from: "external directory or checkout (repeatable; relative to current directory)"
   apply: "move eligible checkouts; default is a read-only preview"
+  with-worktrees: "also relocate repos with relative submodules and linked worktrees, repairing worktree links after move"
   drop: "remove the local checkout after verifying it is clean and pushed"
   template: "scaffold template for a new agent-repos.yaml: minimal, workspace, hybrid-submodules, monorepo-hub"
   git-init: "initialize a Git repository if the workspace root is not yet one"
