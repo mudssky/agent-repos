@@ -147,10 +147,10 @@
 
 ---
 
-## 预期验收标准（待方案确认后细化）
+## 预期验收标准（已完成）
 
-- [ ] 新增独立解耦的 `internal/telemetry` 包（零业务依赖、纯标准库 + Cobra 适配层），覆盖所有命令的成功/失败/耗时/输出字节数/估算 Token 记录。
-- [ ] 支持按月 Append-Only JSONL 落盘（XDG `state` 目录、`0600` 权限、留存清理），单次额外开销 `< 1ms`，写盘失败永不中断主流程。
-- [ ] 支持分层 Harness / Model 归因与严格隐私脱敏，并提供 `telemetry.enabled` / `DO_NOT_TRACK` / `--no-telemetry` 全链路开关。
-- [ ] 落地 `agent-repos stats`（文本/JSON 报表、按 harness/model 过滤、清理子命令）及确认选定的 WebUI 形态。
-- [ ] 补齐单元测试（含并发追加、脱敏校验、错误退出码捕获、开关短路）与双语文档。
+- [x] 新增独立解耦的 `github.com/mudssky/cli-telemetry`（`v0.2.0`，Go/Python/TS 跨语言 SDK + Cobra 适配层），覆盖所有命令的成功/失败/耗时/输出字节数/估算 Token 记录。
+- [x] 支持按月 Append-Only JSONL 落盘（XDG `state` 目录 + 5 层可配置目录 + `registry.json` 自动登记、`0600` 权限、留存清理），单次额外开销 `< 1ms`，写盘失败永不中断主流程。
+- [x] 支持分层 Harness / Model 归因与严格隐私脱敏，并提供 `telemetry.enabled` / `telemetry.dir` / `DO_NOT_TRACK` / `--no-telemetry` 全链路开关。
+- [x] 落地 `agent-repos stats`（文本/JSON 报表、按 harness/model 过滤、清理子命令）及内嵌 WebUI v0.2（含暗/亮主题、Sources 抽屉与 L1/L2 `dashboard.json` 声明式插件）。
+- [x] 补齐单元测试（含并发追加、脱敏校验、错误退出码捕获、开关短路、自定义目录自动登记）与双语文档。

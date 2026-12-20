@@ -134,8 +134,8 @@
 
 ## 预期验收标准
 
-- [ ] `SKILL.md` 与 `SKILL.zh-CN.md` 精简为高频安全核心，低频/高危命令迁入 `references/` 且双语对等。
-- [ ] `agent-repos skill install` / `skill status` / `update` 完整支持 `SKILL.md` + `references/*.md` 多文件安装、更新与旧文件清理（含 Windows 拷贝回退与契约测试）。
-- [ ] `list` / `catalog` / `status` 落地 `--sort recent`（`os.Stat` 解析 `.git`）、`--limit <N>` 与 `catalog --json --compact`，且不破坏现有默认脚本与 `catalog --write`。
-- [ ] 全局输出层落地 `--max-tokens` / `ui.maxTokens` / `AGENT_REPOS_MAX_TOKENS` 统一预算护栏（`--json`/非 TTY 默认 `2000`，豁免清单生效，退出码 `0` + 精准 `hints` + `--max-tokens 0` 放行）。
-- [ ] 补齐单元测试、CLI 文档契约测试（`TestCLIDocsAndLocalesParity`）与中英文 README / 官网文档说明。
+- [x] `SKILL.md` 与 `SKILL.zh-CN.md` 精简为高频安全核心，低频/高危命令迁入 `references/` 且双语对等。
+- [x] `agent-repos skill install` / `skill status` / `update` 完整支持 `SKILL.md` + `references/*.md` 多文件安装、更新与旧文件清理（含 Windows 拷贝回退与契约测试）。
+- [x] `list` / `catalog` / `status` 落地 `--sort recent`（`os.Stat` 解析 `.git`）、`--limit <N>` 与 `catalog --json --compact`，且不破坏现有默认脚本与 `catalog --write`。
+- [x] 全局输出层落地 `--max-tokens` / `ui.maxTokens` / `AGENT_REPOS_MAX_TOKENS` 统一预算护栏（`--json`/非 TTY 默认 `2000`，豁免清单生效，退出码 `0` + 精准 `hints` + `--max-tokens 0` 放行）。
+- [x] 补齐单元测试、CLI 文档契约测试（`TestCLIDocsAndLocalesParity`）与中英文 README / 官网文档说明。
