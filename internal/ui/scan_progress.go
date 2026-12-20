@@ -196,7 +196,7 @@ type ScanProgress struct {
 }
 
 func detectScanTTY(w io.Writer) (bool, int) {
-	f, ok := w.(*os.File)
+	f, ok := UnwrapWriter(w).(*os.File)
 	if !ok {
 		return false, defaultScanTermWidth
 	}

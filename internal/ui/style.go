@@ -119,13 +119,34 @@ type uiPalette struct {
 	ok      lipgloss.Style
 }
 
-func writerIsTTY(w io.Writer) bool {
-	f, ok := w.(*os.File)
+// UnwrapWriter peels off transparent io.Writer wrappers (such as telemetry.CountingWriter)
+// that implement Unwrap() io.Writer so callers can inspect the underlying terminal/file.
+func UnwrapWriter(w io.Writer) io.Writer {
+	for {
+		u, ok := w.(interface{ Unwrap() io.Writer })
+		if !ok {
+			return w
+		}
+		next := u.Unwrap()
+		if next == nil || next == w {
+			return w
+		}
+		w = next
+	}
+}
+
+// IsTTY reports whether w (or its unwrapped underlying writer) is an interactive terminal.
+func IsTTY(w io.Writer) bool {
+	f, ok := UnwrapWriter(w).(*os.File)
 	if !ok {
 		return false
 	}
 	fd := f.Fd()
 	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
+}
+
+func writerIsTTY(w io.Writer) bool {
+	return IsTTY(w)
 }
 
 // resolvePalette enables semantic ANSI coloring only on interactive TTYs (or when forced
@@ -169,7 +190,7 @@ func resolvePalette(out io.Writer, theme string, plain, forceColor bool) uiPalet
 		okColor = "28"
 	}
 
-	r := lipgloss.NewRenderer(out)
+	r := lipgloss.NewRenderer(UnwrapWriter(out))
 	if forceColor && r.ColorProfile() == termenv.Ascii {
 		r.SetColorProfile(termenv.ANSI256)
 	}

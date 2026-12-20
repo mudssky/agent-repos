@@ -55,7 +55,7 @@ func resolveTUITheme(out io.Writer, theme string) tuiTheme {
 		}
 	}
 
-	r := lipgloss.NewRenderer(out)
+	r := lipgloss.NewRenderer(UnwrapWriter(out))
 	if r.ColorProfile() == termenv.Ascii {
 		r.SetColorProfile(termenv.ANSI256)
 	}

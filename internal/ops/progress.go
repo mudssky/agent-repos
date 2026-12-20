@@ -75,6 +75,17 @@ type execProgress struct {
 }
 
 func detectWriterTTY(w io.Writer) (bool, int) {
+	for {
+		u, ok := w.(interface{ Unwrap() io.Writer })
+		if !ok {
+			break
+		}
+		next := u.Unwrap()
+		if next == nil || next == w {
+			break
+		}
+		w = next
+	}
 	f, ok := w.(*os.File)
 	if !ok {
 		return false, defaultProgressTermWidth

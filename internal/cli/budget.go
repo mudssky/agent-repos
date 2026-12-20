@@ -263,29 +263,21 @@ func flushOutputBudget(ctx context.Context, realOut io.Writer, buf *bytes.Buffer
 }
 
 func isOutputTTY(w io.Writer) bool {
-	// Unwrap telemetry.CountingWriter if present via underlying *os.File check or standard os.Stdout.
-	if f, ok := w.(*os.File); ok {
-		info, err := f.Stat()
-		return err == nil && (info.Mode()&os.ModeCharDevice) != 0
-	}
-	if cw, ok := w.(*telemetry.CountingWriter); ok {
-		_ = cw
-		// CountingWriter wraps root.OutOrStdout(); check os.Stdout as best-effort when running real CLI.
-		if info, err := os.Stdout.Stat(); err == nil {
-			return (info.Mode() & os.ModeCharDevice) != 0
-		}
-	}
-	return false
+	return ui.IsTTY(w)
 }
 
 // resolveOutputBudget resolves the effective token limit following:
-// --max-tokens > AGENT_REPOS_MAX_TOKENS > ui.maxTokens > default (2000 for --json/non-TTY, 0 for TTY).
+// --max-tokens > AGENT_REPOS_MAX_TOKENS > ui.maxTokens > default (2000 for --json/non-TTY, 0 for interactive TTY).
+// Interactive human TTY commands (non-JSON) are never budget-limited unless --max-tokens is explicitly passed.
 func resolveOutputBudget(cmd *cobra.Command, maxTokensFlag int, resolved *config.Resolved, asJSON bool, out io.Writer) (int, error) {
 	if cmd != nil && cmd.Flags().Changed("max-tokens") {
 		if maxTokensFlag < 0 {
 			return 0, fmt.Errorf("--max-tokens must be >= 0 (got %d)", maxTokensFlag)
 		}
 		return maxTokensFlag, nil
+	}
+	if !asJSON && isOutputTTY(out) {
+		return 0, nil
 	}
 	if raw, ok := os.LookupEnv("AGENT_REPOS_MAX_TOKENS"); ok && strings.TrimSpace(raw) != "" {
 		n, err := strconv.Atoi(strings.TrimSpace(raw))
@@ -303,10 +295,7 @@ func resolveOutputBudget(cmd *cobra.Command, maxTokensFlag int, resolved *config
 			return n, nil
 		}
 	}
-	if asJSON || !isOutputTTY(out) {
-		return DefaultAgentMaxTokens, nil
-	}
-	return 0, nil
+	return DefaultAgentMaxTokens, nil
 }
 
 func budgetHintsForCommand(action string) []string {

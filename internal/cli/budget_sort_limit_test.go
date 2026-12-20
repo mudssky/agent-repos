@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -222,5 +223,47 @@ func TestOutputTokenBudgetGuardrailAndTelemetryExtra(t *testing.T) {
 	}
 	if events[0].Extra["budget_exceeded"] != true || events[0].Extra["sort"] != "path" {
 		t.Fatalf("expected budget_exceeded=true and sort=path on guarded call, got %+v", events[0].Extra)
+	}
+}
+
+func TestTUIAndMenuExemptFromOutputBudget(t *testing.T) {
+	if isBudgetGuarded(tuiAction, false, false, "") {
+		t.Fatal("tui must never be budget-guarded")
+	}
+	if isBudgetGuarded(menuAction, false, false, "") {
+		t.Fatal("menu must never be budget-guarded")
+	}
+
+	ws := t.TempDir()
+	gitRun := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = ws
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+	}
+	gitRun("init")
+	gitRun("config", "user.name", "Test User")
+	gitRun("config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(ws, "README.md"), []byte("hello\n"), 0o600); err != nil {
+		t.Fatalf("write README: %v", err)
+	}
+	gitRun("add", "README.md")
+	gitRun("commit", "-m", "init")
+	t.Setenv("AGENT_REPOS_MAX_TOKENS", "5")
+	t.Setenv("DO_NOT_TRACK", "1")
+
+	// Even in non-TTY fallback with AGENT_REPOS_MAX_TOKENS=5, tui must NOT be replaced by BudgetGuardReport.
+	var out bytes.Buffer
+	root := NewCommand()
+	root.SetOut(&out)
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs([]string{"-C", ws, "tui"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("tui fallback failed: %v", err)
+	}
+	if strings.Contains(out.String(), "Output budget exceeded") || strings.Contains(out.String(), "budgetExceeded") {
+		t.Fatalf("tui output must never hit token budget guardrail, got:\n%s", out.String())
 	}
 }

@@ -156,7 +156,7 @@ func TruncatePathDisplay(s string, maxWidth int) string {
 
 // TerminalWidth detects the terminal column width for out when it is a TTY, or returns 0.
 func TerminalWidth(out io.Writer) int {
-	f, ok := out.(*os.File)
+	f, ok := UnwrapWriter(out).(*os.File)
 	if !ok || !isatty.IsTerminal(f.Fd()) {
 		return 0
 	}
@@ -183,7 +183,7 @@ func ResolveIconMode(pref string, out io.Writer, plain bool) string {
 		if os.Getenv("NERD_FONT") == "1" {
 			return "nerdfont"
 		}
-		if out == os.Stdout && isatty.IsTerminal(os.Stdout.Fd()) {
+		if UnwrapWriter(out) == os.Stdout && isatty.IsTerminal(os.Stdout.Fd()) {
 			return "nerdfont"
 		}
 		return "unicode"

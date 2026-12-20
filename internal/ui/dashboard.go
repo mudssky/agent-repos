@@ -857,7 +857,7 @@ func (m *Dashboard) SettingsView() string {
 
 func interactive(cmd *cobra.Command) bool {
 	plain, _ := cmd.Flags().GetBool("plain")
-	return !plain && cmd.InOrStdin() == os.Stdin && cmd.OutOrStdout() == os.Stdout && isatty.IsTerminal(os.Stdin.Fd()) && isatty.IsTerminal(os.Stdout.Fd()) && os.Getenv("TERM") != "dumb"
+	return !plain && cmd.InOrStdin() == os.Stdin && UnwrapWriter(cmd.OutOrStdout()) == os.Stdout && isatty.IsTerminal(os.Stdin.Fd()) && isatty.IsTerminal(os.Stdout.Fd()) && os.Getenv("TERM") != "dumb"
 }
 
 // Menu launches the interactive Bubble Tea menu or falls back to a read-only preview.
