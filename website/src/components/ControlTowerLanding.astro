@@ -33,7 +33,7 @@ const altLangUrl = `${base}${copy.altLangHref}`;
           class="inline-flex items-center gap-2 rounded-full border border-emerald-400/35 bg-emerald-500/10 hover:bg-emerald-500/18 px-3.5 py-1.5 font-mono text-[11px] sm:text-xs font-medium text-[var(--ct-emerald)] no-underline transition-colors"
         >
           <span class="w-2 h-2 rounded-full bg-emerald-400 ct-pulse"></span>
-          <span>{SITE_META.version} · {copy.badge}</span>
+          <span>{SITE_META.version ? `${SITE_META.version} · ${copy.badge}` : copy.badge}</span>
         </a>
         <a
           href={altLangUrl}
@@ -161,7 +161,7 @@ const altLangUrl = `${base}${copy.altLangHref}`;
             rel="noopener noreferrer"
             class="inline-flex items-center gap-2 rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface-strong)] hover:border-[var(--ct-border-hover)] text-[var(--ct-text-secondary)] hover:text-[var(--ct-text-primary)] font-mono text-sm px-5 py-3 no-underline transition-all"
           >
-            {copy.finalReleaseBtn} ({SITE_META.version}) ↗
+            {SITE_META.version ? `${copy.finalReleaseBtn} (${SITE_META.version})` : copy.finalReleaseBtn} ↗
           </a>
         </div>
       </div>

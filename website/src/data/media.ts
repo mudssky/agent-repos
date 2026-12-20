@@ -1,5 +1,5 @@
 export const SITE_META = {
-  version: 'v0.12.0',
+  version: typeof __AGENT_REPOS_VERSION__ === 'string' ? __AGENT_REPOS_VERSION__ : '',
   repoUrl: 'https://github.com/mudssky/agent-repos',
   releasesUrl: 'https://github.com/mudssky/agent-repos/releases/latest',
   installScriptUnix: 'https://raw.githubusercontent.com/mudssky/agent-repos/main/scripts/install.sh',

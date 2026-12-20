@@ -1,14 +1,37 @@
+import { execFileSync } from 'node:child_process';
 import starlight from '@astrojs/starlight';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'astro/config';
 
 const base = '/agent-repos';
 
+function resolveLatestVersion() {
+  const fromEnv = (process.env.PUBLIC_LATEST_VERSION || '').trim();
+  if (/^v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(fromEnv)) {
+    return fromEnv;
+  }
+  try {
+    const tags = execFileSync('git', ['tag', '--list', 'v*', '--sort=-v:refname'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
+    return tags[0] ?? '';
+  } catch {
+    return '';
+  }
+}
+
 export default defineConfig({
   site: 'https://mudssky.github.io',
   base,
   vite: {
     plugins: [tailwindcss()],
+    define: {
+      __AGENT_REPOS_VERSION__: JSON.stringify(resolveLatestVersion()),
+    },
   },
   integrations: [
     starlight({

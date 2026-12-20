@@ -7,6 +7,9 @@ on:
       - 'website/**'
       - 'docs/assets/**'
       - '.github/workflows/pages.yml'
+  workflow_run:
+    workflows: ['CI and release']
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -20,6 +23,11 @@ concurrency:
 
 jobs:
   build:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -29,7 +37,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: main
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Resolve latest published release version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name // empty' 2>/dev/null || true)"
+          if [[ -z "$ver" ]]; then
+            ver="$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+          fi
+          echo "Resolved website version: ${ver:-<none>}"
+          echo "PUBLIC_LATEST_VERSION=${ver}" >> "$GITHUB_ENV"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
