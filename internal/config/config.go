@@ -39,6 +39,7 @@ const (
 	keyScanCacheTTL     = "scan.cacheTTL"
 	keyTelemetryEnabled = "telemetry.enabled"
 	keyTelemetryDir     = "telemetry.dir"
+	keyMaxTokens        = "ui.maxTokens"
 	prefAuto            = "auto"
 	// DefaultScanTimeout is the default per-repository Git inspection timeout.
 	DefaultScanTimeout = 15 * time.Second
@@ -57,7 +58,7 @@ var localTemplate []byte
 var Keys = []string{
 	"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt",
 	"sync.fetchOnStart", "sync.mode", "sync.missing", "sync.push", keyScanTimeout, keyScanConcurrency, keyScanCacheTTL, keyConcurrency, keyLogsKeep, keyLogsMaxAge,
-	"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns", "ui.showMissing", "ui.showClean", "ui.progress",
+	"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns", "ui.showMissing", "ui.showClean", "ui.progress", keyMaxTokens,
 	keyTelemetryEnabled, keyTelemetryDir,
 	keyViewBase, keyViewMode, keyViewBranch,
 }
@@ -112,6 +113,17 @@ var Preferences = manifest.Preferences
 
 // ValidatePref checks both shared and trusted-only preferences.
 func ValidatePref(key, value string) error {
+	if key == keyMaxTokens {
+		v := strings.TrimSpace(value)
+		if v == "" {
+			return nil
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return fmt.Errorf("%s: expected non-negative integer (e.g. 2000, or 0 to disable)", key)
+		}
+		return nil
+	}
 	if strings.HasPrefix(key, "view.") || strings.HasPrefix(key, "ui.") || strings.HasPrefix(key, "exec.") {
 		return manifest.ValidateSharedPreference(key, value)
 	}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -93,6 +94,10 @@ func NewCommand() *cobra.Command {
 	var addLazy bool
 	var cloneOpts cloneFlags
 	var catalogWrite string
+	var catalogCompact bool
+	var listSort, catalogSort string
+	var repoLimit int
+	var maxTokensFlag int
 	var execAllowExit []string
 	var searchFilesOnly, searchIgnoreCase bool
 	var topWorkspace, workspaceRootOnly bool
@@ -116,11 +121,12 @@ func NewCommand() *cobra.Command {
 	cli.Flags().Bool("version", false, "print version")
 	cli.Flags().BoolVar(&showAll, "all", false, "include lazy and deferred explicit-scan repositories")
 	cli.Flags().BoolVar(&showFiles, "files", false, "include unstaged and untracked file paths")
-	cli.Flags().StringVar(&sortOrder, "sort", ui.SortPriority, "sort repositories: priority (conflicts/dirty/ahead first) or path")
+	cli.Flags().StringVar(&sortOrder, "sort", ui.SortPriority, "sort repositories: priority (conflicts/dirty/ahead first), path, or recent (latest local activity)")
 	cli.AddCommand(updateCommand())
 	cli.AddCommand(statsCommand())
 	flags := cli.PersistentFlags()
 	flags.Bool("no-telemetry", false, "disable local CLI operation telemetry for this invocation")
+	flags.IntVar(&maxTokensFlag, "max-tokens", -1, "output token budget guardrail (default 2000 in --json/non-TTY; 0 disables)")
 	flags.Bool("plain", false, "disable the interactive menu and automatic checks")
 	flags.String("lang", "", "interface language: auto, zh-CN, en")
 	flags.IntVarP(&concurrency, "concurrency", "j", 0, "override worker concurrency limit (1-32; 0 uses safe tiered defaults)")
@@ -177,7 +183,7 @@ func NewCommand() *cobra.Command {
 	flags.BoolVar(&asJSON, "json", false, "print machine-readable status")
 	flags.BoolVarP(&verbose, "verbose", "v", false, "show upstream and skipped repositories")
 
-	run := func(cmd *cobra.Command, args []string) error {
+	run := func(cmd *cobra.Command, args []string) (retErr error) {
 		l := ui.CommandLanguage(cmd)
 		action := cmd.Name()
 		if action == "config" && configGlobal {
@@ -200,6 +206,45 @@ func NewCommand() *cobra.Command {
 			return runLinksCLI(cmd, root, args, runDryRun, showAll, asJSON)
 		}
 		if action == "logs" {
+			var resolvedCfg *config.Resolved
+			if cfg, rerr := config.Resolve(root, nil); rerr == nil {
+				resolvedCfg = &cfg
+			}
+			realOut := cmd.OutOrStdout()
+			// `logs <run-id> <repo>` explicitly requests one repo's full untruncated log;
+			// only apply budget when listing runs/summaries or when --max-tokens is explicitly set.
+			guardLogs := len(args) < 2 || cmd.Flags().Changed("max-tokens")
+			var budget int
+			if guardLogs {
+				var berr error
+				budget, berr = resolveOutputBudget(cmd, maxTokensFlag, resolvedCfg, asJSON, realOut)
+				if berr != nil {
+					return berr
+				}
+			}
+			if budget > 0 {
+				var logBuf bytes.Buffer
+				cmd.SetOut(&logBuf)
+				defer cmd.SetOut(realOut)
+				err := executeLogsCommand(l, cmd, args, logsCLIConfig{
+					dir:        root,
+					dirSet:     true,
+					asJSON:     asJSON,
+					failedOnly: logsFailed,
+					all:        logsAll,
+					dryRun:     runDryRun,
+					limit:      logsLimit,
+					keep:       logsKeep,
+					keepSet:    cmd.Flags().Changed("keep"),
+					maxAge:     logsMaxAge,
+					maxAgeSet:  cmd.Flags().Changed("max-age"),
+				})
+				if err != nil {
+					_, _ = realOut.Write(logBuf.Bytes())
+					return err
+				}
+				return applyOutputBudget(cmd.Context(), realOut, &logBuf, "logs", asJSON, budget, 0, nil)
+			}
 			return executeLogsCommand(l, cmd, args, logsCLIConfig{
 				dir:        root,
 				dirSet:     true,
@@ -547,14 +592,96 @@ func NewCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		out := cmd.OutOrStdout()
+		if readOnlyCacheTTL > 0 {
+			cached := slices.ContainsFunc(w.Repos, func(r workspace.Repository) bool { return r.ScanCached })
+			telemetry.RecordExtra(cmd.Context(), "cache_hit", cached)
+		}
+		realOut := cmd.OutOrStdout()
+		out := realOut
+		var budgetBuf bytes.Buffer
+		var budgetActive bool
+		var budgetLimit int
+		var budgetTotalItems int
+		var budgetBreakdown map[string]int
+		if isBudgetGuarded(action, runList, stream, catalogWrite) {
+			b, berr := resolveOutputBudget(cmd, maxTokensFlag, resolvedSettings, asJSON, realOut)
+			if berr != nil {
+				return berr
+			}
+			if b > 0 {
+				budgetActive = true
+				budgetLimit = b
+				out = &budgetBuf
+				defer func() {
+					if !budgetActive || budgetBuf.Len() == 0 {
+						return
+					}
+					if retErr != nil && !workspace.IsReportedError(retErr) {
+						_, _ = realOut.Write(budgetBuf.Bytes())
+						return
+					}
+					if err := applyOutputBudget(cmd.Context(), realOut, &budgetBuf, action, asJSON, budgetLimit, budgetTotalItems, budgetBreakdown); err != nil && retErr == nil {
+						retErr = err
+					}
+				}()
+			}
+		}
 		if action == "catalog" {
+			if repoLimit < 0 {
+				return fmt.Errorf("--limit must be >= 0 (got %d)", repoLimit)
+			}
+			normSort, sortErr := ui.ValidateSortWithDefault(catalogSort, ui.SortPath)
+			if sortErr != nil {
+				return sortErr
+			}
 			repos, err := w.SelectAndFilter(ctx, selectors, rf, localLimit)
 			if err != nil {
 				return err
 			}
+			repos = sortReposForCLI(repos, normSort)
+			nonRootCount := 0
+			for _, r := range repos {
+				if r.Path != "." {
+					nonRootCount++
+				}
+			}
+			telemetry.RecordExtra(cmd.Context(), "sort", normSort)
+			telemetry.RecordExtra(cmd.Context(), "item_count", nonRootCount)
+			budgetTotalItems = nonRootCount
+			budgetBreakdown = workspace.TopLevelBreakdown(repos)
+
+			truncated := false
+			shownCount := nonRootCount
+			if catalogWrite == "" && repoLimit > 0 && nonRootCount > repoLimit {
+				limited := make([]workspace.Repository, 0, repoLimit+1)
+				kept := 0
+				for _, r := range repos {
+					if r.Path == "." {
+						limited = append(limited, r)
+						continue
+					}
+					if kept < repoLimit {
+						limited = append(limited, r)
+						kept++
+					}
+				}
+				repos = limited
+				truncated = true
+				shownCount = kept
+				telemetry.RecordExtra(cmd.Context(), "shown_count", shownCount)
+			}
 			doc := ops.BuildCatalog(root, w, repos)
-			return ops.RenderCatalogOutput(l, out, doc, catalogWrite, asJSON)
+			if truncated {
+				doc.Total = nonRootCount
+				doc.Shown = shownCount
+				doc.Truncated = true
+				doc.Hint = fmt.Sprintf("... showing %d of %d repos (use --limit 0, @group, or --tag to see more)", shownCount, nonRootCount)
+			}
+			return ops.RenderCatalogOutputWithOptions(l, out, doc, ops.CatalogRenderOptions{
+				WriteFile: catalogWrite,
+				AsJSON:    asJSON,
+				Compact:   catalogCompact,
+			})
 		}
 		showMissingPref := ""
 		if resolvedSettings != nil {
@@ -659,7 +786,26 @@ func NewCommand() *cobra.Command {
 			})
 		}
 		if action == "list" {
-			telemetry.RecordExtra(cmd.Context(), "item_count", len(repos))
+			if repoLimit < 0 {
+				return fmt.Errorf("--limit must be >= 0 (got %d)", repoLimit)
+			}
+			normSort, sortErr := ui.ValidateSortWithDefault(listSort, ui.SortPath)
+			if sortErr != nil {
+				return sortErr
+			}
+			totalRepos := len(repos)
+			repos = sortReposForCLI(repos, normSort)
+			telemetry.RecordExtra(cmd.Context(), "sort", normSort)
+			telemetry.RecordExtra(cmd.Context(), "item_count", totalRepos)
+			budgetTotalItems = totalRepos
+			budgetBreakdown = workspace.TopLevelBreakdown(repos)
+
+			truncated := false
+			if repoLimit > 0 && len(repos) > repoLimit {
+				repos = repos[:repoLimit]
+				truncated = true
+				telemetry.RecordExtra(cmd.Context(), "shown_count", len(repos))
+			}
 			paths := make([]string, 0, len(repos))
 			for _, r := range repos {
 				if listAbs {
@@ -675,6 +821,9 @@ func NewCommand() *cobra.Command {
 			}
 			for _, p := range paths {
 				fmt.Fprintln(out, p)
+			}
+			if truncated {
+				fmt.Fprintf(cmd.ErrOrStderr(), "... showing %d of %d repos (use --limit 0, @group, or --tag to see more)\n", len(paths), totalRepos)
 			}
 			return nil
 		}
@@ -731,6 +880,9 @@ func NewCommand() *cobra.Command {
 			return nil
 		}
 		if action == "search" {
+			budgetTotalItems = len(repos)
+			budgetBreakdown = workspace.TopLevelBreakdown(repos)
+			telemetry.RecordExtra(cmd.Context(), "item_count", len(repos))
 			if err := workspace.CheckOperationalScanHealth(repos); err != nil {
 				return err
 			}
@@ -863,6 +1015,22 @@ func NewCommand() *cobra.Command {
 		if sortErr != nil {
 			return sortErr
 		}
+		if repoLimit < 0 {
+			return fmt.Errorf("--limit must be >= 0 (got %d)", repoLimit)
+		}
+		totalStatusRepos := len(repos)
+		budgetTotalItems = totalStatusRepos
+		budgetBreakdown = workspace.TopLevelBreakdown(repos)
+		if action == "status" || action == cli.Name() {
+			telemetry.RecordExtra(cmd.Context(), "sort", normSort)
+			telemetry.RecordExtra(cmd.Context(), "item_count", totalStatusRepos)
+		}
+		statusTruncated := false
+		if action == "status" && repoLimit > 0 && len(repos) > repoLimit {
+			repos = sortReposForCLI(repos, normSort)[:repoLimit]
+			statusTruncated = true
+			telemetry.RecordExtra(cmd.Context(), "shown_count", len(repos))
+		}
 		dispOpts := ui.DisplayOptions{
 			Sort:          normSort,
 			Plain:         plainMode,
@@ -960,6 +1128,9 @@ func NewCommand() *cobra.Command {
 		if err := ui.DisplayWithOptions(l, out, repos, action == "tree", verbose, dispOpts); err != nil {
 			return err
 		}
+		if statusTruncated {
+			fmt.Fprintf(out, "... showing %d of %d repos (use --limit 0, @group, or --tag to see more)\n", len(repos), totalStatusRepos)
+		}
 		return wrapReadOnlyScanError(repos, false)
 	}
 	cli.RunE = run
@@ -1014,6 +1185,8 @@ func NewCommand() *cobra.Command {
 		}
 		if item.name == "list" {
 			sub.Flags().BoolVar(&listAbs, "abs", false, "print absolute repository paths")
+			sub.Flags().StringVar(&listSort, "sort", ui.SortPath, "sort repositories: path, recent (latest local activity), or priority")
+			sub.Flags().IntVar(&repoLimit, "limit", 0, "maximum number of repositories to display (0 shows all)")
 		}
 		if item.name == "exec" {
 			sub.Use = "exec [path|@group ...] -- <command> [args...]"
@@ -1099,8 +1272,11 @@ func NewCommand() *cobra.Command {
 			bindCloneFlags(sub, &cloneOpts, &runDryRun)
 		}
 		if item.name == "catalog" {
-			sub.Example = "  agent-repos catalog\n  agent-repos catalog --write README.md\n  agent-repos catalog --tag go --json"
+			sub.Example = "  agent-repos catalog\n  agent-repos catalog --write README.md\n  agent-repos catalog --json --compact\n  agent-repos catalog --sort recent --limit 20 --json\n  agent-repos catalog --tag go --json"
 			sub.Flags().StringVar(&catalogWrite, "write", "", "update or append the generated catalog block in a Markdown file (e.g. README.md)")
+			sub.Flags().BoolVar(&catalogCompact, "compact", false, "emit compact token-efficient JSON output (path, desc, tags, lazy)")
+			sub.Flags().StringVar(&catalogSort, "sort", ui.SortPath, "sort repositories: path, recent (latest local activity), or priority")
+			sub.Flags().IntVar(&repoLimit, "limit", 0, "maximum number of repositories to display (0 shows all; ignored with --write)")
 		}
 		if item.name == "relocate" {
 			sub.Use = "relocate --from <dir> [--from <dir> ...] [--with-worktrees] [--leave-symlink] [--apply]"
@@ -1168,7 +1344,8 @@ func NewCommand() *cobra.Command {
 			sub.Flags().BoolVar(&showFiles, "files", false, "include unstaged and untracked file paths")
 		}
 		if item.name == "status" {
-			sub.Flags().StringVar(&sortOrder, "sort", ui.SortPriority, "sort repositories: priority (conflicts/dirty/ahead first) or path")
+			sub.Flags().StringVar(&sortOrder, "sort", ui.SortPriority, "sort repositories: priority (conflicts/dirty/ahead first), path, or recent (latest local activity)")
+			sub.Flags().IntVar(&repoLimit, "limit", 0, "maximum number of repositories to display (0 shows all)")
 		}
 		if item.name == tuiAction {
 			sub.Flags().String("theme", "", "color theme: auto, light, dark, mono")

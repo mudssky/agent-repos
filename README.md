@@ -106,8 +106,8 @@ existing submodule project, use these commands directly. No manifest is required
 agent-repos                 # print a local, read-only workspace overview
 agent-repos tui             # open the Neovim-style two-pane Control Tower TUI
 agent-repos menu            # open the interactive quick-action menu
-agent-repos status          # table overview (alias: st; supports --all, --missing, --fresh)
-agent-repos list            # print matching repository paths (alias: ls; supports --abs)
+agent-repos status          # table overview (alias: st; supports --all, --missing, --fresh, --sort recent, --limit)
+agent-repos list            # print matching repository paths (alias: ls; supports --abs, --sort recent, --limit)
 agent-repos doctor          # run read-only diagnostics on Git, manifests, ignore rules & config
 agent-repos tree -v         # show upstreams and skipped paths
 agent-repos init            # populate non-lazy checkouts (supports --template, --git-init, --scan, --include-lazy)
@@ -116,7 +116,7 @@ agent-repos add <url> [dir] # clone or adopt a single repository (supports --rem
 agent-repos clone <url>     # quick-clone to reference/<platform>/<owner>/<repo> (--ref) or forks/<repo> (--fork)
 agent-repos relocate --from ../forgejo --json # preview moves to existing manifest paths
 agent-repos mv <src> <dst>  # move or archive a manifest clone and sync agent-repos.yaml & .gitignore (optional --drop)
-agent-repos catalog         # generate a Markdown or JSON repository catalog from manifests (optional --write README.md)
+agent-repos catalog         # generate a Markdown or JSON catalog (supports --compact, --sort recent, --limit, --write README.md)
 agent-repos search <pat>    # search code concurrently across selected repos via ripgrep (alias: grep)
 agent-repos run -l          # list runnable scripts from .agent-repos.yaml, package.json, or pyproject.toml
 agent-repos skill install --global --lang en # install the bundled agent skill (en / zh-CN)

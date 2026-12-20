@@ -48,6 +48,7 @@ var envKeys = map[string]string{
 	"ui.showMissing":    "AGENT_REPOS_UI_SHOW_MISSING",
 	"ui.showClean":      "AGENT_REPOS_UI_SHOW_CLEAN",
 	"ui.progress":       "AGENT_REPOS_UI_PROGRESS",
+	keyMaxTokens:        "AGENT_REPOS_MAX_TOKENS",
 	keyScanTimeout:      EnvScanTimeout,
 	keyScanConcurrency:  EnvScanConcurrency,
 	keyScanCacheTTL:     EnvScanCacheTTL,
@@ -80,6 +81,7 @@ func defaults() map[string]string {
 		keyLogsMaxAge:       "14d",
 		keyTelemetryEnabled: "true",
 		keyTelemetryDir:     "",
+		keyMaxTokens:        "",
 	}
 	for key, choices := range Preferences {
 		values[key] = choices[0]

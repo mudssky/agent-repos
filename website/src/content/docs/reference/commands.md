@@ -11,8 +11,8 @@ Both `agent-repos` and the short binary alias `repos` accept identical commands 
 | --- | --- | --- |
 | `agent-repos tui` | — | Open interactive two-pane Control Tower TUI |
 | `agent-repos menu` | — | Open interactive quick-action menu |
-| `agent-repos status` | `st` | Inspect status across workspace repos (read-only) |
-| `agent-repos list` | `ls` | Print matched repository paths |
+| `agent-repos status` | `st` | Inspect status across workspace repos (`--sort priority\|path\|recent`, `--limit`) |
+| `agent-repos list` | `ls` | Print matched repository paths (`--sort path\|recent\|priority`, `--limit`) |
 | `agent-repos tree` | — | Print hierarchical workspace and submodule tree |
 | `agent-repos root` | — | Print the resolved workspace root directory |
 | `agent-repos plan` | `p` | Compute deterministic safe action plans |
@@ -38,7 +38,7 @@ Both `agent-repos` and the short binary alias `repos` accept identical commands 
 | `agent-repos view` | — | Manage coordinated multi-repo Git worktrees |
 | `agent-repos workspace` | — | Export a VS Code multi-root `.code-workspace` file |
 | `agent-repos config` | — | Read or update local/global configuration preferences |
-| `agent-repos catalog` | — | Generate Markdown / JSON workspace catalog |
+| `agent-repos catalog` | — | Generate Markdown / JSON workspace catalog (`--compact`, `--sort recent`, `--limit`, `--write`) |
 | `agent-repos doctor` | — | Check Git environment, manifest & `.gitignore` health |
 | `agent-repos skill` | — | Install or inspect built-in coding agent skill |
 | `agent-repos update` | — | Upgrade CLI and refresh installed global skill (`--no-sync-skill` to opt out) |

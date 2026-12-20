@@ -272,8 +272,8 @@ repos links rm live/example-config  # 安全解绑并清理验证过的入口，
 | 本地只读工作区概览 | `agent-repos` |
 | 打开 Neovim 风格双栏多仓控制塔 TUI | `agent-repos tui` / `agent-repos tui --all` |
 | 打开交互快捷操作菜单 | `agent-repos menu` |
-| 仅查看本地状态表（别名 `st`，支持 `--all`/`--missing`/`--fresh`） | `agent-repos status` |
-| 输出匹配仓库路径列表（别名 `ls`） | `agent-repos list --since 30d` / `agent-repos list --abs` |
+| 仅查看本地状态表（别名 `st`，支持 `--all`/`--missing`/`--fresh`/`--sort recent`/`--limit`） | `agent-repos status` |
+| 输出匹配仓库路径列表（别名 `ls`，支持 `--sort recent` / `--limit`） | `agent-repos list --sort recent --limit 20` / `agent-repos list --abs` |
 | 只读体检工作区、清单与本机配置 | `agent-repos doctor` / `agent-repos doctor --json` |
 | 生成 Shell 动态补全脚本 | `agent-repos completion bash\|zsh\|fish` |
 | 按需列出未暂存与未跟踪文件 | `agent-repos status --files --json` |
@@ -286,7 +286,7 @@ repos links rm live/example-config  # 安全解绑并清理验证过的入口，
 | 多平台快捷克隆参考仓或个人 Fork（支持 `--register` / `--dry-run`） | `agent-repos clone <url> [--ref\|--fork] [--upstream <url>] [--register]` |
 | 按现有清单迁入外部克隆（默认预演） | `agent-repos relocate --from ../forgejo --json` |
 | 移动或归档受管仓库（同步清单与 `.gitignore`） | `agent-repos mv apps/old archive/old [--drop]` |
-| 从清单自动生成 Markdown/JSON 目录文档 | `agent-repos catalog` / `agent-repos catalog --write README.md` |
+| 从清单自动生成 Markdown/JSON 目录文档（支持 `--compact` / `--sort recent` / `--limit` / `--write`） | `agent-repos catalog --json --compact` / `agent-repos catalog --write README.md` |
 | 预演写命令影响（不改仓库不联网） | `agent-repos pull --dry-run` / `sync --dry-run` / `commit --dry-run` / `push --dry-run` |
 | 仅拉取并快进干净的跟踪分支（不推送） | `agent-repos pull` / `agent-repos pull --behind` |
 | 双向同步干净的同名跟踪分支（先拉后推） | `agent-repos sync` |

@@ -19,6 +19,8 @@ const (
 	SortPriority = "priority"
 	// SortPath keeps the manifest/path alphabetical order.
 	SortPath = "path"
+	// SortRecent orders repositories by most recent local Git activity first.
+	SortRecent = "recent"
 )
 
 const (
@@ -30,16 +32,26 @@ const (
 	priorityLazy    = 5 // uncloned lazy repository
 )
 
-// ValidateSort normalizes and validates a --sort value ("", "priority", or "path").
+// ValidateSort normalizes and validates a --sort value ("", "priority", "path", or "recent").
 func ValidateSort(raw string) (string, error) {
+	return ValidateSortWithDefault(raw, SortPriority)
+}
+
+// ValidateSortWithDefault normalizes and validates a --sort value with a caller-provided default.
+func ValidateSortWithDefault(raw, fallback string) (string, error) {
 	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		v = fallback
+	}
 	switch v {
 	case "", SortPriority:
 		return SortPriority, nil
 	case SortPath:
 		return SortPath, nil
+	case SortRecent:
+		return SortRecent, nil
 	default:
-		return "", fmt.Errorf("--sort: invalid mode %q (expected priority or path)", raw)
+		return "", fmt.Errorf("--sort: invalid mode %q (expected priority, path, or recent)", raw)
 	}
 }
 

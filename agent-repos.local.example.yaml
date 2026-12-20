@@ -37,6 +37,7 @@ syncPrompt:
 #   showMissing: summary # summary (default folded footer), all, hide
 #   showClean: all # all (default with clean divider), summary, hide
 #   progress: stream # stream (default: live events + progress bar), bar (single-line bar), log (line-by-line), off
+#   maxTokens: 2000 # default output token budget for --json/non-TTY (0 disables guardrail)
 # tui:
 #   gitTool: lazygit # external Git TUI launched by 'g' (e.g. lazygit, gitui, or ["lazygit", "-ucd", "..."])
 #   startView: dashboard # dashboard (default) or browser (open two-pane control tower directly)

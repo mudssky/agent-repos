@@ -11,8 +11,8 @@ description: agent-repos（短命令 repos）全部常用子命令、短别名�
 | --- | --- | --- |
 | `agent-repos tui` | — | 启动交互式双栏控制塔 TUI |
 | `agent-repos menu` | — | 打开交互式快捷操作菜单 |
-| `agent-repos status` | `st` | 只读巡检工作区各仓库状态 |
-| `agent-repos list` | `ls` | 输出匹配范围内的仓库路径 |
+| `agent-repos status` | `st` | 只读巡检工作区各仓库状态（支持 `--sort priority\|path\|recent`、`--limit`） |
+| `agent-repos list` | `ls` | 输出匹配范围内的仓库路径（支持 `--sort path\|recent\|priority`、`--limit`） |
 | `agent-repos tree` | — | 以树形层级展示工作区与子仓拓扑 |
 | `agent-repos root` | — | 输出当前解析到的工作区根目录 |
 | `agent-repos plan` | `p` | 生成确定性只读执行计划 |
@@ -38,7 +38,7 @@ description: agent-repos（短命令 repos）全部常用子命令、短别名�
 | `agent-repos view` | — | 管理多仓联动 Git Worktree 视图 |
 | `agent-repos workspace` | — | 导出 VS Code 多根 `.code-workspace` 文件 |
 | `agent-repos config` | — | 查看或设置本机/全局偏好配置 |
-| `agent-repos catalog` | — | 自动生成 Markdown / JSON 仓库目录文档 |
+| `agent-repos catalog` | — | 自动生成 Markdown / JSON 仓库目录文档（支持 `--compact`、`--sort recent`、`--limit`、`--write`） |
 | `agent-repos doctor` | — | 诊断 Git 环境、清单规范与 `.gitignore` 健康度 |
 | `agent-repos skill` | — | 安装或检查内置编程 Agent Skill |
 | `agent-repos update` | — | 升级 CLI 并自动刷新已安装的本机全局 Skill（`--no-sync-skill` 可跳过） |

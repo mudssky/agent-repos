@@ -8,16 +8,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/i18n"
 )
 
-//go:embed skilldata/*
+//go:embed skilldata/SKILL.md skilldata/SKILL.zh-CN.md skilldata/references/*.md skilldata/references-zh-CN/*.md
 var embeddedSkills embed.FS
 
 // SkillName is the canonical directory name for the bundled agent-repos skill.
@@ -33,6 +36,37 @@ func SkillContent(lang i18n.Language) (string, []byte, error) {
 	return "en", data, err
 }
 
+// SkillFiles returns the canonical language ("en" or "zh-CN") and the complete relative file
+// map to install under `<skillsBaseDir>/agent-repos/` (SKILL.md + references/*.md).
+func SkillFiles(lang i18n.Language) (string, map[string][]byte, error) {
+	canon, skillBytes, err := SkillContent(lang)
+	if err != nil {
+		return "", nil, err
+	}
+	files := map[string][]byte{
+		"SKILL.md": skillBytes,
+	}
+	refDir := "skilldata/references"
+	if canon == "zh-CN" {
+		refDir = "skilldata/references-zh-CN"
+	}
+	entries, err := fs.ReadDir(embeddedSkills, refDir)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		data, rerr := embeddedSkills.ReadFile(path.Join(refDir, entry.Name()))
+		if rerr != nil {
+			return "", nil, rerr
+		}
+		files[path.Join("references", entry.Name())] = data
+	}
+	return canon, files, nil
+}
+
 // SkillInstallOptions configures `agent-repos skill install`.
 type SkillInstallOptions struct {
 	Root   string
@@ -45,15 +79,16 @@ type SkillInstallOptions struct {
 
 // SkillInstallReport summarizes the planned or completed `agent-repos skill install`.
 type SkillInstallReport struct {
-	DryRun       bool   `json:"dryRun"`
-	Scope        string `json:"scope"` // global, workspace, custom
-	Lang         string `json:"lang"`
-	SkillFile    string `json:"skillFile"`
-	Status       string `json:"status"` // installed, updated, unchanged
-	ClaudeLink   string `json:"claudeLink,omitempty"`
-	ClaudeLinked bool   `json:"claudeLinked,omitempty"`
-	ClaudeCopied bool   `json:"claudeCopied,omitempty"`
-	ReplacedLink bool   `json:"replacedSymlink,omitempty"`
+	DryRun       bool     `json:"dryRun"`
+	Scope        string   `json:"scope"` // global, workspace, custom
+	Lang         string   `json:"lang"`
+	SkillFile    string   `json:"skillFile"`
+	Files        []string `json:"files,omitempty"`
+	Status       string   `json:"status"` // installed, updated, unchanged
+	ClaudeLink   string   `json:"claudeLink,omitempty"`
+	ClaudeLinked bool     `json:"claudeLinked,omitempty"`
+	ClaudeCopied bool     `json:"claudeCopied,omitempty"`
+	ReplacedLink bool     `json:"replacedSymlink,omitempty"`
 }
 
 // SkillLocationStatus reports installation state for a single skill location.
@@ -82,23 +117,96 @@ func globalSkillsBaseDir() (string, string, error) {
 	return filepath.Join(home, ".agents", "skills"), filepath.Join(home, ".claude", "skills"), nil
 }
 
-func detectInstalledSkillLang(data []byte) (string, bool) {
-	enData, _ := embeddedSkills.ReadFile("skilldata/SKILL.md")
-	zhData, _ := embeddedSkills.ReadFile("skilldata/SKILL.zh-CN.md")
-	norm := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
-	if bytes.Equal(norm, bytes.ReplaceAll(enData, []byte("\r\n"), []byte("\n"))) {
+func normalizeLF(b []byte) []byte {
+	return bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
+}
+
+func skillTreeMatches(skillDir string, expected map[string][]byte) bool {
+	for rel, want := range expected {
+		got, err := os.ReadFile(filepath.Join(skillDir, filepath.FromSlash(rel)))
+		if err != nil {
+			return false
+		}
+		if !bytes.Equal(normalizeLF(got), normalizeLF(want)) {
+			return false
+		}
+	}
+	// Check for stale files inside references/ that are no longer part of the bundle.
+	refDir := filepath.Join(skillDir, "references")
+	entries, err := os.ReadDir(refDir)
+	if err == nil {
+		for _, entry := range entries {
+			rel := path.Join("references", entry.Name())
+			if _, ok := expected[rel]; !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func detectInstalledSkillTree(skillDir string) (string, bool) {
+	_, enFiles, _ := SkillFiles("en")
+	_, zhFiles, _ := SkillFiles("zh-CN")
+	if skillTreeMatches(skillDir, enFiles) {
 		return "en", true
 	}
-	if bytes.Equal(norm, bytes.ReplaceAll(zhData, []byte("\r\n"), []byte("\n"))) {
+	if skillTreeMatches(skillDir, zhFiles) {
 		return "zh-CN", true
+	}
+	// Fall back to identifying language from SKILL.md so outdated trees still report their language.
+	if data, err := os.ReadFile(filepath.Join(skillDir, "SKILL.md")); err == nil {
+		norm := normalizeLF(data)
+		if bytes.Equal(norm, normalizeLF(enFiles["SKILL.md"])) {
+			return "en", false
+		}
+		if bytes.Equal(norm, normalizeLF(zhFiles["SKILL.md"])) {
+			return "zh-CN", false
+		}
 	}
 	return "custom", false
 }
 
-// RunSkillInstall writes the bundled SKILL.md in the requested language into the workspace,
-// user-global (~/.agents/skills/agent-repos/SKILL.md), or custom skills directory.
+func writeSkillTree(skillDir string, files map[string][]byte) error {
+	if err := os.MkdirAll(skillDir, 0o750); err != nil {
+		return err
+	}
+	relPaths := sortedKeys(files)
+	for _, rel := range relPaths {
+		dst := filepath.Join(skillDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
+			return err
+		}
+		if err := gitx.AtomicWriteFile(dst, files[rel], 0o644); err != nil {
+			return err
+		}
+	}
+	// Clean up stale files in references/ left over from earlier versions.
+	refDir := filepath.Join(skillDir, "references")
+	if entries, err := os.ReadDir(refDir); err == nil {
+		for _, entry := range entries {
+			rel := path.Join("references", entry.Name())
+			if _, ok := files[rel]; !ok {
+				_ = os.RemoveAll(filepath.Join(refDir, entry.Name()))
+			}
+		}
+	}
+	return nil
+}
+
+func sortedKeys(m map[string][]byte) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// RunSkillInstall writes the bundled SKILL.md and references/*.md in the requested language
+// into the workspace, user-global (~/.agents/skills/agent-repos/), or custom skills directory.
 func RunSkillInstall(opts SkillInstallOptions) (SkillInstallReport, error) {
-	canonLang, content, err := SkillContent(opts.Lang)
+	canonLang, files, err := SkillFiles(opts.Lang)
 	if err != nil {
 		return SkillInstallReport{}, err
 	}
@@ -134,6 +242,7 @@ func RunSkillInstall(opts SkillInstallOptions) (SkillInstallReport, error) {
 		Scope:     scope,
 		Lang:      canonLang,
 		SkillFile: skillFile,
+		Files:     sortedKeys(files),
 	}
 
 	// Guard against writing through an existing symlinked skill directory unless --force is passed,
@@ -148,23 +257,25 @@ func RunSkillInstall(opts SkillInstallOptions) (SkillInstallReport, error) {
 		rep.ReplacedLink = true
 	}
 
-	existing, rerr := os.ReadFile(skillFile)
+	_, statErr := os.Stat(skillFile)
 	switch {
-	case rerr == nil && !replacedSymlink:
-		if bytes.Equal(bytes.ReplaceAll(existing, []byte("\r\n"), []byte("\n")), bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n"))) {
+	case statErr == nil && !replacedSymlink:
+		if skillTreeMatches(skillDir, files) {
 			rep.Status = "unchanged"
 		} else {
 			rep.Status = "updated"
 		}
-	case rerr == nil && replacedSymlink:
+	case statErr == nil && replacedSymlink:
 		rep.Status = "updated"
 	default:
 		rep.Status = "installed"
 	}
 
-	// For global installs, keep ~/.claude/skills/agent-repos symlinked if ~/.claude/skills exists.
+	// For global installs, keep ~/.claude/skills/agent-repos symlinked (or synced if copied)
+	// when ~/.claude/skills exists.
 	var linkPath, linkTarget string
 	shouldLinkClaude := false
+	shouldSyncCopiedClaude := false
 	if scope == "global" && claudeSkillsDir != "" {
 		if cInfo, cerr := os.Stat(claudeSkillsDir); cerr == nil && cInfo.IsDir() {
 			linkPath = filepath.Join(claudeSkillsDir, SkillName)
@@ -175,10 +286,18 @@ func RunSkillInstall(opts SkillInstallOptions) (SkillInstallReport, error) {
 				if cur, _ := os.Readlink(linkPath); cur != linkTarget {
 					shouldLinkClaude = true
 				}
+			} else if lerr == nil && lInfo.IsDir() {
+				// Independent copied directory (e.g. Windows fallback): keep full tree synced.
+				if !skillTreeMatches(linkPath, files) {
+					shouldSyncCopiedClaude = true
+				}
 			}
 			if shouldLinkClaude {
 				rep.ClaudeLink = linkPath
 				rep.ClaudeLinked = true
+			} else if shouldSyncCopiedClaude {
+				rep.ClaudeLink = linkPath
+				rep.ClaudeCopied = true
 			}
 		}
 	}
@@ -193,25 +312,23 @@ func RunSkillInstall(opts SkillInstallOptions) (SkillInstallReport, error) {
 		}
 	}
 	if rep.Status != "unchanged" {
-		if err := os.MkdirAll(skillDir, 0o750); err != nil {
-			return SkillInstallReport{}, err
-		}
-		if err := gitx.AtomicWriteFile(skillFile, content, 0o644); err != nil {
+		if err := writeSkillTree(skillDir, files); err != nil {
 			return SkillInstallReport{}, err
 		}
 	}
 	if shouldLinkClaude {
 		_ = os.Remove(linkPath)
 		if err := os.Symlink(linkTarget, linkPath); err != nil {
-			// Fall back to copying SKILL.md on platforms where symlink creation requires elevated privileges (e.g. Windows).
-			if mkErr := os.MkdirAll(linkPath, 0o750); mkErr != nil {
-				return SkillInstallReport{}, fmt.Errorf("create Claude Code skill dir %s (symlink failed: %w): %w", linkPath, err, mkErr)
-			}
-			if cpErr := gitx.AtomicWriteFile(filepath.Join(linkPath, "SKILL.md"), content, 0o644); cpErr != nil {
-				return SkillInstallReport{}, fmt.Errorf("copy Claude Code skill %s: %w", linkPath, cpErr)
+			// Fall back to copying the full skill tree on platforms where symlink creation requires elevated privileges (e.g. Windows).
+			if cpErr := writeSkillTree(linkPath, files); cpErr != nil {
+				return SkillInstallReport{}, fmt.Errorf("copy Claude Code skill %s (symlink failed: %w): %w", linkPath, err, cpErr)
 			}
 			rep.ClaudeLinked = false
 			rep.ClaudeCopied = true
+		}
+	} else if shouldSyncCopiedClaude {
+		if cpErr := writeSkillTree(linkPath, files); cpErr != nil {
+			return SkillInstallReport{}, fmt.Errorf("sync copied Claude Code skill %s: %w", linkPath, cpErr)
 		}
 	}
 	return rep, nil
@@ -238,9 +355,9 @@ func RunSkillStatus(root string, defaultLang i18n.Language) SkillStatusReport {
 				loc.Symlink = target
 			}
 		}
-		if data, err := os.ReadFile(skillFile); err == nil {
+		if _, err := os.Stat(skillFile); err == nil {
 			loc.Installed = true
-			loc.Lang, loc.UpToDate = detectInstalledSkillLang(data)
+			loc.Lang, loc.UpToDate = detectInstalledSkillTree(skillDir)
 		}
 		if claudeSkillsDir != "" {
 			cp := filepath.Join(claudeSkillsDir, SkillName)

@@ -241,7 +241,19 @@ func SummarizeWithOptions(l i18n.Language, w *workspace.Workspace, filenames, up
 		}
 		lines = append(lines, SummaryRow{Name: name, Branch: r.Branch, State: strings.Join(state, " · "), Repo: r})
 	}
-	if sortMode != SortPath {
+	if sortMode == SortRecent {
+		slices.SortStableFunc(lines, func(a, b SummaryRow) int {
+			ta := workspace.RepoRecentActivity(a.Repo)
+			tb := workspace.RepoRecentActivity(b.Repo)
+			if !ta.Equal(tb) {
+				if ta.After(tb) {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.Name, b.Name)
+		})
+	} else if sortMode != SortPath {
 		SortSummaryRows(lines)
 	}
 	source := l.T("menu.source.local")
@@ -876,8 +888,10 @@ func DisplayWithOptions(l i18n.Language, out io.Writer, repos []workspace.Reposi
 		return nil
 	}
 	if len(visible) > 0 {
-		priorityMode := !tree && opts.Sort != SortPath
-		if priorityMode {
+		priorityMode := !tree && opts.Sort != SortPath && opts.Sort != SortRecent
+		if opts.Sort == SortRecent && !tree {
+			visible = workspace.SortReposByRecent(visible)
+		} else if priorityMode {
 			visible = SortReposByPriority(visible)
 		}
 		cols := ResolveColumns(opts.Columns, visible)

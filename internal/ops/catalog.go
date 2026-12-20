@@ -46,12 +46,41 @@ type CatalogSection struct {
 
 // CatalogDocument is the structured workspace catalog emitted by `agent-repos catalog`.
 type CatalogDocument struct {
-	Root     string           `json:"root"`
-	Name     string           `json:"name"`
-	Desc     string           `json:"desc,omitempty"`
-	Total    int              `json:"total"`
-	Groups   []string         `json:"groups,omitempty"`
-	Sections []CatalogSection `json:"sections"`
+	Root      string           `json:"root"`
+	Name      string           `json:"name"`
+	Desc      string           `json:"desc,omitempty"`
+	Total     int              `json:"total"`
+	Shown     int              `json:"shown,omitempty"`
+	Truncated bool             `json:"truncated,omitempty"`
+	Hint      string           `json:"hint,omitempty"`
+	Groups    []string         `json:"groups,omitempty"`
+	Sections  []CatalogSection `json:"sections"`
+}
+
+// CompactCatalogEntry is the token-efficient per-repo entry emitted by `catalog --json --compact`.
+type CompactCatalogEntry struct {
+	Path string   `json:"path"`
+	Desc string   `json:"desc,omitempty"`
+	Tags []string `json:"tags,omitempty"`
+	Lazy bool     `json:"lazy,omitempty"`
+}
+
+// CompactCatalogDocument is the compact JSON projection of CatalogDocument for AI agents.
+type CompactCatalogDocument struct {
+	Name      string                `json:"name"`
+	Total     int                   `json:"total"`
+	Shown     int                   `json:"shown,omitempty"`
+	Truncated bool                  `json:"truncated,omitempty"`
+	Hint      string                `json:"hint,omitempty"`
+	Groups    []string              `json:"groups,omitempty"`
+	Repos     []CompactCatalogEntry `json:"repos"`
+}
+
+// CatalogRenderOptions controls how `agent-repos catalog` serializes output.
+type CatalogRenderOptions struct {
+	WriteFile string
+	AsJSON    bool
+	Compact   bool
 }
 
 // CatalogWriteResult summarizes updating a Markdown file with a generated catalog block.
@@ -302,18 +331,59 @@ func WriteCatalogFile(filePath, markdown string) (CatalogWriteResult, error) {
 	return CatalogWriteResult{File: filePath, Updated: true}, nil
 }
 
+// BuildCompactCatalog converts a full CatalogDocument into a token-efficient compact JSON payload.
+func BuildCompactCatalog(doc CatalogDocument) CompactCatalogDocument {
+	entries := make([]CompactCatalogEntry, 0, doc.Total)
+	for _, sec := range doc.Sections {
+		for _, e := range sec.Entries {
+			entries = append(entries, CompactCatalogEntry{
+				Path: e.Path,
+				Desc: e.Desc,
+				Tags: e.Tags,
+				Lazy: e.Lazy,
+			})
+		}
+	}
+	return CompactCatalogDocument{
+		Name:      doc.Name,
+		Total:     doc.Total,
+		Shown:     doc.Shown,
+		Truncated: doc.Truncated,
+		Hint:      doc.Hint,
+		Groups:    doc.Groups,
+		Repos:     entries,
+	}
+}
+
 // RenderCatalogOutput writes catalog results to out in Markdown or JSON form,
 // optionally updating a target Markdown file when writeFile is non-empty.
 func RenderCatalogOutput(l i18n.Language, out io.Writer, doc CatalogDocument, writeFile string, asJSON bool) error {
+	return RenderCatalogOutputWithOptions(l, out, doc, CatalogRenderOptions{
+		WriteFile: writeFile,
+		AsJSON:    asJSON,
+	})
+}
+
+// RenderCatalogOutputWithOptions writes catalog results with optional compact JSON projection.
+func RenderCatalogOutputWithOptions(l i18n.Language, out io.Writer, doc CatalogDocument, opts CatalogRenderOptions) error {
 	md := RenderCatalogMarkdown(l, doc)
-	if writeFile != "" {
-		res, err := WriteCatalogFile(writeFile, md)
+	if doc.Truncated && doc.Hint != "" && opts.WriteFile == "" {
+		md += "\n" + doc.Hint + "\n"
+	}
+	if opts.WriteFile != "" {
+		res, err := WriteCatalogFile(opts.WriteFile, md)
 		if err != nil {
 			return err
 		}
-		if asJSON {
+		if opts.AsJSON {
 			enc := json.NewEncoder(out)
 			enc.SetIndent("", "  ")
+			if opts.Compact {
+				return enc.Encode(map[string]any{
+					"write":   res,
+					"catalog": BuildCompactCatalog(doc),
+				})
+			}
 			return enc.Encode(map[string]any{
 				"write":   res,
 				"catalog": doc,
@@ -326,9 +396,12 @@ func RenderCatalogOutput(l i18n.Language, out io.Writer, doc CatalogDocument, wr
 		}
 		return nil
 	}
-	if asJSON {
+	if opts.AsJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
+		if opts.Compact {
+			return enc.Encode(BuildCompactCatalog(doc))
+		}
 		return enc.Encode(doc)
 	}
 	_, err := io.WriteString(out, md)
