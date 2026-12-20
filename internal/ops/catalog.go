@@ -371,39 +371,43 @@ func RenderCatalogOutputWithOptions(l i18n.Language, out io.Writer, doc CatalogD
 		md += "\n" + doc.Hint + "\n"
 	}
 	if opts.WriteFile != "" {
-		res, err := WriteCatalogFile(opts.WriteFile, md)
-		if err != nil {
-			return err
-		}
-		if opts.AsJSON {
-			enc := json.NewEncoder(out)
-			enc.SetIndent("", "  ")
-			if opts.Compact {
-				return enc.Encode(map[string]any{
-					"write":   res,
-					"catalog": BuildCompactCatalog(doc),
-				})
-			}
-			return enc.Encode(map[string]any{
-				"write":   res,
-				"catalog": doc,
-			})
-		}
-		if res.Updated {
-			fmt.Fprintf(out, l.T("catalog.written"), res.File, doc.Total)
-		} else {
-			fmt.Fprintf(out, l.T("catalog.unchanged"), res.File)
-		}
-		return nil
+		return renderCatalogWriteFile(l, out, doc, md, opts)
 	}
 	if opts.AsJSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		if opts.Compact {
-			return enc.Encode(BuildCompactCatalog(doc))
-		}
-		return enc.Encode(doc)
+		return encodeCatalogJSON(out, catalogPayload(doc, opts.Compact))
 	}
 	_, err := io.WriteString(out, md)
 	return err
+}
+
+func catalogPayload(doc CatalogDocument, compact bool) any {
+	if compact {
+		return BuildCompactCatalog(doc)
+	}
+	return doc
+}
+
+func encodeCatalogJSON(out io.Writer, v any) error {
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func renderCatalogWriteFile(l i18n.Language, out io.Writer, doc CatalogDocument, md string, opts CatalogRenderOptions) error {
+	res, err := WriteCatalogFile(opts.WriteFile, md)
+	if err != nil {
+		return err
+	}
+	if opts.AsJSON {
+		return encodeCatalogJSON(out, map[string]any{
+			"write":   res,
+			"catalog": catalogPayload(doc, opts.Compact),
+		})
+	}
+	if res.Updated {
+		fmt.Fprintf(out, l.T("catalog.written"), res.File, doc.Total)
+	} else {
+		fmt.Fprintf(out, l.T("catalog.unchanged"), res.File)
+	}
+	return nil
 }

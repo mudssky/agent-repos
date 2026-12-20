@@ -15,9 +15,85 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mudssky/agent-repos/internal/config"
+	"github.com/mudssky/agent-repos/internal/i18n"
+	"github.com/mudssky/agent-repos/internal/ops"
 	"github.com/mudssky/agent-repos/internal/ui"
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
+
+func runCatalogCLI(
+	ctx context.Context,
+	l i18n.Language,
+	out io.Writer,
+	root string,
+	w *workspace.Workspace,
+	selectors []string,
+	rf workspace.Filter,
+	localLimit int,
+	catalogSort string,
+	repoLimit int,
+	catalogWrite string,
+	asJSON, catalogCompact bool,
+) (int, map[string]int, error) {
+	if repoLimit < 0 {
+		return 0, nil, fmt.Errorf("--limit must be >= 0 (got %d)", repoLimit)
+	}
+	normSort, sortErr := ui.ValidateSortWithDefault(catalogSort, ui.SortPath)
+	if sortErr != nil {
+		return 0, nil, sortErr
+	}
+	repos, err := w.SelectAndFilter(ctx, selectors, rf, localLimit)
+	if err != nil {
+		return 0, nil, err
+	}
+	repos = sortReposForCLI(repos, normSort)
+	nonRootCount := 0
+	for _, r := range repos {
+		if r.Path != "." {
+			nonRootCount++
+		}
+	}
+	telemetry.RecordExtra(ctx, "sort", normSort)
+	telemetry.RecordExtra(ctx, "item_count", nonRootCount)
+	breakdown := workspace.TopLevelBreakdown(repos)
+
+	truncated := false
+	shownCount := nonRootCount
+	if catalogWrite == "" && repoLimit > 0 && nonRootCount > repoLimit {
+		repos, shownCount = sliceNonRootRepos(repos, repoLimit)
+		truncated = true
+		telemetry.RecordExtra(ctx, "shown_count", shownCount)
+	}
+	doc := ops.BuildCatalog(root, w, repos)
+	if truncated {
+		doc.Total = nonRootCount
+		doc.Shown = shownCount
+		doc.Truncated = true
+		doc.Hint = fmt.Sprintf("... showing %d of %d repos (use --limit 0, @group, or --tag to see more)", shownCount, nonRootCount)
+	}
+	err = ops.RenderCatalogOutputWithOptions(l, out, doc, ops.CatalogRenderOptions{
+		WriteFile: catalogWrite,
+		AsJSON:    asJSON,
+		Compact:   catalogCompact,
+	})
+	return nonRootCount, breakdown, err
+}
+
+func sliceNonRootRepos(repos []workspace.Repository, limit int) ([]workspace.Repository, int) {
+	limited := make([]workspace.Repository, 0, limit+1)
+	kept := 0
+	for _, r := range repos {
+		if r.Path == "." {
+			limited = append(limited, r)
+			continue
+		}
+		if kept < limit {
+			limited = append(limited, r)
+			kept++
+		}
+	}
+	return limited, kept
+}
 
 func sortReposForCLI(repos []workspace.Repository, sortMode string) []workspace.Repository {
 	switch sortMode {
@@ -54,13 +130,35 @@ func isBudgetGuarded(action string, runList, stream bool, catalogWrite string) b
 		return false
 	}
 	switch action {
-	case "catalog", "list", "status", "plan", "search", "logs", "tree", "agent-repos":
+	case catalogAction, viewList, statusAction, planAction, searchAction, logsAction, treeAction, appName:
 		return true
-	case "run":
+	case hooksActionRun:
 		return runList
 	default:
 		return false
 	}
+}
+
+func startOutputBudget(cmd *cobra.Command, action string, runList, stream bool, catalogWrite string, maxTokensFlag int, resolved *config.Resolved, asJSON bool, realOut io.Writer) (*bytes.Buffer, int, error) {
+	if !isBudgetGuarded(action, runList, stream, catalogWrite) {
+		return nil, 0, nil
+	}
+	budget, err := resolveOutputBudget(cmd, maxTokensFlag, resolved, asJSON, realOut)
+	if err != nil || budget <= 0 {
+		return nil, 0, err
+	}
+	return &bytes.Buffer{}, budget, nil
+}
+
+func flushOutputBudget(ctx context.Context, realOut io.Writer, buf *bytes.Buffer, action string, asJSON bool, budget, totalItems int, breakdown map[string]int, runErr error) error {
+	if buf == nil || buf.Len() == 0 {
+		return nil
+	}
+	if runErr != nil && !workspace.IsReportedError(runErr) {
+		_, _ = realOut.Write(buf.Bytes())
+		return nil
+	}
+	return applyOutputBudget(ctx, realOut, buf, action, asJSON, budget, totalItems, breakdown)
 }
 
 func isOutputTTY(w io.Writer) bool {
@@ -112,45 +210,45 @@ func resolveOutputBudget(cmd *cobra.Command, maxTokensFlag int, resolved *config
 
 func budgetHintsForCommand(action string) []string {
 	switch action {
-	case "catalog":
+	case catalogAction:
 		return []string{
 			"agent-repos catalog --json --compact",
 			"agent-repos catalog @apps --json",
 			"agent-repos list --sort recent --limit 20",
 			"agent-repos catalog --json --max-tokens 0",
 		}
-	case "status", "agent-repos":
+	case statusAction, appName:
 		return []string{
 			"agent-repos status --dirty --json",
 			"agent-repos status --sort recent --limit 20 --json",
 			"agent-repos status @apps --json",
 			"agent-repos status --json --max-tokens 0",
 		}
-	case "plan":
+	case planAction:
 		return []string{
 			"agent-repos plan --dirty --json",
 			"agent-repos plan @apps --json",
 			"agent-repos plan --json --max-tokens 0",
 		}
-	case "search":
+	case searchAction:
 		return []string{
 			"agent-repos search -l <pattern>",
 			"agent-repos search @apps -- <pattern>",
 			"agent-repos search --max-tokens 0 -- <pattern>",
 		}
-	case "list":
+	case viewList:
 		return []string{
 			"agent-repos list --sort recent --limit 20",
 			"agent-repos list @apps",
 			"agent-repos list --max-tokens 0",
 		}
-	case "logs":
+	case logsAction:
 		return []string{
 			"agent-repos logs --failed",
 			"agent-repos logs --limit 10",
 			"agent-repos logs --max-tokens 0",
 		}
-	case "run":
+	case hooksActionRun:
 		return []string{
 			"agent-repos run -l @apps --json",
 			"agent-repos run -l --tag <tag> --json",

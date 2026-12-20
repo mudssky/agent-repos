@@ -34,19 +34,33 @@ func RepoRecentActivity(r Repository) time.Time {
 	}
 	// Linked worktrees may record reflogs under commondir if local logs/HEAD is absent.
 	if latest.IsZero() {
-		if raw, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
-			common := strings.TrimSpace(string(raw))
-			if common != "" {
-				if !filepath.IsAbs(common) {
-					common = filepath.Join(gitDir, common)
-				}
-				if info, err := os.Stat(filepath.Join(common, "logs", "HEAD")); err == nil {
-					latest = info.ModTime()
-				}
-			}
-		}
+		latest = commondirHeadLogMtime(gitDir)
 	}
 	return latest
+}
+
+func commondirHeadLogMtime(gitDir string) time.Time {
+	raw, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	if err != nil {
+		return time.Time{}
+	}
+	common := strings.TrimSpace(string(raw))
+	if common == "" {
+		return time.Time{}
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(gitDir, common)
+	}
+	root, err := os.OpenRoot(filepath.Clean(common))
+	if err != nil {
+		return time.Time{}
+	}
+	defer root.Close()
+	info, err := root.Stat("logs/HEAD")
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
 }
 
 func resolveDotGitDir(repoDir string) string {

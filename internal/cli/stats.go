@@ -24,7 +24,7 @@ func floatPtr(v float64) *float64 { return &v }
 func agentReposDashboardManifest() telemetry.DashboardManifest {
 	return telemetry.DashboardManifest{
 		Schema:      telemetry.SchemaVersion,
-		App:         "agent-repos",
+		App:         appName,
 		Title:       "agent-repos Workspace Telemetry",
 		Description: "Token budget guardrails, scan cache efficiency, item volume, and sort strategies.",
 		Cards: []telemetry.MetricCardSpec{
@@ -126,7 +126,7 @@ func statsCommand() *cobra.Command {
 
 func resolveAgentReposTelemetryDir() (string, error) {
 	dir, _, err := telemetry.ResolveAppDir(telemetry.DirOptions{
-		App:       "agent-repos",
+		App:       appName,
 		ConfigDir: config.GlobalTelemetryDir(),
 	})
 	return dir, err
@@ -144,7 +144,7 @@ func resolveStatsDirs(allApps bool) (string, []telemetry.AppSource, []string, er
 		}
 		sources, err := telemetry.DiscoverSources(telemetry.DiscoverOptions{
 			StateRoot: root,
-			ExtraDirs: []string{"agent-repos=" + appDir},
+			ExtraDirs: []string{appName + "=" + appDir},
 		})
 		if err != nil {
 			return root, nil, nil, err
@@ -156,7 +156,7 @@ func resolveStatsDirs(allApps bool) (string, []telemetry.AppSource, []string, er
 		return root, sources, dirs, nil
 	}
 	sources := []telemetry.AppSource{{
-		App:    "agent-repos",
+		App:    appName,
 		Dir:    appDir,
 		Origin: telemetry.OriginDefault,
 		Exists: true,
@@ -173,7 +173,7 @@ func runStatsReport(cmd *cobra.Command, days int, harness, model string, allApps
 	if days > 0 {
 		since = time.Now().UTC().AddDate(0, 0, -days)
 	}
-	appFilter := "agent-repos"
+	appFilter := appName
 	if allApps {
 		appFilter = ""
 	}
@@ -192,7 +192,7 @@ func runStatsReport(cmd *cobra.Command, days int, harness, model string, allApps
 		AppFilter: appFilter,
 		PluginDir: pluginDir,
 		Manifests: map[string]telemetry.DashboardManifest{
-			"agent-repos": agentReposDashboardManifest(),
+			appName: agentReposDashboardManifest(),
 		},
 	})
 	summary := telemetry.Summarize(events, nil)
@@ -264,7 +264,7 @@ func runStatsWeb(cmd *cobra.Command, addr string, allApps bool) error {
 
 	opts := webui.Options{
 		Manifests: map[string]telemetry.DashboardManifest{
-			"agent-repos": agentReposDashboardManifest(),
+			appName: agentReposDashboardManifest(),
 		},
 	}
 	if allApps {
@@ -273,15 +273,16 @@ func runStatsWeb(cmd *cobra.Command, addr string, allApps bool) error {
 			return err
 		}
 		opts.StateRoot = root
-		opts.ExtraDirs = []string{"agent-repos=" + appDir}
+		opts.ExtraDirs = []string{appName + "=" + appDir}
 	} else {
 		opts.StateRoot = appDir
 		opts.ConfigPath = filepath.Join(appDir, ".no-viewer-config")
 		opts.RegistryPath = filepath.Join(appDir, ".no-registry")
-		opts.ExtraDirs = []string{"agent-repos=" + appDir}
+		opts.ExtraDirs = []string{appName + "=" + appDir}
 	}
 
-	ln, err := net.Listen("tcp", addr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(cmd.Context(), "tcp", addr)
 	if err != nil {
 		return err
 	}

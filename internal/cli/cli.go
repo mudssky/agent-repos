@@ -31,11 +31,16 @@ import (
 )
 
 const (
-	pullAction   = "pull"
-	syncAction   = "sync"
-	commitAction = "commit"
-	pushAction   = "push"
-	autoAction   = "auto"
+	appName       = "agent-repos"
+	catalogAction = "catalog"
+	logsAction    = "logs"
+	planAction    = "plan"
+	statusAction  = "status"
+	pullAction    = "pull"
+	syncAction    = "sync"
+	commitAction  = "commit"
+	pushAction    = "push"
+	autoAction    = "auto"
 )
 
 // Execute initializes version info and runs the root Cobra CLI, returning an exit code.
@@ -45,11 +50,11 @@ func Execute(version string) int {
 	defer stop()
 	cli := NewCommand()
 	err := cobrax.ExecuteContext(ctx, cli, cobrax.Options{
-		App:           "agent-repos",
+		App:           appName,
 		AppVersion:    ops.Version,
 		ConfigDir:     config.GlobalTelemetryDir(),
 		ConfigEnabled: config.GlobalTelemetryEnabled(),
-		TUICmds:       []string{"tui", "menu"},
+		TUICmds:       []string{tuiAction, menuAction},
 		ErrorExitCode: func(err error) int {
 			var child *viewExitError
 			if errors.As(err, &child) && child.ExitCode() > 0 {
@@ -117,7 +122,7 @@ func NewCommand() *cobra.Command {
 	var rf workspace.Filter
 	var verbose, asJSON, locked, initMissing, behindOnly, skipBlocked, strictSync, syncNoPush, fetch, noFetch, showFiles, freshScan bool
 
-	cli := &cobra.Command{Use: "agent-repos", Version: ops.Version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
+	cli := &cobra.Command{Use: appName, Version: ops.Version, Short: "Inspect and safely deliver changes across a multi-repo Git workspace", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs}
 	cli.Flags().Bool("version", false, "print version")
 	cli.Flags().BoolVar(&showAll, "all", false, "include lazy and deferred explicit-scan repositories")
 	cli.Flags().BoolVar(&showFiles, "files", false, "include unstaged and untracked file paths")
@@ -598,90 +603,25 @@ func NewCommand() *cobra.Command {
 		}
 		realOut := cmd.OutOrStdout()
 		out := realOut
-		var budgetBuf bytes.Buffer
-		var budgetActive bool
-		var budgetLimit int
 		var budgetTotalItems int
 		var budgetBreakdown map[string]int
-		if isBudgetGuarded(action, runList, stream, catalogWrite) {
-			b, berr := resolveOutputBudget(cmd, maxTokensFlag, resolvedSettings, asJSON, realOut)
-			if berr != nil {
-				return berr
-			}
-			if b > 0 {
-				budgetActive = true
-				budgetLimit = b
-				out = &budgetBuf
-				defer func() {
-					if !budgetActive || budgetBuf.Len() == 0 {
-						return
-					}
-					if retErr != nil && !workspace.IsReportedError(retErr) {
-						_, _ = realOut.Write(budgetBuf.Bytes())
-						return
-					}
-					if err := applyOutputBudget(cmd.Context(), realOut, &budgetBuf, action, asJSON, budgetLimit, budgetTotalItems, budgetBreakdown); err != nil && retErr == nil {
-						retErr = err
-					}
-				}()
-			}
+		budgetBuf, budgetLimit, err := startOutputBudget(cmd, action, runList, stream, catalogWrite, maxTokensFlag, resolvedSettings, asJSON, realOut)
+		if err != nil {
+			return err
 		}
-		if action == "catalog" {
-			if repoLimit < 0 {
-				return fmt.Errorf("--limit must be >= 0 (got %d)", repoLimit)
-			}
-			normSort, sortErr := ui.ValidateSortWithDefault(catalogSort, ui.SortPath)
-			if sortErr != nil {
-				return sortErr
-			}
-			repos, err := w.SelectAndFilter(ctx, selectors, rf, localLimit)
-			if err != nil {
-				return err
-			}
-			repos = sortReposForCLI(repos, normSort)
-			nonRootCount := 0
-			for _, r := range repos {
-				if r.Path != "." {
-					nonRootCount++
+		if budgetBuf != nil {
+			out = budgetBuf
+			defer func() {
+				if err := flushOutputBudget(cmd.Context(), realOut, budgetBuf, action, asJSON, budgetLimit, budgetTotalItems, budgetBreakdown, retErr); err != nil && retErr == nil {
+					retErr = err
 				}
-			}
-			telemetry.RecordExtra(cmd.Context(), "sort", normSort)
-			telemetry.RecordExtra(cmd.Context(), "item_count", nonRootCount)
-			budgetTotalItems = nonRootCount
-			budgetBreakdown = workspace.TopLevelBreakdown(repos)
-
-			truncated := false
-			shownCount := nonRootCount
-			if catalogWrite == "" && repoLimit > 0 && nonRootCount > repoLimit {
-				limited := make([]workspace.Repository, 0, repoLimit+1)
-				kept := 0
-				for _, r := range repos {
-					if r.Path == "." {
-						limited = append(limited, r)
-						continue
-					}
-					if kept < repoLimit {
-						limited = append(limited, r)
-						kept++
-					}
-				}
-				repos = limited
-				truncated = true
-				shownCount = kept
-				telemetry.RecordExtra(cmd.Context(), "shown_count", shownCount)
-			}
-			doc := ops.BuildCatalog(root, w, repos)
-			if truncated {
-				doc.Total = nonRootCount
-				doc.Shown = shownCount
-				doc.Truncated = true
-				doc.Hint = fmt.Sprintf("... showing %d of %d repos (use --limit 0, @group, or --tag to see more)", shownCount, nonRootCount)
-			}
-			return ops.RenderCatalogOutputWithOptions(l, out, doc, ops.CatalogRenderOptions{
-				WriteFile: catalogWrite,
-				AsJSON:    asJSON,
-				Compact:   catalogCompact,
-			})
+			}()
+		}
+		if action == catalogAction {
+			total, bd, cerr := runCatalogCLI(ctx, l, out, root, w, selectors, rf, localLimit, catalogSort, repoLimit, catalogWrite, asJSON, catalogCompact)
+			budgetTotalItems = total
+			budgetBreakdown = bd
+			return cerr
 		}
 		showMissingPref := ""
 		if resolvedSettings != nil {
@@ -1271,7 +1211,7 @@ func NewCommand() *cobra.Command {
 		if item.name == "clone" {
 			bindCloneFlags(sub, &cloneOpts, &runDryRun)
 		}
-		if item.name == "catalog" {
+		if item.name == catalogAction {
 			sub.Example = "  agent-repos catalog\n  agent-repos catalog --write README.md\n  agent-repos catalog --json --compact\n  agent-repos catalog --sort recent --limit 20 --json\n  agent-repos catalog --tag go --json"
 			sub.Flags().StringVar(&catalogWrite, "write", "", "update or append the generated catalog block in a Markdown file (e.g. README.md)")
 			sub.Flags().BoolVar(&catalogCompact, "compact", false, "emit compact token-efficient JSON output (path, desc, tags, lazy)")
