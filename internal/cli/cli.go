@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -210,47 +209,8 @@ func NewCommand() *cobra.Command {
 		if action == linksAction {
 			return runLinksCLI(cmd, root, args, runDryRun, showAll, asJSON)
 		}
-		if action == "logs" {
-			var resolvedCfg *config.Resolved
-			if cfg, rerr := config.Resolve(root, nil); rerr == nil {
-				resolvedCfg = &cfg
-			}
-			realOut := cmd.OutOrStdout()
-			// `logs <run-id> <repo>` explicitly requests one repo's full untruncated log;
-			// only apply budget when listing runs/summaries or when --max-tokens is explicitly set.
-			guardLogs := len(args) < 2 || cmd.Flags().Changed("max-tokens")
-			var budget int
-			if guardLogs {
-				var berr error
-				budget, berr = resolveOutputBudget(cmd, maxTokensFlag, resolvedCfg, asJSON, realOut)
-				if berr != nil {
-					return berr
-				}
-			}
-			if budget > 0 {
-				var logBuf bytes.Buffer
-				cmd.SetOut(&logBuf)
-				defer cmd.SetOut(realOut)
-				err := executeLogsCommand(l, cmd, args, logsCLIConfig{
-					dir:        root,
-					dirSet:     true,
-					asJSON:     asJSON,
-					failedOnly: logsFailed,
-					all:        logsAll,
-					dryRun:     runDryRun,
-					limit:      logsLimit,
-					keep:       logsKeep,
-					keepSet:    cmd.Flags().Changed("keep"),
-					maxAge:     logsMaxAge,
-					maxAgeSet:  cmd.Flags().Changed("max-age"),
-				})
-				if err != nil {
-					_, _ = realOut.Write(logBuf.Bytes())
-					return err
-				}
-				return applyOutputBudget(cmd.Context(), realOut, &logBuf, "logs", asJSON, budget, 0, nil)
-			}
-			return executeLogsCommand(l, cmd, args, logsCLIConfig{
+		if action == logsAction {
+			return runLogsCLI(l, cmd, root, args, maxTokensFlag, asJSON, logsCLIConfig{
 				dir:        root,
 				dirSet:     true,
 				asJSON:     asJSON,
@@ -637,7 +597,7 @@ func NewCommand() *cobra.Command {
 		bestEffortSync := !effectiveStrictSync && !initMissing && !locked
 		syncPushEnabled := action == syncAction && !syncNoPush && !locked && !behindOnly && (resolvedSettings == nil || resolvedSettings.Value("sync.push") != "false")
 		isPullOrSync := action == syncAction || action == pullAction
-		if action == "run" {
+		if action == hooksActionRun {
 			settings, err := config.Resolve(root, nil)
 			if err != nil {
 				return err
@@ -646,23 +606,7 @@ func NewCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			currentRepoPath := ""
-			if !dirExplicit {
-				if absDir, aerr := filepath.Abs(dir); aerr == nil {
-					bestLen := 0
-					for _, r := range w.Repos {
-						if r.Dir == "" {
-							continue
-						}
-						if absDir == r.Dir || strings.HasPrefix(absDir, r.Dir+string(filepath.Separator)) {
-							if len(r.Dir) > bestLen {
-								bestLen = len(r.Dir)
-								currentRepoPath = r.Path
-							}
-						}
-					}
-				}
-			}
+			currentRepoPath := resolveCurrentRepoPath(dir, dirExplicit, w.Repos)
 			return ops.ExecuteRunCommand(l, ctx, out, cmd.ErrOrStderr(), ops.RunRequest{
 				Root:              root,
 				CurrentRepoPath:   currentRepoPath,
@@ -725,47 +669,11 @@ func NewCommand() *cobra.Command {
 				listOpts:        listOpts,
 			})
 		}
-		if action == "list" {
-			if repoLimit < 0 {
-				return fmt.Errorf("--limit must be >= 0 (got %d)", repoLimit)
-			}
-			normSort, sortErr := ui.ValidateSortWithDefault(listSort, ui.SortPath)
-			if sortErr != nil {
-				return sortErr
-			}
-			totalRepos := len(repos)
-			repos = sortReposForCLI(repos, normSort)
-			telemetry.RecordExtra(cmd.Context(), "sort", normSort)
-			telemetry.RecordExtra(cmd.Context(), "item_count", totalRepos)
-			budgetTotalItems = totalRepos
-			budgetBreakdown = workspace.TopLevelBreakdown(repos)
-
-			truncated := false
-			if repoLimit > 0 && len(repos) > repoLimit {
-				repos = repos[:repoLimit]
-				truncated = true
-				telemetry.RecordExtra(cmd.Context(), "shown_count", len(repos))
-			}
-			paths := make([]string, 0, len(repos))
-			for _, r := range repos {
-				if listAbs {
-					paths = append(paths, r.Dir)
-				} else {
-					paths = append(paths, r.Path)
-				}
-			}
-			if asJSON {
-				enc := json.NewEncoder(out)
-				enc.SetIndent("", "  ")
-				return enc.Encode(paths)
-			}
-			for _, p := range paths {
-				fmt.Fprintln(out, p)
-			}
-			if truncated {
-				fmt.Fprintf(cmd.ErrOrStderr(), "... showing %d of %d repos (use --limit 0, @group, or --tag to see more)\n", len(paths), totalRepos)
-			}
-			return nil
+		if action == viewList {
+			total, bd, lerr := runListCLI(cmd.Context(), out, cmd.ErrOrStderr(), repos, listSort, repoLimit, listAbs, asJSON)
+			budgetTotalItems = total
+			budgetBreakdown = bd
+			return lerr
 		}
 		if action == "exec" {
 			if err := workspace.CheckOperationalScanHealth(repos); err != nil {

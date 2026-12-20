@@ -880,6 +880,19 @@ func filterDisplayRepos(repos []workspace.Repository, verbose bool, opts Display
 	return visible, hidden
 }
 
+func sortVisibleDisplayRepos(visible []workspace.Repository, tree bool, sortMode string) ([]workspace.Repository, bool) {
+	if tree {
+		return visible, false
+	}
+	if sortMode == SortRecent {
+		return workspace.SortReposByRecent(visible), false
+	}
+	if sortMode == SortPath {
+		return visible, false
+	}
+	return SortReposByPriority(visible), true
+}
+
 // DisplayWithOptions renders the customizable repository status or tree table.
 func DisplayWithOptions(l i18n.Language, out io.Writer, repos []workspace.Repository, tree, verbose bool, opts DisplayOptions) error {
 	visible, hidden := filterDisplayRepos(repos, verbose, opts)
@@ -888,12 +901,7 @@ func DisplayWithOptions(l i18n.Language, out io.Writer, repos []workspace.Reposi
 		return nil
 	}
 	if len(visible) > 0 {
-		priorityMode := !tree && opts.Sort != SortPath && opts.Sort != SortRecent
-		if opts.Sort == SortRecent && !tree {
-			visible = workspace.SortReposByRecent(visible)
-		} else if priorityMode {
-			visible = SortReposByPriority(visible)
-		}
+		visible, priorityMode := sortVisibleDisplayRepos(visible, tree, opts.Sort)
 		cols := ResolveColumns(opts.Columns, visible)
 		iconMode := ResolveIconMode(opts.Icons, out, opts.Plain)
 		autoCols := strings.TrimSpace(opts.Columns) == "" || strings.TrimSpace(opts.Columns) == "auto"

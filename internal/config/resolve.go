@@ -36,6 +36,7 @@ type layer struct {
 // ViewSettings contains creation defaults. Existing views use their stored locations.
 type ViewSettings struct{ BaseDir, ParentMode, BranchTemplate string }
 
+//nolint:gosec // envKeys maps config keys to environment variable names, not credentials.
 var envKeys = map[string]string{
 	keyViewBase:         "AGENT_REPOS_VIEW_BASE_DIR",
 	keyViewMode:         "AGENT_REPOS_VIEW_PARENT_MODE",

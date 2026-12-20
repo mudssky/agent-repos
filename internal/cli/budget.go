@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,106 @@ import (
 	"github.com/mudssky/agent-repos/internal/ui"
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
+
+func runLogsCLI(l i18n.Language, cmd *cobra.Command, root string, args []string, maxTokensFlag int, asJSON bool, cfg logsCLIConfig) error {
+	var resolvedCfg *config.Resolved
+	if r, rerr := config.Resolve(root, nil); rerr == nil {
+		resolvedCfg = &r
+	}
+	realOut := cmd.OutOrStdout()
+	// `logs <run-id> <repo>` explicitly requests one repo's full untruncated log;
+	// only apply budget when listing runs/summaries or when --max-tokens is explicitly set.
+	var budget int
+	if len(args) < 2 || cmd.Flags().Changed("max-tokens") {
+		var berr error
+		budget, berr = resolveOutputBudget(cmd, maxTokensFlag, resolvedCfg, asJSON, realOut)
+		if berr != nil {
+			return berr
+		}
+	}
+	if budget <= 0 {
+		return executeLogsCommand(l, cmd, args, cfg)
+	}
+	var logBuf bytes.Buffer
+	cmd.SetOut(&logBuf)
+	defer cmd.SetOut(realOut)
+	if err := executeLogsCommand(l, cmd, args, cfg); err != nil {
+		_, _ = realOut.Write(logBuf.Bytes())
+		return err
+	}
+	return applyOutputBudget(cmd.Context(), realOut, &logBuf, logsAction, asJSON, budget, 0, nil)
+}
+
+func resolveCurrentRepoPath(dir string, dirExplicit bool, repos []workspace.Repository) string {
+	if dirExplicit {
+		return ""
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return ""
+	}
+	bestPath := ""
+	bestLen := 0
+	for _, r := range repos {
+		if r.Dir == "" {
+			continue
+		}
+		if (absDir == r.Dir || strings.HasPrefix(absDir, r.Dir+string(filepath.Separator))) && len(r.Dir) > bestLen {
+			bestLen = len(r.Dir)
+			bestPath = r.Path
+		}
+	}
+	return bestPath
+}
+
+func runListCLI(
+	ctx context.Context,
+	out, errOut io.Writer,
+	repos []workspace.Repository,
+	listSort string,
+	repoLimit int,
+	listAbs, asJSON bool,
+) (int, map[string]int, error) {
+	if repoLimit < 0 {
+		return 0, nil, fmt.Errorf("--limit must be >= 0 (got %d)", repoLimit)
+	}
+	normSort, sortErr := ui.ValidateSortWithDefault(listSort, ui.SortPath)
+	if sortErr != nil {
+		return 0, nil, sortErr
+	}
+	totalRepos := len(repos)
+	repos = sortReposForCLI(repos, normSort)
+	telemetry.RecordExtra(ctx, "sort", normSort)
+	telemetry.RecordExtra(ctx, "item_count", totalRepos)
+	breakdown := workspace.TopLevelBreakdown(repos)
+
+	truncated := false
+	if repoLimit > 0 && len(repos) > repoLimit {
+		repos = repos[:repoLimit]
+		truncated = true
+		telemetry.RecordExtra(ctx, "shown_count", len(repos))
+	}
+	paths := make([]string, 0, len(repos))
+	for _, r := range repos {
+		if listAbs {
+			paths = append(paths, r.Dir)
+		} else {
+			paths = append(paths, r.Path)
+		}
+	}
+	if asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return totalRepos, breakdown, enc.Encode(paths)
+	}
+	for _, p := range paths {
+		fmt.Fprintln(out, p)
+	}
+	if truncated {
+		fmt.Fprintf(errOut, "... showing %d of %d repos (use --limit 0, @group, or --tag to see more)\n", len(paths), totalRepos)
+	}
+	return totalRepos, breakdown, nil
+}
 
 func runCatalogCLI(
 	ctx context.Context,
