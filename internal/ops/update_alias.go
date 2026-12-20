@@ -15,13 +15,18 @@ type AliasResult struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+const (
+	windowsOS  = "windows"
+	aliasError = "error"
+)
+
 const reposShim = "@echo off\r\n\"%~dp0agent-repos.exe\" %*\r\n"
 
 // EnsureReposAlias fills a missing sibling command without replacing existing entries.
 // Callers must exclude package-managed installations.
 func EnsureReposAlias(target string, preview bool) *AliasResult {
 	name, alias := "agent-repos", "repos"
-	windows := runtime.GOOS == "windows"
+	windows := runtime.GOOS == windowsOS
 	if windows {
 		name += ".exe"
 		alias += ".cmd"
@@ -50,7 +55,7 @@ func EnsureReposAlias(target string, preview bool) *AliasResult {
 		}
 		return result
 	case !errors.Is(err, os.ErrNotExist):
-		result.Status, result.Detail = "error", err.Error()
+		result.Status, result.Detail = aliasError, err.Error()
 		return result
 	case preview:
 		result.Status = "missing"
@@ -63,7 +68,7 @@ func EnsureReposAlias(target string, preview bool) *AliasResult {
 		err = os.Symlink(name, path)
 	}
 	if err != nil {
-		result.Status, result.Detail = "error", err.Error()
+		result.Status, result.Detail = aliasError, err.Error()
 	} else {
 		result.Status = "created"
 	}
@@ -71,7 +76,7 @@ func EnsureReposAlias(target string, preview bool) *AliasResult {
 }
 
 func createReposShim(path string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}

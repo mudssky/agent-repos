@@ -23,7 +23,7 @@ func TestUpdateAliasLifecycle(t *testing.T) {
 		alias += ".cmd"
 	}
 	target, path := filepath.Join(dir, name), filepath.Join(dir, alias)
-	if err := os.WriteFile(target, nil, 0755); err != nil {
+	if err := os.WriteFile(target, nil, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	tag := ops.Version
@@ -84,7 +84,7 @@ func TestUpdateAliasLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(path, []byte("user"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("user"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	run(false, false, "conflict")
