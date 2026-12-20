@@ -1,8 +1,8 @@
 # agent-repos 中文指南
 
-[English](README.md) | **简体中文** · [官网与文档](https://mudssky.github.io/agent-repos/zh-cn/) · [在线演示](https://mudssky.github.io/agent-repos/zh-cn/#video-tour)
+[English](README.md) | **简体中文** · [官网与文档](https://mudssky.github.io/agent-repos/zh-cn/) · [在线演示](https://mudssky.github.io/agent-repos/zh-cn/#video-tour) · [适用场景与 FAQ](https://mudssky.github.io/agent-repos/zh-cn/#faq)
 
-面向开发者与编程 Agent 的多仓 Git 确定性控制面与 Neovim 风格多仓控制塔 TUI：统一看清跨仓状态与任务范围、跨仓流式搜代码、只读预演影响，再按显式范围安全同步、提交与推送。根仓仍然可以单独开发和提交；只使用子模块的项目可直接运行，无需新增仓库清单。
+AI 时代，一个人同时维护几十个仓库正在成为常态。`agent-repos` 是面向开发者与编程 Agent 的多仓 Git 确定性控制面与 Neovim 风格多仓控制塔 TUI：统一看清跨仓状态与任务范围、跨仓流式搜代码、只读预演影响，再按显式范围安全同步、提交与推送。根仓仍然可以单独开发和提交；只使用子模块的项目可直接运行，无需新增仓库清单。
 
 ![agent-repos 多仓控制塔 TUI 演示](docs/assets/tui-demo-zh.gif)
 
@@ -41,6 +41,26 @@ my-workspace/                  # 普通 Git 根仓（托管清单、根级 AGENT
 - **彻底避开 Git Submodule 的性能与指针负担**：子仓全部保持独立克隆，结合分层并发与两级扫描缓存，没有递归 submodule 卡顿、Detached HEAD 陷阱与频繁父仓指针噪音（已有 `.gitmodules` 项目仍可零配置兼容）。
 - **跨仓并行操作与联动视图**：按显式范围（`@分组`、`--dirty`、`--since 30d`）并发执行巡检、拉取、脚本与同步，或一键拉起多仓联动 Worktree 视图（`agent-repos view`）。
 - **高信噪比默认折叠 + 跨机可覆盖**：`reference/`、`archive/` 与 `@runtime` 默认折叠不打扰视线；通用路径写进 `agent-repos.yaml` 随 Git 同步，单机特例留在未跟踪的 `agent-repos.local.yaml`。
+
+### 适用场景与常见疑问（上下文边界）
+
+**这 4 种时刻，`agent-repos` 会立刻派上用场：**
+
+- **一人多仓常态**：AI 让产出应用、工具、站点与技能库越来越快；换新机一键拉齐，一眼看清哪几个仓有未提交或落后远端。
+- **跨仓并行交付**：后端、前端、SDK 分属不同仓库时，用 `agent-repos view` 一键拉起多仓联动 Worktree，彻底告别反复 `stash` 切分支。
+- **摆脱 Submodule 泥潭**：习惯把相关业务仓放进同一个父仓里查看，但受够了 Git Submodule 的递归卡顿、Detached HEAD 与父仓指针噪音。
+- **多边界混管**：把 GitHub 开源仓、公司私仓、第三方只读参考仓和本机 `~/.claude` / `~/.agents` 放进同一视图，各自守住独立边界。
+
+**常见疑问与设计边界：**
+
+- **把几十个仓库放进同一个父仓，会不会污染 AI Agent 的上下文？**
+  **不会。** 现代编程 Agent 依赖按需检索（`glob` / `grep` / 定点读文件），并非把整个目录全量塞进 Prompt。所有子仓都保持独立 Git 边界：**跨仓联调站父仓，单仓精修直接 `cd` 进子仓会话，需要强并发隔离时用 `agent-repos view create` 开独立 Worktree**；配合父仓 `AGENTS.md`、Skill 约束与 `scanExplicit`，反而比让 Agent 盲找路径更精准。
+- **是不是必须把所有仓库都塞进同一个“大一统”总父仓？**
+  **完全不必。** 父仓粒度完全由你决定：你可以按业务域或分类建多个中小型父仓（同类仓库聚合在一起，打开 IDE 或终端很顺手），也可以把全部活跃仓统一收进个人总控台，用 `groups`、`@分组` 和 `scanExplicit` 把归档仓与参考仓默认折叠隐藏。
+- **这和巨型 Monorepo 或 Git Submodule 有什么区别？**
+  **统一编排目录，但不强行合并 Git 历史。** Monorepo 很难混装开源仓、私仓、个人 Fork 和非 Git 的 `~/.agents` 目录；Submodule 则在仓数上来后带来递归慢、Detached HEAD 和父仓频繁提交指针的问题。`agent-repos` 只在普通根仓放一份轻量 YAML 清单，子仓全是标准独立克隆。
+- **如果我平时只维护 2–3 个仓库，现在用会不会太重？**
+  **平时只开两三个仓，原生 `git` 就已经够轻快了。** 当你开始跨 5 个以上仓库、同时开多个 Agent 干活，或希望把参考源码和本机 Agent 配置纳入统一搜索时，它的收益会立刻放大。单一 Go 二进制零侵入，绝不改写子仓历史，随时启用、随时可退。
 
 ## 快速开始
 

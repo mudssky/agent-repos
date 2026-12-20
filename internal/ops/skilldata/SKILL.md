@@ -12,14 +12,16 @@ Use this workflow whenever working in a workspace that contains `agent-repos.yam
 Do **not** recursively list or search the entire workspace root to figure out what repositories exist. Query the manifest directly (zero `git status` overhead):
 
 ```bash
-agent-repos catalog --json          # Full repo tree with path, desc, tags, remote, branch
+agent-repos list                    # Lightweight repo path list (cheapest overview on large workspaces)
+agent-repos catalog [scope] --json  # Repo tree with path, desc, tags, remote, branch (pass @group/--tag on large workspaces)
 agent-repos run -l <repo|@group>    # Discover test/build/install/release scripts (.agent-repos.yaml, package.json, pyproject.toml)
 agent-repos list --tag <tag>        # Narrow by tag (exact or glob)
 agent-repos list @<group>           # Narrow by group
 agent-repos status <scope> --json   # Deferred git inspection (scans only matched repos)
 ```
 
-- Prefer `agent-repos catalog --json` to locate repositories, and **`agent-repos run` / `agent-repos run -l <scope> --json`** to discover how to test, build, install, or release any repository before hunting through CI workflows or scripts directories (reads `.agent-repos.yaml`, `package.json`, and `pyproject.toml`).
+- Prefer `agent-repos list` or scoped `agent-repos catalog <scope> --json` to locate repositories (avoid unfiltered `catalog --json` / `status --json` dumps on large workspaces unless full metadata is needed), and use **`agent-repos run` / `agent-repos run -l <scope> --json`** to discover how to test, build, install, or release any repository before hunting through CI workflows or scripts directories (reads `.agent-repos.yaml`, `package.json`, and `pyproject.toml`).
+- **Context boundary & Worktree isolation**: Work at the workspace root for cross-repo lookup/search/coordination; `cd` into a specific child repository (or domain hub) for focused single-repo edits; use `agent-repos view create <name> <scope...>` when you need isolated parallel feature branches across multiple repos without polluting existing checkouts.
 - **pnpm-style nearest workspace & script resolution**: Running `agent-repos` inside a nested hub (e.g. `hubs/agent-hub`) or any of its child repos resolves to that **nearest** managing workspace root (`hubs/agent-hub`). Inside a child repo, `agent-repos run [script]` prefers that repo's own scripts (falling back to the parent workspace root), `agent-repos run -w [script]` explicitly targets the workspace root, `agent-repos exec -w -- <cmd>` runs an ad-hoc command in the workspace root, `--top` jumps to the outermost workspace root, and `agent-repos root` prints the active root.
 - Once inside a specific child repository or nested hub (`hubs/*`), follow that repository's own `AGENTS.md` / `CLAUDE.md` / specs.
 
@@ -80,6 +82,8 @@ Always follow **read-only inspect → plan → explicit scoped write**:
 ```bash
 agent-repos init --template workspace --git-init          # Scaffold a new workspace
 agent-repos add <url|repo> <path> --desc "..." --tag a,b  # Register & clone a repo
+agent-repos clone <url> [--ref | --fork]                  # Clone read-only third-party reference (reference/..., default --ref) or personal fork (forks/...)
+agent-repos view create <name> <scope...> --dry-run       # Preview an isolated multi-repo Worktree view (use view list / rm <name> to inspect/remove)
 agent-repos mv <src> archive/<name> --drop                # Archive repo & drop clean checkout
 agent-repos relocate --from ../forgejo --json             # Preview external moves; add --with-worktrees for submodules/worktrees, --leave-symlink for legacy path compatibility, --apply after approval.
 agent-repos adopt --dry-run                               # Discover & register unmanaged local repos
@@ -97,4 +101,4 @@ agent-repos skill install --global --lang en              # Install or update th
 
 - Leaf repositories can declare `desc`, `tags`, and `scripts` in `.agent-repos.yaml`, `package.json` (`"agentRepos"` + native `"scripts"`), or `pyproject.toml` (`[tool.agent-repos]` + `[project].description` + `[tool.poe.tasks]`). Child `desc` overrides parent; `tags` merge and deduplicate.
 - Per-machine scan tuning (in untracked `agent-repos.local.yaml`, never shared manifests): `scan.timeout` (default `15s`, `--scan-timeout`), `scan.concurrency` (`auto` or `1–32`), `scan.cacheTTL` (default `0` disabled; read-only views label `cached`, `--fresh` bypasses, write/plan commands always inspect live state), and `scan.explicit` / shared `scanExplicit` (defers untouched reference repos unless explicitly targeted, `--all`, or `.git`/submodule pin changed).
-- Shared runtime repository candidates live in `agent-repos.yaml` under `linkTemplates` (default `policy: explicit`), with per-machine overrides/disables in untracked `agent-repos.local.yaml` under `linkOverrides` (and legacy local-only `links`). `explicit` runtime links stay visible in `list`/`status` but require explicit selectors (`@runtime`, `live/...`, or `--kind linked`) for `sync`/`commit`/`push`/`exec`/`run`/`search`/`hooks`/`plan`. Directory mounts do not expand OS sandbox permissions or control editor indexing.
+- Shared runtime candidates live in `agent-repos.yaml` under `linkTemplates` (default `policy: explicit`; supports both Git repos and `kind: dir` non-Git directories such as `~/.agents`, which are searchable via `search` and automatically skipped by Git operations), with per-machine overrides/disables in untracked `agent-repos.local.yaml` under `linkOverrides` (and legacy local-only `links`). `explicit` runtime links stay visible in `list`/`status` but require explicit selectors (`@runtime`, `live/...`, or `--kind linked`) for `sync`/`commit`/`push`/`exec`/`run`/`search`/`hooks`/`plan`. Directory mounts do not expand OS sandbox permissions or control editor indexing.

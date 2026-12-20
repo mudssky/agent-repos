@@ -12,15 +12,17 @@ description: 在由 agent-repos 管理的多仓 Git 工作区（包含 agent-rep
 **不要**通过全盘遍历目录来猜测有哪些仓库，也**不要**先翻 CI workflow 猜测试/构建/发布命令——直接查清单与可执行脚本（纯清单读取，不触发 `git status`）：
 
 ```bash
-agent-repos catalog --json          # 查全部仓库的路径、说明(desc)、标签(tags)、远端与分支
+agent-repos list                    # 轻量仓库路径列表（大工作区最省上下文的首选总览）
+agent-repos catalog [范围] --json    # 查仓库路径、说明(desc)、标签(tags)、远端与分支（大工作区建议带 @分组/--tag）
 agent-repos run -l <repo|@group>    # 查各仓可执行脚本（自动兼容 .agent-repos.yaml、package.json、pyproject.toml）
 agent-repos list --tag <tag>        # 按标签筛选仓库（支持通配符）
 agent-repos list @<group>           # 按分组筛选仓库
 agent-repos status <scope> --json   # 延迟检查（仅对命中仓库执行 git status）
 ```
 
-- **查仓库**：优先 `agent-repos catalog --json` 或 `agent-repos list`。
+- **查仓库**：大工作区优先用 `agent-repos list` 或带范围的 `agent-repos catalog <范围> --json`（除非确实需要全量元数据，避免无筛选直接输出全仓 `catalog --json` / `status --json`）。
 - **查测试/构建/安装/发布入口**：先跑 `agent-repos run`（当前仓）或 `agent-repos run -l <路径|@分组|--tag> --json`。
+- **上下文边界与 Worktree 隔离**：跨仓定位/搜代码/全局协作时留在工作区根；聚焦单仓开发时直接 `cd` 进目标子仓（或领域父仓）收窄上下文；需要多仓并行特性分支隔离且不打扰现有检出时，使用 `agent-repos view create <name> <scope...>` 创建隔离 Worktree 视图。
 - **对标 `pnpm` 的就近工作区解析**：
   - 在嵌套聚合父仓（如 `hubs/agent-hub`）或其子仓内运行 `agent-repos`，默认停在**最近一层**工作区根，不越界到最外层总仓。
   - 在子仓内运行 `agent-repos run [脚本]` 优先执行当前仓自身脚本（无则回退父仓）；`agent-repos run -w [脚本]` 显式针对父工作区根；`agent-repos exec -w -- <命令>` 在父工作区根执行临时命令；加全局 `--top` 跳至最外层总工作区；`agent-repos root` 输出当前解析到的根路径。
@@ -83,6 +85,8 @@ agent-repos status <scope> --json   # 延迟检查（仅对命中仓库执行 gi
 ```bash
 agent-repos init --template workspace --git-init          # 用模板初始化新工作区
 agent-repos add <url|repo> <path> --desc "..." --tag a,b  # 登记并克隆单个仓库
+agent-repos clone <url> [--ref | --fork]                  # 克隆只读第三方参考仓（reference/...，默认 --ref）或个人 Fork（forks/...）
+agent-repos view create <name> <scope...> --dry-run       # 预演多仓隔离 Worktree 视图（配套 view list / rm <name>）
 agent-repos mv <src> archive/<name> --drop                # 移动/归档并安全清理干净检出
 agent-repos relocate --from ../forgejo --json             # 默认预演迁入；含子模块/worktree 加 --with-worktrees，需兼容旧路径加 --leave-symlink，确认后加 --apply
 agent-repos adopt --dry-run                               # 扫描并纳管未登记的本地仓库
@@ -100,4 +104,4 @@ agent-repos skill install --global --lang zh-CN           # 安装或更新本 S
 
 - 叶子仓可通过 `.agent-repos.yaml`、`package.json`（`"agentRepos"` 与原生 `"scripts"`）或 `pyproject.toml`（`[tool.agent-repos]`、`[project].description`、`[tool.poe.tasks]`）声明自身的 `desc`、`tags` 与 `scripts`（子仓 `desc` 覆盖父仓，`tags` 父子合并去重）。
 - 扫描调优（纯本机 `agent-repos.local.yaml`，不进共享清单）：支持 `scan.timeout`（默认 `15s`，`--scan-timeout` 覆盖）、`scan.concurrency`（`auto` 或 `1–32`）、`scan.cacheTTL`（默认 `0` 关闭，开启后只读视图标注 `cached`，`--fresh` 强刷，写/规划命令永不信缓存）与 `scan.explicit` / 共享 `scanExplicit`（参考大仓无参折叠跳过，显式指定、`--all` 或 `.git`/子模块指针变动时自动唤醒）。
-- 共享运行仓候选声明写在 `agent-repos.yaml` 的 `linkTemplates`（默认 `policy: explicit`），本机路径覆盖/禁用与旧版 `links` 写在未跟踪的 `agent-repos.local.yaml`（`linkOverrides` / `links`）。`explicit` 运行仓在 `list`/`status` 可见，但 `sync`/`commit`/`push`/`exec`/`run`/`search`/`hooks`/`plan` 须通过 `@runtime`、`live/...` 或 `--kind linked` 显式选中；目录链接不控制编辑器索引或沙箱权限。
+- 共享运行项候选声明写在 `agent-repos.yaml` 的 `linkTemplates`（默认 `policy: explicit`；除 Git 运行仓外也支持 `kind: dir` 非 Git 目录如 `~/.agents`，支持 `search` 跨仓检索且 Git 操作自动跳过），本机路径覆盖/禁用与旧版 `links` 写在未跟踪的 `agent-repos.local.yaml`（`linkOverrides` / `links`）。`explicit` 运行项在 `list`/`status` 可见，但 `sync`/`commit`/`push`/`exec`/`run`/`search`/`hooks`/`plan` 须通过 `@runtime`、`live/...` 或 `--kind linked` 显式选中；目录链接不控制编辑器索引或沙箱权限。

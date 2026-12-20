@@ -1,8 +1,8 @@
 # agent-repos
 
-**English** | [简体中文](README.zh-CN.md) · [Website & Docs](https://mudssky.github.io/agent-repos/) · [Interactive Demo](https://mudssky.github.io/agent-repos/#video-tour)
+**English** | [简体中文](README.zh-CN.md) · [Website & Docs](https://mudssky.github.io/agent-repos/) · [Interactive Demo](https://mudssky.github.io/agent-repos/#video-tour) · [FAQ & Context Boundaries](https://mudssky.github.io/agent-repos/#faq)
 
-A deterministic Go CLI & Neovim-style Control Tower TUI for developers and coding agents working across Git repositories: inspect workspace scope, search code across repos, preview read-only plans, and safely sync, commit, or push explicit changes.
+In the AI coding era, one developer maintaining dozens of repos is becoming the new normal. `agent-repos` is a deterministic Go CLI & Neovim-style Control Tower TUI for developers and coding agents working across Git repositories: inspect workspace scope, search code across repos, preview read-only plans, and safely sync, commit, or push explicit changes.
 
 ![agent-repos Control Tower TUI demo](docs/assets/tui-demo.gif)
 
@@ -47,6 +47,26 @@ my-workspace/                  # Ordinary Git root (tracks manifest, root AGENTS
 - **No Git submodule performance or pointer tax**: independent clones with tiered concurrency and scan caching avoid recursive submodule slowdowns, detached HEAD traps, and noisy parent pointer commits—while existing `.gitmodules` repos still work out of the box.
 - **Parallel cross-repo operations**: run concurrent status/fetch/sync/exec/scripts across explicit scopes (`@group`, `--dirty`, `--since 30d`) or spin up coordinated multi-repo Worktree views (`agent-repos view`).
 - **Signal over noise & portable overrides**: `reference/`, `archive/`, and `@runtime` stay folded by default; shared paths live in `agent-repos.yaml` while single-machine path exceptions stay in git-ignored `agent-repos.local.yaml`.
+
+### When It Clicks & FAQ (Context Boundaries)
+
+**When `agent-repos` pays off immediately:**
+
+- **One developer, dozens of repos**: AI makes shipping apps, CLIs, docs, and tools fast — hydrate a new machine in one command and see which repos are dirty or behind at a glance.
+- **Parallel cross-repo delivery**: coordinate API, web, and SDK repos together with synchronized Worktree views (`agent-repos view`) instead of juggling stashes and half-switched branches.
+- **Escaping Git submodule drag**: keep the ergonomic grouped layout of a parent repo without recursive submodule slowdowns, detached HEAD traps, or noisy pointer commits.
+- **Mixed visibility boundaries**: browse open-source repos, private services, read-only `reference/` checkouts, and `~/.claude` / `~/.agents` in one place while keeping every repo independent.
+
+**Common questions & architecture boundaries:**
+
+- **Does putting dozens of repos under one parent root pollute AI Agent context?**
+  **No.** Modern coding agents retrieve files on demand via targeted search (`glob` / `grep` / targeted reads) rather than loading the entire tree into the prompt. Every child stays an independent Git repo: stay at the root for cross-repo coordination, `cd` into a single repo for focused edits, or spin up isolated Worktrees via `agent-repos view create` — while root `AGENTS.md`, skills, and `scanExplicit` keep noisy repos out of sight.
+- **Do I have to put every repository into one giant mega-workspace?**
+  **Not at all.** Choose the granularity that matches your workflow: maintain smaller domain workspaces (e.g., core services, frontend apps, or personal tools), or run one unified personal control tower with `groups`, `@tag` filters, and `scanExplicit` folding archived and reference repos away by default.
+- **How is this different from a monolithic Monorepo or Git Submodules?**
+  **Unified orchestration without merging Git history.** A Monorepo cannot cleanly mix public repos, private company repos, personal forks, and non-Git `~/.agents` directories; Git Submodules add detached HEAD friction and parent pointer-commit churn. `agent-repos` declares topology in one lightweight YAML over plain Git clones.
+- **I only work on 2–3 repos today — is this overkill?**
+  **If plain `git` already feels effortless, stick with it.** `agent-repos` shines once you cross ~5+ active repos, run multiple agents in parallel, or keep reference codebases and agent configs alongside your code. Because it is a single zero-dependency binary that never rewrites child repo history, you can adopt or drop it at any time.
 
 ## Quick start
 
