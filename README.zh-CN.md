@@ -297,6 +297,7 @@ repos links rm live/example-config  # 安全解绑并清理验证过的入口，
 | 管理本机运行态链接（`list` / `scan` / `apply` / `doctor` / `remove`） | `agent-repos links list` / `agent-repos links apply` |
 | 管理 worktree 友好的 Git Hook 与父仓 `hookPolicies` | `agent-repos hooks status` / `agent-repos hooks install` |
 | 查看最近 `exec` / `run` 批量执行日志 | `agent-repos logs` |
+| 查看本地 CLI 操作遥测与上下文 Token 统计（加 `--web` 启动本地看板） | `agent-repos stats` / `agent-repos stats --web` |
 | 在选中仓库受控并发执行命令（支持 `--allow-exit`） | `agent-repos exec --allow-exit 1 --since 30d '!@docs' -- rg -l TODO` |
 | 跨选中仓库并发 `rg` 代码搜索（别名 `grep`，无命中不报错） | `agent-repos search --tag go "ResolveColumns"` / `agent-repos search @apps -- -i "sitehub"` |
 | 列出或运行脚本（兼容 `.agent-repos.yaml` / `package.json` / `pyproject.toml`） | `agent-repos run` / `agent-repos run -l --tag go` / `agent-repos run -r test` |

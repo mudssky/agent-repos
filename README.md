@@ -123,6 +123,7 @@ agent-repos skill install --global --lang en # install the bundled agent skill (
 agent-repos links list      # inspect host-local runtime links (`apply`, `doctor`, `remove`)
 agent-repos hooks status    # inspect or install worktree-safe Git hooks & workspace hookPolicies
 agent-repos logs            # inspect structured execution logs from recent `exec` / `run` runs
+agent-repos stats           # inspect local CLI operation telemetry & token volume (`--web` for localhost dashboard)
 agent-repos pull --dry-run  # preview fetch + fast-forward pull without pushing
 agent-repos sync --dry-run  # preview bidirectional sync without modifying repositories
 agent-repos sync --skip-blocked # sync clean tracking repos and report structured options for blocked ones

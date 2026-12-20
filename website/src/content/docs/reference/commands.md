@@ -26,6 +26,7 @@ Both `agent-repos` and the short binary alias `repos` accept identical commands 
 | `agent-repos exec -- <cmd>` | `x` | Run a command across selected repositories |
 | `agent-repos run <script>` | `r` | Run a named repo script (`package.json` / manifest) |
 | `agent-repos logs` | — | Inspect logs from recent `exec` / `run` batches |
+| `agent-repos stats` | — | Inspect local CLI telemetry, token volume, or open `--web` localhost dashboard |
 | `agent-repos init` | — | Scaffold a new workspace template or populate missing repos |
 | `agent-repos clone` | — | Multi-platform clone (`--ref`, `--fork`) |
 | `agent-repos add <url> [path]` | — | Clone or register a single repository |

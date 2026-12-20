@@ -26,6 +26,7 @@ description: agent-repos（短命令 repos）全部常用子命令、短别名�
 | `agent-repos exec -- <cmd>` | `x` | 在指定仓库集合内并行执行命令 |
 | `agent-repos run <script>` | `r` | 执行仓库脚本（`package.json` / 清单自定义） |
 | `agent-repos logs` | — | 查看最近 `exec` / `run` 批量执行日志 |
+| `agent-repos stats` | — | 查看本地 CLI 操作遥测与 Token 统计（`--web` 打开本地可视化看板） |
 | `agent-repos init` | — | 初始化新工作区模板或克隆缺失的非懒加载仓库 |
 | `agent-repos clone` | — | 多平台规范克隆（`--ref` / `--fork`） |
 | `agent-repos add <url> [path]` | — | 增量克隆或纳管单个仓库 |

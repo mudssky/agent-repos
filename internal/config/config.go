@@ -31,13 +31,15 @@ const (
 	keyViewBranch  = "view.branchTemplate"
 	keyConcurrency = "exec.concurrency"
 	// LocalName is the untracked workspace-local configuration filename.
-	LocalName          = "agent-repos.local.yaml"
-	keyLogsKeep        = "logs.keep"
-	keyLogsMaxAge      = "logs.maxAge"
-	keyScanTimeout     = "scan.timeout"
-	keyScanConcurrency = "scan.concurrency"
-	keyScanCacheTTL    = "scan.cacheTTL"
-	prefAuto           = "auto"
+	LocalName           = "agent-repos.local.yaml"
+	keyLogsKeep         = "logs.keep"
+	keyLogsMaxAge       = "logs.maxAge"
+	keyScanTimeout      = "scan.timeout"
+	keyScanConcurrency  = "scan.concurrency"
+	keyScanCacheTTL     = "scan.cacheTTL"
+	keyTelemetryEnabled = "telemetry.enabled"
+	keyTelemetryDir     = "telemetry.dir"
+	prefAuto            = "auto"
 	// DefaultScanTimeout is the default per-repository Git inspection timeout.
 	DefaultScanTimeout = 15 * time.Second
 	// EnvScanTimeout is the environment variable overriding scan.timeout.
@@ -56,6 +58,7 @@ var Keys = []string{
 	"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt",
 	"sync.fetchOnStart", "sync.mode", "sync.missing", "sync.push", keyScanTimeout, keyScanConcurrency, keyScanCacheTTL, keyConcurrency, keyLogsKeep, keyLogsMaxAge,
 	"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns", "ui.showMissing", "ui.showClean", "ui.progress",
+	keyTelemetryEnabled, keyTelemetryDir,
 	keyViewBase, keyViewMode, keyViewBranch,
 }
 
@@ -147,6 +150,19 @@ func ValidatePref(key, value string) error {
 		}
 		return nil
 	}
+	if key == keyTelemetryEnabled {
+		v := strings.ToLower(strings.TrimSpace(value))
+		if v != "" && v != "true" && v != "false" {
+			return fmt.Errorf("%s: expected true or false", key)
+		}
+		return nil
+	}
+	if key == keyTelemetryDir {
+		if strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			return fmt.Errorf("%s: invalid control character in directory path", key)
+		}
+		return nil
+	}
 	if allowed, ok := Preferences[key]; ok && value != "" && !slices.Contains(allowed, value) {
 		return fmt.Errorf("%s: expected %s", key, strings.Join(allowed, ", "))
 	}
@@ -176,6 +192,38 @@ func GlobalConfig() (*yaml.Node, map[string]string, string, error) {
 	}
 	doc, values, err := readConfigFile(file, "", false)
 	return doc, values, file, err
+}
+
+// GlobalTelemetryEnabled returns an explicit global telemetry.enabled preference,
+// or nil when unset (allowing default local-only telemetry or env overrides).
+func GlobalTelemetryEnabled() *bool {
+	_, values, _, err := GlobalConfig()
+	if err != nil {
+		return nil
+	}
+	raw, ok := values[keyTelemetryEnabled]
+	if !ok {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "1", "yes", "on":
+		b := true
+		return &b
+	case "false", "0", "no", "off":
+		b := false
+		return &b
+	default:
+		return nil
+	}
+}
+
+// GlobalTelemetryDir returns an explicit global telemetry.dir preference, or empty when unset.
+func GlobalTelemetryDir() string {
+	_, values, _, err := GlobalConfig()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(values[keyTelemetryDir])
 }
 
 // LocalConfig reads and validates the untracked workspace-local configuration file.
@@ -386,7 +434,7 @@ func parseConfigMapping(file string, mapping *yaml.Node, requireUntracked bool) 
 	for i := 0; i < len(fields); i += 2 {
 		key, value := fields[i].Value, fields[i+1]
 		switch key {
-		case "sync", "scan", "exec", "logs", "ui", "view":
+		case "sync", "scan", "exec", "logs", "telemetry", "ui", "view":
 			if err := parseConfigSection(file, key, value, requireUntracked, sections, values); err != nil {
 				return nil, err
 			}

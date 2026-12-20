@@ -58,6 +58,8 @@ var envKeys = map[string]string{
 	"sync.mode":         "AGENT_REPOS_SYNC_MODE",
 	"sync.missing":      "AGENT_REPOS_SYNC_MISSING",
 	"sync.push":         "AGENT_REPOS_SYNC_PUSH",
+	keyTelemetryEnabled: "AGENT_REPOS_TELEMETRY",
+	keyTelemetryDir:     "AGENT_REPOS_TELEMETRY_DIR",
 }
 
 func defaults() map[string]string {
@@ -66,16 +68,18 @@ func defaults() map[string]string {
 		base = filepath.Join(data, "agent-repos", "views")
 	}
 	values := map[string]string{
-		keyViewBase:        base,
-		keyViewMode:        "directory",
-		keyViewBranch:      "view/{name}",
-		"ui.columns":       prefAuto,
-		keyScanTimeout:     DefaultScanTimeout.String(),
-		keyScanConcurrency: prefAuto,
-		keyScanCacheTTL:    "0",
-		keyConcurrency:     prefAuto,
-		keyLogsKeep:        strconv.Itoa(runstate.DefaultKeepRuns),
-		keyLogsMaxAge:      "14d",
+		keyViewBase:         base,
+		keyViewMode:         "directory",
+		keyViewBranch:       "view/{name}",
+		"ui.columns":        prefAuto,
+		keyScanTimeout:      DefaultScanTimeout.String(),
+		keyScanConcurrency:  prefAuto,
+		keyScanCacheTTL:     "0",
+		keyConcurrency:      prefAuto,
+		keyLogsKeep:         strconv.Itoa(runstate.DefaultKeepRuns),
+		keyLogsMaxAge:       "14d",
+		keyTelemetryEnabled: "true",
+		keyTelemetryDir:     "",
 	}
 	for key, choices := range Preferences {
 		values[key] = choices[0]

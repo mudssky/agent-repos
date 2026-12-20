@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mudssky/cli-telemetry/cobrax"
+	"github.com/mudssky/cli-telemetry/telemetry"
 	"github.com/spf13/cobra"
 
 	"github.com/mudssky/agent-repos/internal/config"
@@ -41,7 +43,21 @@ func Execute(version string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cli := NewCommand()
-	if err := cli.ExecuteContext(ctx); err != nil {
+	err := cobrax.ExecuteContext(ctx, cli, cobrax.Options{
+		App:           "agent-repos",
+		AppVersion:    ops.Version,
+		ConfigDir:     config.GlobalTelemetryDir(),
+		ConfigEnabled: config.GlobalTelemetryEnabled(),
+		TUICmds:       []string{"tui", "menu"},
+		ErrorExitCode: func(err error) int {
+			var child *viewExitError
+			if errors.As(err, &child) && child.ExitCode() > 0 {
+				return child.ExitCode()
+			}
+			return 1
+		},
+	})
+	if err != nil {
 		var child *viewExitError
 		if errors.As(err, &child) && child.ExitCode() > 0 {
 			return child.ExitCode()
@@ -102,7 +118,9 @@ func NewCommand() *cobra.Command {
 	cli.Flags().BoolVar(&showFiles, "files", false, "include unstaged and untracked file paths")
 	cli.Flags().StringVar(&sortOrder, "sort", ui.SortPriority, "sort repositories: priority (conflicts/dirty/ahead first) or path")
 	cli.AddCommand(updateCommand())
+	cli.AddCommand(statsCommand())
 	flags := cli.PersistentFlags()
+	flags.Bool("no-telemetry", false, "disable local CLI operation telemetry for this invocation")
 	flags.Bool("plain", false, "disable the interactive menu and automatic checks")
 	flags.String("lang", "", "interface language: auto, zh-CN, en")
 	flags.IntVarP(&concurrency, "concurrency", "j", 0, "override worker concurrency limit (1-32; 0 uses safe tiered defaults)")
@@ -171,6 +189,7 @@ func NewCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		telemetry.SetWorkspace(cmd.Context(), root)
 		if err := guardView(root, action, locked || initMissing || catalogWrite != "" || workspaceRootOnly || resumeRef != "" || retryFailedRef != ""); err != nil {
 			return err
 		}
@@ -640,6 +659,7 @@ func NewCommand() *cobra.Command {
 			})
 		}
 		if action == "list" {
+			telemetry.RecordExtra(cmd.Context(), "item_count", len(repos))
 			paths := make([]string, 0, len(repos))
 			for _, r := range repos {
 				if listAbs {

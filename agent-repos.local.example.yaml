@@ -25,6 +25,9 @@ syncPrompt:
 # logs:
 #   keep: 20 # number of recent exec/run histories kept (1-500)
 #   maxAge: 14d # max retention age (e.g. 14d, 2w, 24h, or 0 to disable)
+# telemetry:
+#   enabled: true # local-only operation telemetry (never phones home; set false or DO_NOT_TRACK=1 to disable)
+#   dir: # optional custom telemetry storage dir (auto-registered for unified cli-telemetry viewer)
 # ui:
 #   language: auto # auto, zh-CN, en
 #   style: dashboard # dashboard, compact, plain
