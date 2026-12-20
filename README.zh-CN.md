@@ -360,4 +360,6 @@ agent-repos commit --agent --sync-first --push
 
 正式版交互菜单成功刷新远端后会在后台检查更新，结果缓存一天。设置 `AGENT_REPOS_UPDATE_CHECK=0` 可关闭自动检查。
 
+独立安装执行 `agent-repos update` 成功后，即使已是最新版，也会补齐同目录缺失的 `repos`（Windows 为 `repos.cmd`），不覆盖已有路径。用 `--dry-run` 预览；`--check` 仅检查版本。Homebrew 和 Scoop 的短命令由包管理器维护。
+
 `agent-repos --version` 显示版本，`agent-repos update --check` 只检查更新，`agent-repos update --dry-run` 预演安装来源和升级命令。版本检查会优先使用 `GITHUB_TOKEN`/`GH_TOKEN`，若匿名触发 GitHub API `403`/`429` 限流会自动降级到公开页面重定向并拉取 `SHA256SUMS` 严格校验。通过 Homebrew 或 Scoop 安装时，`agent-repos update` 会自动识别并委托原包管理器升级（Homebrew 优先定向刷新 `mudssky/tap` 后再 `brew upgrade`），绝不覆盖 Cellar/Scoop 目录；独立二进制安装则校验 SHA-256 后原子替换并在同目录保留单份 `.previous` 备份。

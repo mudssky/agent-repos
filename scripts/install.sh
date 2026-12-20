@@ -53,7 +53,13 @@ fi
 
 mkdir -p "$INSTALL_DIR"
 install -m 0755 "${TMP_DIR}/${ASSET}" "${INSTALL_DIR}/agent-repos"
-ln -sfn "${INSTALL_DIR}/agent-repos" "${INSTALL_DIR}/repos"
+if [ -L "$INSTALL_DIR/repos" ] && [ "$INSTALL_DIR/repos" -ef "$INSTALL_DIR/agent-repos" ]; then
+  echo "Short alias already installed: $INSTALL_DIR/repos"
+elif [ -e "$INSTALL_DIR/repos" ] || [ -L "$INSTALL_DIR/repos" ]; then
+  echo "Warning: existing $INSTALL_DIR/repos left unchanged" >&2
+elif ! ln -s agent-repos "$INSTALL_DIR/repos"; then
+  echo "Warning: could not create $INSTALL_DIR/repos" >&2
+fi
 
-echo "Installed: ${INSTALL_DIR}/agent-repos (short alias: ${INSTALL_DIR}/repos)"
+echo "Installed: ${INSTALL_DIR}/agent-repos"
 "${INSTALL_DIR}/agent-repos" --version

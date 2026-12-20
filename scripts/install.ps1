@@ -52,7 +52,22 @@ try {
 
   # Create lightweight repos.cmd shim so `repos` works without requiring Windows symlink privileges.
   $ShimPath = Join-Path $InstallDir "repos.cmd"
-  Set-Content -Path $ShimPath -Value "@echo off`r`n`"%~dp0agent-repos.exe`" %*`r`n" -Encoding Ascii
+  $Shim = "@echo off`r`n`"%~dp0agent-repos.exe`" %*`r`n"
+  try {
+    if (Test-Path -LiteralPath $ShimPath) {
+      $Item = Get-Item -LiteralPath $ShimPath -Force
+      if ($Item.PSIsContainer -or ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+          $Item.Length -gt ($Shim.Length + 2) -or [IO.File]::ReadAllText($ShimPath).Trim() -ne $Shim.Trim()) {
+        Write-Warning "Existing $ShimPath left unchanged"
+      }
+    } else {
+      $Stream = [IO.File]::Open($ShimPath, [IO.FileMode]::CreateNew)
+      try {
+        $Bytes = [Text.Encoding]::ASCII.GetBytes($Shim)
+        $Stream.Write($Bytes, 0, $Bytes.Length)
+      } finally { $Stream.Dispose() }
+    }
+  } catch { Write-Warning "Could not install ${ShimPath}: $_" }
 
   $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
   if ($UserPath -notlike "*$InstallDir*") {
@@ -60,7 +75,7 @@ try {
     Write-Host "Added $InstallDir to user PATH (restart your terminal to pick it up)."
   }
 
-  Write-Host "Installed: $TargetExe (short alias: $ShimPath)"
+  Write-Host "Installed: $TargetExe"
   & $TargetExe --version
 } finally {
   Remove-Item -Recurse -Force $TmpDir -ErrorAction SilentlyContinue

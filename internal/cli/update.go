@@ -53,6 +53,7 @@ type updateJSONOutput struct {
 	DryRun        bool                  `json:"dryRun,omitempty"`
 	Target        string                `json:"target,omitempty"`
 	Commands      []string              `json:"commands,omitempty"`
+	Alias         *ops.AliasResult      `json:"alias,omitempty"`
 	SkillSync     *ops.SkillSyncSummary `json:"skillSync,omitempty"`
 }
 
@@ -94,7 +95,7 @@ func executeUpdate(ctx context.Context, cmd *cobra.Command, l i18n.Language, che
 	installed := false
 	switch {
 	case !newer || check:
-		// Read-only check or already up to date.
+		// Skip binary installation. A current standalone install may still lack repos.
 	case dryRun:
 		if source != ops.InstallSourceStandalone {
 			commands, err = deps.previewManaged(ctx, source)
@@ -127,7 +128,12 @@ func executeUpdate(ctx context.Context, cmd *cobra.Command, l i18n.Language, che
 		skillSync = deps.syncSkill(ctx, target, source, l)
 	}
 
+	var alias *ops.AliasResult
+	if source == ops.InstallSourceStandalone && !check {
+		alias = ops.EnsureReposAlias(target, dryRun)
+	}
 	return renderUpdateOutput(cmd, l, jsonMode, updateRenderState{
+		alias:     alias,
 		rel:       rel,
 		source:    source,
 		target:    target,
@@ -140,6 +146,7 @@ func executeUpdate(ctx context.Context, cmd *cobra.Command, l i18n.Language, che
 }
 
 type updateRenderState struct {
+	alias     *ops.AliasResult
 	rel       ops.Release
 	source    ops.InstallSource
 	target    string
@@ -154,6 +161,7 @@ func renderUpdateOutput(cmd *cobra.Command, l i18n.Language, jsonMode bool, st u
 	out := cmd.OutOrStdout()
 	if jsonMode {
 		payload := updateJSONOutput{
+			Alias:         st.alias,
 			Current:       ops.Version,
 			Latest:        st.rel.Tag,
 			InstallSource: string(st.source),
@@ -186,6 +194,18 @@ func renderUpdateOutput(cmd *cobra.Command, l i18n.Language, jsonMode bool, st u
 		fmt.Fprintf(out, l.T("update.available"), ops.Version, st.rel.Tag)
 	default:
 		fmt.Fprintf(out, l.T("update.up_to_date"), ops.Version)
+	}
+	if a := st.alias; a != nil {
+		switch a.Status {
+		case "error":
+			fmt.Fprintf(out, l.T("update.alias_error"), a.Path, a.Detail)
+		case "created":
+			fmt.Fprintf(out, l.T("update.alias_created"), a.Path)
+		case "missing":
+			fmt.Fprintf(out, l.T("update.alias_missing"), a.Path)
+		case "conflict":
+			fmt.Fprintf(out, l.T("update.alias_conflict"), a.Path)
+		}
 	}
 	renderUpdateSkillSync(out, l, st.skillSync)
 	return nil

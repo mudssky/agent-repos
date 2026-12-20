@@ -636,6 +636,8 @@ agent-repos update --dry-run
 agent-repos update
 ```
 
+For standalone installs, a successful `update` restores a missing sibling `repos` (Windows: `repos.cmd`) even when already current. Existing entries are never replaced. Use `--dry-run` to preview; `--check` only checks versions. Homebrew and Scoop manage their own aliases.
+
 The interactive menu checks GitHub for a stable release in the background
 after a successful remote refresh, caching the result for one day.
 Set `AGENT_REPOS_UPDATE_CHECK=0` to disable automatic checks. Scripts and
