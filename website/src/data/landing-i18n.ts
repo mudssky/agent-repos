@@ -85,6 +85,19 @@ export interface LandingCopy {
   theaterStatusReady: string;
   theaterStatusPreview: string;
   theaterChapters: Array<{ id: string; title: string; detail: string }>;
+  faqEyebrow: string;
+  faqTitle: string;
+  faqSubtitle: string;
+  faqScenariosHeading: string;
+  faqScenarios: Array<{ tag: string; title: string; desc: string }>;
+  faqItems: Array<{
+    tag: string;
+    tone: 'emerald' | 'cyan' | 'indigo' | 'amber';
+    question: string;
+    verdict: string;
+    answer: string;
+    pills: string[];
+  }>;
   finalEyebrow: string;
   finalTitle: string;
   finalSubtitle: string;
@@ -99,7 +112,7 @@ export const LANDING_COPY: Record<LandingLang, LandingCopy> = {
     heroTitleLead: 'One Control Tower for Every Repo — ',
     heroTitleAccent: 'Built for Humans & Coding Agents.',
     heroSubtitle:
-      'Inspect 70+ Git repos in milliseconds, preview plans before touching a single branch, stream cross-repo Live Grep inside a Neovim-style TUI, and expose deterministic JSON to Claude Code & Codex.',
+      'In the AI coding era, one developer maintaining dozens of repos is becoming the new normal. Inspect every repo in milliseconds, preview plans before touching a branch, stream cross-repo Live Grep in a two-pane TUI, and expose deterministic JSON to Claude Code & Codex.',
     primaryCta: 'Get Started',
     secondaryCta: 'Watch Walkthrough',
     githubCta: 'Star on GitHub',
@@ -294,6 +307,71 @@ export const LANDING_COPY: Record<LandingLang, LandingCopy> = {
       { id: '03', title: 'Workspace Script Picker', detail: 'Fuzzy-filter QA & test scripts across every repo' },
       { id: '04', title: 'Streaming Live Grep', detail: 'Sub-second cross-repo search with inline code context' },
     ],
+    faqEyebrow: 'WHEN IT CLICKS & ARCHITECTURE BOUNDARIES',
+    faqTitle: 'Why a parent workspace — and why it does not pollute Agent context',
+    faqSubtitle:
+      'Unified visibility for humans and cross-repo agents at the root, with zero forced coupling when you want strict single-repo or Worktree isolation.',
+    faqScenariosHeading: 'When agent-repos pays off immediately',
+    faqScenarios: [
+      {
+        tag: 'SOLO · MULTI-REPO',
+        title: 'One developer, dozens of repos',
+        desc: 'AI makes shipping apps, CLIs, docs, and tools fast — hydrate a new machine in one command and see which repos are dirty or behind at a glance.',
+      },
+      {
+        tag: 'CROSS-REPO WORK',
+        title: 'Parallel multi-service delivery',
+        desc: 'Coordinate API, web, and SDK repos together with synchronized Worktree views instead of juggling stashes and half-switched branches.',
+      },
+      {
+        tag: 'NO SUBMODULE PAIN',
+        title: 'Escaping Git submodule drag',
+        desc: 'Keep the ergonomic grouped layout of a parent repo without recursive submodule slowdowns, detached HEAD traps, or noisy pointer commits.',
+      },
+      {
+        tag: 'MIXED BOUNDARIES',
+        title: 'Public, private, forks & runtime',
+        desc: 'Browse open-source repos, private services, read-only reference code, and ~/.claude / ~/.agents in one place while keeping every repo independent.',
+      },
+    ],
+    faqItems: [
+      {
+        tag: 'AGENT CONTEXT',
+        tone: 'emerald',
+        question: 'Does putting dozens of repos under one parent root pollute AI Agent context?',
+        verdict: 'No.',
+        answer:
+          'Modern coding agents retrieve files on demand via targeted search rather than loading the entire tree into the prompt. Every child stays an independent Git repo: stay at the root for cross-repo coordination, cd into a single repo for focused edits, or spin up isolated Worktrees via view create — while AGENTS.md, skills, and scanExplicit keep noisy repos out of sight.',
+        pills: ['On-demand retrieval', 'Independent Git repos', 'Single-repo sessions', 'Worktree isolation'],
+      },
+      {
+        tag: 'GRANULARITY',
+        tone: 'cyan',
+        question: 'Do I have to put every repository into one giant mega-workspace?',
+        verdict: 'Not at all.',
+        answer:
+          'Choose the boundary that matches your mental model: create smaller domain workspaces (e.g., core services, frontend apps, or personal tools) or run one unified personal control tower with groups, @tags, and scanExplicit folding archived and reference repos away by default.',
+        pills: ['Domain workspaces', 'Or one personal hub', '@group & !tag filters', 'Folded archives'],
+      },
+      {
+        tag: 'VS MONOREPO / SUBMODULE',
+        tone: 'indigo',
+        question: 'How is this different from a monolithic Monorepo or Git Submodules?',
+        verdict: 'Unified orchestration without merging Git history.',
+        answer:
+          'A Monorepo cannot cleanly mix public repos, private company repos, personal forks, and local ~/.agents configs; Git Submodules add detached HEAD friction and parent pointer-commit churn. agent-repos declares topology in one lightweight YAML over plain Git clones.',
+        pills: ['Separate permissions & CI', 'Zero pointer commits', 'Works with existing submodules'],
+      },
+      {
+        tag: 'ADOPTION BAR',
+        tone: 'amber',
+        question: 'I only work on 2–3 repos today — is this overkill?',
+        verdict: 'If plain git already feels effortless, stick with it.',
+        answer:
+          'agent-repos shines once you cross ~5+ active repos, run multiple agents in parallel, or keep reference codebases and agent configs alongside your code. Because it is a single zero-dependency binary that never rewrites child repo history, you can adopt or drop it at any time.',
+        pills: ['Zero lock-in', 'Single Go binary', 'Non-invasive'],
+      },
+    ],
     finalEyebrow: 'READY FOR TAKEOFF',
     finalTitle: 'Take command of your multi-repo workspace',
     finalSubtitle: 'Install the single Go binary in seconds. Works on existing submodule workspaces immediately — no manifest required to start.',
@@ -306,7 +384,7 @@ export const LANDING_COPY: Record<LandingLang, LandingCopy> = {
     heroTitleLead: '人与编程 Agent 共用的',
     heroTitleAccent: '多仓 Git 控制塔',
     heroSubtitle:
-      '毫秒级洞察 70+ 仓库状态，先只读预演再安全同步，在 Neovim 风格双栏 TUI 中实时流式跨仓搜代码，同时向 Claude Code / Codex 输出确定性 JSON 协议。',
+      'AI 时代，一个人同时维护几十个仓库正在成为常态。毫秒级洞察全盘状态，先只读预演再安全同步，在 Neovim 风格双栏 TUI 中实时流式跨仓搜代码，同时向 Claude Code / Codex 输出确定性 JSON 协议。',
     primaryCta: '快速开始',
     secondaryCta: '观看交互演示',
     githubCta: 'GitHub 源码',
@@ -491,14 +569,79 @@ export const LANDING_COPY: Record<LandingLang, LandingCopy> = {
     ],
     theaterEyebrow: '双语实景演练与宣传片',
     theaterTitle: '沉浸式观看多仓控制塔运转',
-    theaterSubtitle: '支持在线无缝切换英文 / 中文演示流；待 PV-008 双语解说成片发布后，此处将自动挂载 720p MP4 视频与 WebVTT 字幕轨。',
+    theaterSubtitle: '支持在线无缝切换英文 / 中文解说流，内置 720p 双语 MP4 实录与 WebVTT 字幕轨。',
     theaterStatusReady: '已接入双语 MP4 + WEBVTT 字幕',
-    theaterStatusPreview: '双语交互动图剧场 · 已预留 PV-008 视频与字幕槽位',
+    theaterStatusPreview: '双语交互动图剧场 · 支持 MP4 视频与字幕轨',
     theaterChapters: [
       { id: '01', title: '折叠状态控制塔', detail: '待处理、干净、未克隆、延迟与 @runtime 一屏掌握' },
       { id: '02', title: '批量勾选与动作面板', detail: 'Space 多选仓库，a 唤起上下文动作菜单' },
       { id: '03', title: '跨仓脚本检索器', detail: '模糊检索任意仓库的 QA、测试与构建脚本' },
       { id: '04', title: '流式跨仓 Live Grep', detail: '输入即搜，内置高亮上下文预览与编辑器跳转' },
+    ],
+    faqEyebrow: '适用场景与设计边界',
+    faqTitle: '为什么用父仓组织多仓？会不会污染 Agent 上下文？',
+    faqSubtitle:
+      '在根工作区保留人与跨仓 Agent 的全局视野，同时不牺牲单仓精修与 Worktree 强隔离——统一管理面，按需收缩工作面。',
+    faqScenariosHeading: '这 4 种时刻，agent-repos 会立刻派上用场',
+    faqScenarios: [
+      {
+        tag: '一人多仓常态',
+        title: '一个人同时养着几十个仓库',
+        desc: 'AI 让产出应用、工具、站点与技能库越来越快；换新机一键拉齐，一眼看清哪几个仓有未提交或落后远端。',
+      },
+      {
+        tag: '跨仓并行交付',
+        title: '多服务联调与多 Agent 并行',
+        desc: '后端、前端、SDK 分属不同仓库时，一条命令拉起多仓联动 Worktree，彻底告别反复 stash 切分支。',
+      },
+      {
+        tag: '摆脱 SUBMODULE',
+        title: '保留聚合便利，去掉指针痛苦',
+        desc: '习惯把相关业务仓放进同一个父仓里查看，但受够了 Git Submodule 的递归卡顿、Detached HEAD 与父仓指针噪音。',
+      },
+      {
+        tag: '多边界混管',
+        title: '开源、私仓、参考仓与运行配置',
+        desc: '把 GitHub 开源仓、公司私仓、第三方只读源码和本机 ~/.claude / ~/.agents 放进同一视图，各自守住独立边界。',
+      },
+    ],
+    faqItems: [
+      {
+        tag: '上下文边界',
+        tone: 'emerald',
+        question: '把几十个仓库放进同一个父仓，会不会污染 AI Agent 的上下文？',
+        verdict: '不会。',
+        answer:
+          '现代编程 Agent 依赖按需检索（glob / grep / 定点读文件），并非把整个目录全量塞进 Prompt。所有子仓都保持独立 Git 边界：跨仓联调站父仓，单仓精修直接切进子仓会话，需要强并发隔离时用 view create 开独立 Worktree；配合父仓 AGENTS.md、Skill 约束与 scanExplicit，反而比让 Agent 盲找路径更精准。',
+        pills: ['按需检索非全量吞入', '独立 Git 子仓', '单仓随时下沉', 'Worktree 强隔离'],
+      },
+      {
+        tag: '组织粒度',
+        tone: 'cyan',
+        question: '是不是必须把所有仓库都塞进同一个“大一统”总父仓？',
+        verdict: '完全不必。',
+        answer:
+          '父仓粒度完全由你决定：你可以按业务域或分类建多个中小型父仓（同类仓库聚合在一起，打开 IDE 或终端很顺手），也可以把全部活跃仓统一收进个人总控台，用 groups、@分组和 scanExplicit 把归档仓与参考仓默认折叠隐藏。',
+        pills: ['按分类建小父仓', '或全量总控台', '@group / !tag 切片', '归档仓默认折叠'],
+      },
+      {
+        tag: '架构对比',
+        tone: 'indigo',
+        question: '这和巨型 Monorepo 或 Git Submodule 有什么区别？',
+        verdict: '统一编排目录，但不强行合并 Git 历史。',
+        answer:
+          'Monorepo 很难混装开源仓、私仓、个人 Fork 和非 Git 的 ~/.agents 目录；Submodule 则在仓数上来后带来递归慢、Detached HEAD 和父仓频繁提交指针的问题。agent-repos 只在普通根仓放一份轻量 YAML 清单，子仓全是标准独立克隆。',
+        pills: ['独立提交与权限', '无父仓指针噪音', '兼容已有 Submodule'],
+      },
+      {
+        tag: '上手门槛',
+        tone: 'amber',
+        question: '如果我平时只维护 2–3 个仓库，现在用会不会太重？',
+        verdict: '平时只开两三个仓，原生 git 就已经够轻快了。',
+        answer:
+          '当你开始跨 5 个以上仓库、同时开多个 Agent 干活，或希望把参考源码和本机 Agent 配置纳入统一搜索时，它的收益会立刻放大。单一 Go 二进制零侵入，绝不改写子仓历史，随时启用、随时可退。',
+        pills: ['零锁定零侵入', '单一 Go 二进制', '随时可退'],
+      },
     ],
     finalEyebrow: '立即起飞',
     finalTitle: '接管你的多仓开发工作区',

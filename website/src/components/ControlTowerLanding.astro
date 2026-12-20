@@ -2,6 +2,7 @@
 import { LANDING_COPY, type LandingLang } from '../data/landing-i18n';
 import { SITE_META } from '../data/media';
 import BentoCapabilities from './BentoCapabilities.astro';
+import DesignFaq from './DesignFaq.astro';
 import DualModeWorkflow from './DualModeWorkflow.astro';
 import InstallTabs from './InstallTabs.astro';
 import TerminalStage from './TerminalStage.astro';
@@ -124,6 +125,9 @@ const altLangUrl = `${base}${copy.altLangHref}`;
 
   <!-- ── BILINGUAL VIDEO & WALKTHROUGH THEATER ────────────────────────────── -->
   <VideoShowcase lang={lang} copy={copy} />
+
+  <!-- ── WHEN IT CLICKS & ARCHITECTURE FAQ ────────────────────────────────── -->
+  <DesignFaq copy={copy} />
 
   <!-- ── FINAL CTA HORIZON ────────────────────────────────────────────────── -->
   <section class="py-16 sm:py-24 px-4 sm:px-6 lg:px-8 max-w-5xl mx-auto">
