@@ -112,7 +112,7 @@ export const LANDING_COPY: Record<LandingLang, LandingCopy> = {
     heroTitleLead: 'One Control Tower for Every Repo — ',
     heroTitleAccent: 'Built for Humans & Coding Agents.',
     heroSubtitle:
-      'In the AI coding era, one developer maintaining dozens of repos is becoming the new normal. Inspect every repo in milliseconds, preview plans before touching a branch, stream cross-repo Live Grep in a two-pane TUI, and expose deterministic JSON to Claude Code & Codex.',
+      'In the AI coding era, repos pile up by the dozens—daily momentum stays in 3–5 active projects, and deep work only fits one at a time. Keep the long tail quiet, inspect every repo in milliseconds, preview plans before touching a branch, stream cross-repo Live Grep in a two-pane TUI, and expose deterministic JSON to Claude Code & Codex.',
     primaryCta: 'Get Started',
     secondaryCta: 'Watch Walkthrough',
     githubCta: 'Star on GitHub',
@@ -315,8 +315,8 @@ export const LANDING_COPY: Record<LandingLang, LandingCopy> = {
     faqScenarios: [
       {
         tag: 'SOLO · MULTI-REPO',
-        title: 'One developer, dozens of repos',
-        desc: 'AI makes shipping apps, CLIs, docs, and tools fast — hydrate a new machine in one command and see which repos are dirty or behind at a glance.',
+        title: 'Dozens on disk, focus on a few',
+        desc: 'AI makes spinning up apps, CLIs, docs, and tools effortless while daily focus stays in 3–5 active repos — fold the long tail away, hydrate a new machine in one command, and spot dirty or behind repos at a glance.',
       },
       {
         tag: 'CROSS-REPO WORK',
@@ -384,7 +384,7 @@ export const LANDING_COPY: Record<LandingLang, LandingCopy> = {
     heroTitleLead: '人与编程 Agent 共用的',
     heroTitleAccent: '多仓 Git 控制塔',
     heroSubtitle:
-      'AI 时代，一个人同时维护几十个仓库正在成为常态。毫秒级洞察全盘状态，先只读预演再安全同步，在 Neovim 风格双栏 TUI 中实时流式跨仓搜代码，同时向 Claude Code / Codex 输出确定性 JSON 协议。',
+      'AI 时代，手里很容易攒出几十个仓库，日常高频推进的不过 3–5 个，而深度思考一次只容得下眼前这一个。把长尾安静折叠在后台，抬头毫秒级洞察全盘状态，先只读预演再安全同步，在 Neovim 风格双栏 TUI 中实时流式跨仓搜代码，同时向 Claude Code / Codex 输出确定性 JSON 协议。',
     primaryCta: '快速开始',
     secondaryCta: '观看交互演示',
     githubCta: 'GitHub 源码',
@@ -585,9 +585,9 @@ export const LANDING_COPY: Record<LandingLang, LandingCopy> = {
     faqScenariosHeading: '这 4 种时刻，agent-repos 会立刻派上用场',
     faqScenarios: [
       {
-        tag: '一人多仓常态',
-        title: '一个人同时养着几十个仓库',
-        desc: 'AI 让产出应用、工具、站点与技能库越来越快；换新机一键拉齐，一眼看清哪几个仓有未提交或落后远端。',
+        tag: '长尾几十仓',
+        title: '攒了几十个仓，日常只盯 3–5 个',
+        desc: 'AI 让起新应用、工具、站点与技能库越来越快，但注意力只够盯住少数活跃仓；平时安静折叠其余长尾，换新机一键拉齐，抬头一眼看清脏状态与落后远端。',
       },
       {
         tag: '跨仓并行交付',

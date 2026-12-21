@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md) · [Website & Docs](https://mudssky.github.io/agent-repos/) · [Interactive Demo](https://mudssky.github.io/agent-repos/#video-tour) · [FAQ & Context Boundaries](https://mudssky.github.io/agent-repos/#faq)
 
-In the AI coding era, one developer maintaining dozens of repos is becoming the new normal. `agent-repos` is a deterministic Go CLI & Neovim-style Control Tower TUI for developers and coding agents working across Git repositories: inspect workspace scope, search code across repos, preview read-only plans, and safely sync, commit, or push explicit changes.
+In the AI coding era, repos pile up by the dozens—daily momentum stays in 3–5 active projects, and deep work only fits one at a time. `agent-repos` is a deterministic Go CLI & Neovim-style Control Tower TUI for developers and coding agents working across Git repositories: keep long-tail repos quietly organized while you focus on what's in front of you, and inspect workspace scope, search code across repos, preview read-only plans, and safely sync, commit, or push explicit changes whenever you look up.
 
 ![agent-repos Control Tower TUI demo](docs/assets/tui-demo.gif)
 
@@ -52,7 +52,7 @@ my-workspace/                  # Ordinary Git root (tracks manifest, root AGENTS
 
 **When `agent-repos` pays off immediately:**
 
-- **One developer, dozens of repos**: AI makes shipping apps, CLIs, docs, and tools fast — hydrate a new machine in one command and see which repos are dirty or behind at a glance.
+- **Dozens on disk, focus on a few**: AI makes spinning up apps, CLIs, docs, and tools effortless while daily focus stays in 3–5 active repos — fold the long tail away, hydrate a new machine in one command, and spot dirty or behind repos the moment you look up.
 - **Parallel cross-repo delivery**: coordinate API, web, and SDK repos together with synchronized Worktree views (`agent-repos view`) instead of juggling stashes and half-switched branches.
 - **Escaping Git submodule drag**: keep the ergonomic grouped layout of a parent repo without recursive submodule slowdowns, detached HEAD traps, or noisy pointer commits.
 - **Mixed visibility boundaries**: browse open-source repos, private services, read-only `reference/` checkouts, and `~/.claude` / `~/.agents` in one place while keeping every repo independent.
