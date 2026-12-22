@@ -69,12 +69,12 @@ groups:
 	if err := json.Unmarshal([]byte(run(t, root, "status", "--since", "30d", "--json")), &repos); err != nil {
 		t.Fatal(err)
 	}
-	gotPaths = nil
+	sincePaths := make([]string, 0, len(repos))
 	for _, r := range repos {
-		gotPaths = append(gotPaths, r.Path)
+		sincePaths = append(sincePaths, r.Path)
 	}
-	if strings.Join(gotPaths, ",") != "apps/active,libs/sub" {
-		t.Fatalf("expected [apps/active libs/sub] for --since 30d, got %v", gotPaths)
+	if strings.Join(sincePaths, ",") != "apps/active,libs/sub" {
+		t.Fatalf("expected [apps/active libs/sub] for --since 30d, got %v", sincePaths)
 	}
 
 	// 4. --since combined with exec runs only on recently updated repos.
@@ -88,8 +88,8 @@ groups:
 	}
 
 	// 5. --dirty / --staged / --clean / --branch / --kind combinations.
-	activeDir := filepath.Join(root, "apps/active")
-	staleDir := filepath.Join(root, "apps/stale")
+	activeDir := filepath.Join(root, "apps", "active")
+	staleDir := filepath.Join(root, "apps", "stale")
 	stage(t, activeDir, "data", "staged-edit")
 	write(t, staleDir, "scratch.txt", "dirty-only")
 	mustGit(t, staleDir, "switch", "-c", "feat/filter")

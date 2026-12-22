@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/gitx"
@@ -17,6 +18,23 @@ import (
 	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
+
+func workspaceLanguageSetting(flags *pflag.FlagSet) string {
+	dir, _ := flags.GetString("directory")
+	top, _ := flags.GetBool("top")
+	noParent, _ := flags.GetBool("no-parent")
+	root, err := workspace.ResolveBoundedRoot(dir, flags.Changed("directory"), top, noParent)
+	if err != nil {
+		return ""
+	}
+	if _, cfg, err := config.LocalConfig(root); err == nil && cfg["ui.language"] != "" {
+		return cfg["ui.language"]
+	}
+	if m, err := manifest.Load(root); err == nil {
+		return m.UI["language"]
+	}
+	return ""
+}
 
 // CommandLanguage resolves the active UI language from CLI flag, env var,
 // workspace preferences, global config, and system locale.
@@ -31,19 +49,7 @@ func CommandLanguage(cmd *cobra.Command) i18n.Language {
 		value = os.Getenv("AGENT_REPOS_LANG")
 	}
 	if value == "" {
-		dir, _ := flags.GetString("directory")
-		top, _ := flags.GetBool("top")
-		noParent, _ := flags.GetBool("no-parent")
-		if root, err := workspace.ResolveBoundedRoot(dir, flags.Changed("directory"), top, noParent); err == nil {
-			if _, cfg, err := config.LocalConfig(root); err == nil {
-				value = cfg["ui.language"]
-			}
-			if value == "" {
-				if m, err := manifest.Load(root); err == nil {
-					value = m.UI["language"]
-				}
-			}
-		}
+		value = workspaceLanguageSetting(flags)
 	}
 	if value == "" {
 		if _, cfg, gf, err := config.GlobalConfig(); err == nil && gf != "" && gitx.Exists(gf) {
@@ -53,6 +59,43 @@ func CommandLanguage(cmd *cobra.Command) i18n.Language {
 	return i18n.Resolve(value)
 }
 
+func resolveAutoColumns(repos []workspace.Repository) []string {
+	showRemote := false
+	showDesc := false
+	for _, r := range repos {
+		if !showRemote && hasRecognizedRemote(r) {
+			showRemote = true
+		}
+		if !showDesc && strings.TrimSpace(r.Desc) != "" {
+			showDesc = true
+		}
+		if showRemote && showDesc {
+			break
+		}
+	}
+	cols := []string{"path"}
+	if showRemote {
+		cols = append(cols, "remote")
+	}
+	cols = append(cols, "source", "branch", "status")
+	if showDesc {
+		cols = append(cols, "desc")
+	}
+	return cols
+}
+
+func hasRecognizedRemote(r workspace.Repository) bool {
+	if r.Remote != "" {
+		return true
+	}
+	switch manifest.DetectRemotePlatform(r.Remote, r.EffectiveURL()) {
+	case "github", "gitea", "gitlab", "bitbucket":
+		return true
+	default:
+		return false
+	}
+}
+
 // ResolveColumns returns the ordered list of display columns for a repository table.
 // When raw is empty or "auto", the remote column is automatically included whenever
 // any repository declares a remote alias or resolves to a recognized hosting platform,
@@ -60,35 +103,7 @@ func CommandLanguage(cmd *cobra.Command) i18n.Language {
 func ResolveColumns(raw string, repos []workspace.Repository) []string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || trimmed == "auto" {
-		showRemote := false
-		showDesc := false
-		for _, r := range repos {
-			if !showRemote {
-				if r.Remote != "" {
-					showRemote = true
-				} else {
-					p := manifest.DetectRemotePlatform(r.Remote, r.EffectiveURL())
-					if p == "github" || p == "gitea" || p == "gitlab" || p == "bitbucket" {
-						showRemote = true
-					}
-				}
-			}
-			if !showDesc && strings.TrimSpace(r.Desc) != "" {
-				showDesc = true
-			}
-			if showRemote && showDesc {
-				break
-			}
-		}
-		cols := []string{"path"}
-		if showRemote {
-			cols = append(cols, "remote")
-		}
-		cols = append(cols, "source", "branch", "status")
-		if showDesc {
-			cols = append(cols, "desc")
-		}
-		return cols
+		return resolveAutoColumns(repos)
 	}
 	var cols []string
 	for part := range strings.SplitSeq(trimmed, ",") {

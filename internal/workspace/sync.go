@@ -14,7 +14,7 @@ import (
 
 // DetachedModule reports whether r is a branch-tracking submodule currently in detached HEAD state.
 func (r Repository) DetachedModule() bool {
-	return r.Kind == "submodule" && r.Branch == "(detached)" && r.Target != ""
+	return r.Kind == kindSubmodule && r.Branch == branchDetached && r.Target != ""
 }
 
 // Blocker returns a canonical English reason why r cannot be fast-forward synced, or empty if ready.
@@ -50,7 +50,7 @@ func (r Repository) Blocker() string {
 		return "local changes"
 	case r.Target == ".":
 		return "cannot inherit a detached parent branch"
-	case r.DetachedModule() || (r.Kind == "submodule" && r.Target == ""):
+	case r.DetachedModule() || (r.Kind == kindSubmodule && r.Target == ""):
 		return ""
 	case r.Branch == "" || r.Branch == "(detached)":
 		return "detached HEAD; switch to a tracking branch"
@@ -74,13 +74,6 @@ type syncPlanResult struct {
 func canDirtyRepoPush(r Repository) bool {
 	return !r.Missing && !r.IsDirLink() && r.Conflicts == 0 && r.Operation == "" &&
 		(r.Staged || r.Changes > 0) && r.Ahead > 0 && r.CanPush()
-}
-
-// Inspect both the detached checkout and the intended branch. An unpublished
-// commit on either one must not be lost when resuming branch-based development.
-func (r Repository) planContext(ctx context.Context) (string, error) {
-	res, err := r.planSyncContext(ctx, false)
-	return res.ffTarget, err
 }
 
 func withNetworkTimeout(parent context.Context) (context.Context, context.CancelFunc) {
@@ -481,6 +474,30 @@ func buildStrictPreflightResults(repos []Repository, failedPreflight, failedCate
 	return out
 }
 
+func restoreSubmodulePin(dir string, c manifest.Child, childDir, pin string) error {
+	if !gitx.Exists(filepath.Join(childDir, ".git")) {
+		return Initialize(dir, c)
+	}
+	r := Repository{Dir: childDir, Path: c.Path}
+	if err := r.Inspect(); err != nil {
+		return err
+	}
+	if r.Head == pin {
+		return nil
+	}
+	if r.Changes > 0 || r.Conflicts > 0 || r.Staged || r.Operation != "" {
+		return fmt.Errorf("%s: refusing to replace local changes", childDir)
+	}
+	if r.Branch == branchDetached {
+		refs, err := gitx.Git(childDir, "for-each-ref", "--contains", r.Head, "--count=1", "refs/heads", "refs/remotes", "refs/tags")
+		if err != nil || refs == "" {
+			return fmt.Errorf("%s: preserve detached HEAD on a branch before restoring", childDir)
+		}
+	}
+	_, err := gitx.Git(dir, "submodule", "update", "--checkout", "--", c.Path)
+	return err
+}
+
 // RestorePins recursively restores direct submodule gitlinks from parent index without pulling branches.
 func RestorePins(dir string, depth int) error {
 	if depth > 16 {
@@ -502,29 +519,8 @@ func RestorePins(dir string, depth int) error {
 			return err
 		}
 		childDir := filepath.Join(dir, c.Path)
-		if !gitx.Exists(filepath.Join(childDir, ".git")) {
-			if err := Initialize(dir, c); err != nil {
-				return err
-			}
-		} else {
-			r := Repository{Dir: childDir, Path: c.Path}
-			if err := r.Inspect(); err != nil {
-				return err
-			}
-			if r.Head != pin {
-				if r.Changes > 0 || r.Conflicts > 0 || r.Staged || r.Operation != "" {
-					return fmt.Errorf("%s: refusing to replace local changes", childDir)
-				}
-				if r.Branch == "(detached)" {
-					refs, err := gitx.Git(childDir, "for-each-ref", "--contains", r.Head, "--count=1", "refs/heads", "refs/remotes", "refs/tags")
-					if err != nil || refs == "" {
-						return fmt.Errorf("%s: preserve detached HEAD on a branch before restoring", childDir)
-					}
-				}
-				if _, err := gitx.Git(dir, "submodule", "update", "--checkout", "--", c.Path); err != nil {
-					return err
-				}
-			}
+		if err := restoreSubmodulePin(dir, c, childDir, pin); err != nil {
+			return err
 		}
 		if err := RestorePins(childDir, depth+1); err != nil {
 			return err

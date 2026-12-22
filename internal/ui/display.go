@@ -973,6 +973,40 @@ func renderOverviewTable(l i18n.Language, out io.Writer, rows []SummaryRow, show
 	return writeStyledTable(out, cols, colWidths, tableRows, pal, "  ", true, termW)
 }
 
+func writeOverviewFooterNotes(l i18n.Language, out io.Writer, s Summary, skipped []string, verbose bool, pal uiPalette, termW int) {
+	if len(s.Pins) > 0 {
+		fmt.Fprintf(out, l.T("menu.overview.snapshots"), len(s.Pins))
+		for _, pin := range s.Pins {
+			if termW > 4 {
+				pin = TruncatePathDisplay(pin, termW-4)
+			}
+			fmt.Fprintln(out, "    "+pin)
+		}
+	}
+	writeOverviewCountLine(out, pal, l.Tf("menu.overview.missing", len(s.Missing)), s.Missing, verbose)
+	writeOverviewCountLine(out, pal, l.Tf("menu.overview.lazy", len(s.Lazy)), s.Lazy, verbose)
+	writeOverviewCountLine(out, pal, l.Tf("menu.overview.deferred", len(s.Deferred)), s.Deferred, verbose)
+	if s.CachedCount > 0 {
+		ageText := "<1s"
+		if age := s.OldestCacheAge.Truncate(time.Second); age >= time.Second {
+			ageText = age.String()
+		}
+		fmt.Fprintln(out, pal.render(pal.dim, l.Tf("menu.overview.cached", s.CachedCount, ageText)))
+	}
+	writeOverviewCountLine(out, pal, l.Tf("menu.overview.skipped", len(skipped)), skipped, verbose)
+}
+
+func writeOverviewCountLine(out io.Writer, pal uiPalette, label string, names []string, verbose bool) {
+	if len(names) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "%s", pal.render(pal.dim, label))
+	if verbose {
+		fmt.Fprint(out, "  ", workspace.Names(names))
+	}
+	fmt.Fprintln(out)
+}
+
 // OverviewWithOptions prints the concise read-only workspace summary honoring column, sort, theme, and icon preferences.
 func OverviewWithOptions(l i18n.Language, out io.Writer, w *workspace.Workspace, verbose bool, opts DisplayOptions) error {
 	sortMode := opts.Sort
@@ -1012,51 +1046,7 @@ func OverviewWithOptions(l i18n.Language, out io.Writer, w *workspace.Workspace,
 			fmt.Fprintln(out, cleanLine)
 		}
 	}
-	pins := s.Pins
-	if len(pins) > 0 {
-		fmt.Fprintf(out, l.T("menu.overview.snapshots"), len(pins))
-		for _, pin := range pins {
-			if termW > 4 {
-				pin = TruncatePathDisplay(pin, termW-4)
-			}
-			fmt.Fprintln(out, "    "+pin)
-		}
-	}
-	if len(s.Missing) > 0 {
-		fmt.Fprintf(out, "%s", pal.render(pal.dim, l.Tf("menu.overview.missing", len(s.Missing))))
-		if verbose {
-			fmt.Fprint(out, "  ", workspace.Names(s.Missing))
-		}
-		fmt.Fprintln(out)
-	}
-	if len(s.Lazy) > 0 {
-		fmt.Fprintf(out, "%s", pal.render(pal.dim, l.Tf("menu.overview.lazy", len(s.Lazy))))
-		if verbose {
-			fmt.Fprint(out, "  ", workspace.Names(s.Lazy))
-		}
-		fmt.Fprintln(out)
-	}
-	if len(s.Deferred) > 0 {
-		fmt.Fprintf(out, "%s", pal.render(pal.dim, l.Tf("menu.overview.deferred", len(s.Deferred))))
-		if verbose {
-			fmt.Fprint(out, "  ", workspace.Names(s.Deferred))
-		}
-		fmt.Fprintln(out)
-	}
-	if s.CachedCount > 0 {
-		ageText := "<1s"
-		if age := s.OldestCacheAge.Truncate(time.Second); age >= time.Second {
-			ageText = age.String()
-		}
-		fmt.Fprintln(out, pal.render(pal.dim, l.Tf("menu.overview.cached", s.CachedCount, ageText)))
-	}
-	if len(w.Skipped) > 0 {
-		fmt.Fprintf(out, "%s", pal.render(pal.dim, l.Tf("menu.overview.skipped", len(w.Skipped))))
-		if verbose {
-			fmt.Fprint(out, "  ", workspace.Names(w.Skipped))
-		}
-		fmt.Fprintln(out)
-	}
+	writeOverviewFooterNotes(l, out, s, w.Skipped, verbose, pal, termW)
 	if opts.ShowHint && !opts.Plain {
 		hintLine := formatWrappedIndented(l.T("menu.overview.hint"), termW, "", func(v string) string { return pal.render(pal.dim, v) })
 		fmt.Fprintf(out, "\n%s\n", hintLine)

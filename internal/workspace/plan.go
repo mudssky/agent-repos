@@ -118,6 +118,88 @@ const (
 	dirLinkSkipReason  = "directory link (non-Git)"
 )
 
+const (
+	cliBinaryName        = "agent-repos"
+	actionPromptName     = "prompt"
+	commitMsgPlaceholder = "<message>"
+)
+
+type workspaceOptionFlags struct {
+	conflict      bool
+	missing       bool
+	hasCheckedOut bool
+	dirty         bool
+	blocked       bool
+	tracked       bool
+	lag           bool
+	lagBlocked    bool
+	pins          bool
+}
+
+func summarizeWorkspaceFlags(repos []Repository) workspaceOptionFlags {
+	var f workspaceOptionFlags
+	for _, r := range repos {
+		if r.IsLazyUncloned() || r.IsDirLink() {
+			continue
+		}
+		if r.Missing && r.Kind != kindLinked {
+			f.missing = true
+			continue
+		}
+		f.hasCheckedOut = true
+		if r.Behind > 0 && (r.Kind != kindSubmodule || r.Target != "") {
+			f.lag = true
+			f.lagBlocked = f.lagBlocked || r.Blocker() != ""
+		}
+		f.pins = f.pins || r.PointerChanged
+		f.conflict = f.conflict || r.Conflicts > 0
+		f.dirty = f.dirty || r.Staged || r.Changes > 0
+		f.blocked = f.blocked || r.Blocker() != ""
+		f.tracked = f.tracked || r.Kind != kindSubmodule || r.Target != ""
+	}
+	return f
+}
+
+func buildDefaultChoices(l i18n.Language, repos []Repository, f workspaceOptionFlags) []Choice {
+	var list []Choice
+	if _, err := (Delivery{Push: true}).Plan(repos); err == nil {
+		if f.lag && !f.lagBlocked {
+			list = append(list, Choice{"sync-commit-push", l.T("menu.opt.sync_commit_push")})
+		}
+		list = append(list, Choice{"commit-push", l.T("menu.opt.commit_push")})
+	}
+	if _, err := (Delivery{}).Plan(repos); err == nil {
+		if f.lag && !f.lagBlocked {
+			list = append(list, Choice{"sync-commit", l.T("menu.opt.sync_commit")})
+		}
+		list = append(list, Choice{PhaseCommit, l.T("menu.opt.commit")})
+	}
+	if _, err := (Delivery{Push: true, PushOnly: true}).Plan(repos); err == nil {
+		if f.lag && !f.lagBlocked {
+			list = append(list, Choice{"sync-push", l.T("menu.opt.sync_push")})
+		}
+		list = append(list, Choice{PhasePush, l.T("menu.opt.push")})
+	}
+	if f.lag && !f.lagBlocked {
+		list = append(list, Choice{"behind", l.T("menu.opt.behind")})
+	}
+	if !f.blocked && f.tracked {
+		list = append(list, Choice{actionSyncName, l.T("menu.opt.sync")})
+	}
+	if f.dirty || f.blocked {
+		list = append(list, Choice{actionPromptName, l.T("menu.opt.prompt_workspace")})
+	}
+	if f.pins {
+		if _, err := (Delivery{Snapshot: true}).Plan(repos); err == nil {
+			list = append(list, Choice{"snapshot", l.T("menu.opt.snapshot")})
+		}
+	}
+	if f.missing {
+		list = append(list, Choice{PhaseInit, l.T("menu.opt.init")})
+	}
+	return list
+}
+
 // Options computes the ordered menu/plan choices for repos.
 func Options(l i18n.Language, repos []Repository) []Choice {
 	if len(IncompleteRepos(repos)) > 0 {
@@ -127,73 +209,20 @@ func Options(l i18n.Language, repos []Repository) []Choice {
 			{"quit", l.T("menu.opt.quit")},
 		}
 	}
-	var conflict, missing, hasCheckedOut, dirty, blocked, tracked, lag, lagBlocked, pins bool
-	for _, r := range repos {
-		if r.IsLazyUncloned() || r.IsDirLink() {
-			continue
-		}
-		if r.Missing && r.Kind != kindLinked {
-			missing = true
-			continue
-		}
-		hasCheckedOut = true
-		if r.Behind > 0 && (r.Kind != "submodule" || r.Target != "") {
-			lag = true
-			lagBlocked = lagBlocked || r.Blocker() != ""
-		}
-		pins = pins || r.PointerChanged
-		conflict = conflict || r.Conflicts > 0
-		dirty = dirty || r.Staged || r.Changes > 0
-		blocked = blocked || r.Blocker() != ""
-		tracked = tracked || r.Kind != "submodule" || r.Target != ""
-	}
+	f := summarizeWorkspaceFlags(repos)
 	var list []Choice
 	switch {
-	case conflict:
-		list = append(list, Choice{"prompt", l.T("menu.opt.prompt_conflict")})
-	case lagBlocked:
-		list = append(list, Choice{"prompt", l.T("menu.opt.prompt_blocked_sync")})
-	case missing && !hasCheckedOut:
-		if !dirty && !lagBlocked {
+	case f.conflict:
+		list = append(list, Choice{actionPromptName, l.T("menu.opt.prompt_conflict")})
+	case f.lagBlocked:
+		list = append(list, Choice{actionPromptName, l.T("menu.opt.prompt_blocked_sync")})
+	case f.missing && !f.hasCheckedOut:
+		if !f.dirty && !f.lagBlocked {
 			list = append(list, Choice{"init-sync", l.T("menu.opt.init_sync")})
 		}
-		list = append(list, Choice{"init", l.T("menu.opt.init")})
+		list = append(list, Choice{PhaseInit, l.T("menu.opt.init")})
 	default:
-		if _, err := (Delivery{Push: true}).Plan(repos); err == nil {
-			if lag && !lagBlocked {
-				list = append(list, Choice{"sync-commit-push", l.T("menu.opt.sync_commit_push")})
-			}
-			list = append(list, Choice{"commit-push", l.T("menu.opt.commit_push")})
-		}
-		if _, err := (Delivery{}).Plan(repos); err == nil {
-			if lag && !lagBlocked {
-				list = append(list, Choice{"sync-commit", l.T("menu.opt.sync_commit")})
-			}
-			list = append(list, Choice{"commit", l.T("menu.opt.commit")})
-		}
-		if _, err := (Delivery{Push: true, PushOnly: true}).Plan(repos); err == nil {
-			if lag && !lagBlocked {
-				list = append(list, Choice{"sync-push", l.T("menu.opt.sync_push")})
-			}
-			list = append(list, Choice{"push", l.T("menu.opt.push")})
-		}
-		if lag && !lagBlocked {
-			list = append(list, Choice{"behind", l.T("menu.opt.behind")})
-		}
-		if !blocked && tracked {
-			list = append(list, Choice{"sync", l.T("menu.opt.sync")})
-		}
-		if dirty || blocked {
-			list = append(list, Choice{"prompt", l.T("menu.opt.prompt_workspace")})
-		}
-		if pins {
-			if _, err := (Delivery{Snapshot: true}).Plan(repos); err == nil {
-				list = append(list, Choice{"snapshot", l.T("menu.opt.snapshot")})
-			}
-		}
-		if missing {
-			list = append(list, Choice{"init", l.T("menu.opt.init")})
-		}
+		list = buildDefaultChoices(l, repos, f)
 	}
 	return append(list, Choice{"details", l.T("menu.opt.details")}, Choice{"quit", l.T("menu.opt.quit")})
 }
@@ -273,7 +302,7 @@ func makePointerDiffs(repos []Repository, moving map[string]bool) *PointerDiffs 
 	existing := existingPointers(repos)
 	var predicted []string
 	for _, r := range repos {
-		if moving[r.Path] && r.Kind == "submodule" && !r.PointerChanged {
+		if moving[r.Path] && r.Kind == kindSubmodule && !r.PointerChanged {
 			predicted = append(predicted, r.Path)
 		}
 	}
@@ -281,6 +310,367 @@ func makePointerDiffs(repos []Repository, moving map[string]bool) *PointerDiffs 
 		return nil
 	}
 	return &PointerDiffs{Existing: existing, Predicted: predicted}
+}
+
+func appendWorkspaceSkipped(p *ActionPlan, w *Workspace) {
+	for _, skip := range w.Skipped {
+		p.Skipped = append(p.Skipped, PlanIssue{Path: skip, Reason: "update=none"})
+	}
+}
+
+func planSyncAction(p *ActionPlan, w *Workspace, scopeArgs []string) {
+	p.CLISupported = true
+	p.CLI = append([]string{cliBinaryName, actionSyncName}, scopeArgs...)
+	p.SideEffects = PlanSideEffects{Network: true, WritesWorktree: true, WritesRefs: true}
+	p.Order = "children-first"
+	p.OrderReason = childrenFirstNote
+	moving := map[string]bool{}
+	hasTracked := false
+	order := 0
+	for _, r := range slices.Backward(w.Repos) {
+		switch {
+		case r.IsLazyUncloned():
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "lazy (not cloned)"})
+		case r.IsDirLink():
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: dirLinkSkipReason})
+		case r.Missing && r.Kind != kindLinked:
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "missing checkout"})
+		case r.Blocker() != "":
+			p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: r.Blocker()})
+		case r.Kind == kindSubmodule && r.Target == "":
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "pinned submodule"})
+		default:
+			hasTracked = true
+			if r.Behind > 0 || r.DetachedModule() {
+				order++
+				moving[r.Path] = true
+				effects := []string{"fast-forward to tracked upstream (verified against remote on execution)"}
+				if r.DetachedModule() {
+					effects = append(effects, "attach configured branch "+r.Target)
+				}
+				if r.Kind == kindSubmodule && !r.PointerChanged {
+					effects = append(effects, "expected to create submodule pointer difference in parent; not staged")
+				}
+				p.Targets = append(p.Targets, PlanTarget{
+					Path: r.Path, Operation: "fast-forward", Order: order, Effects: effects,
+				})
+			} else {
+				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "up to date locally (fetch may discover remote commits)"})
+			}
+		}
+	}
+	appendWorkspaceSkipped(p, w)
+	p.Available = len(p.Blocked) == 0 && hasTracked
+	p.PointerDifferences = makePointerDiffs(w.Repos, moving)
+	p.Notes = []string{LocalSourceNote, noImplicitStageMsg}
+}
+
+func planBehindAction(p *ActionPlan, w *Workspace, scopeArgs []string) {
+	p.CLISupported = true
+	p.CLI = appendUniqueArgs([]string{cliBinaryName, actionSyncName, "--behind"}, scopeArgs)
+	p.SideEffects = PlanSideEffects{Network: true, WritesWorktree: true, WritesRefs: true}
+	p.Order = "children-first"
+	p.OrderReason = childrenFirstNote
+	moving := map[string]bool{}
+	order := 0
+	for _, r := range slices.Backward(w.Repos) {
+		if r.Behind > 0 && (r.Kind != kindSubmodule || r.Target != "") {
+			if why := r.Blocker(); why != "" {
+				p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: why})
+				continue
+			}
+			order++
+			moving[r.Path] = true
+			effects := []string{fmt.Sprintf("fast-forward %d commit(s) behind local tracking ref", r.Behind)}
+			if r.DetachedModule() {
+				effects = append(effects, "attach configured branch "+r.Target)
+			}
+			if r.Kind == kindSubmodule && !r.PointerChanged {
+				effects = append(effects, "expected to create submodule pointer difference in parent; not staged")
+			}
+			p.Targets = append(p.Targets, PlanTarget{
+				Path: r.Path, Operation: "fast-forward", Order: order, Effects: effects,
+			})
+			continue
+		}
+		switch {
+		case r.IsLazyUncloned():
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "lazy (not cloned)"})
+		case r.IsDirLink():
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: dirLinkSkipReason})
+		case r.Kind == kindSubmodule && r.Target == "":
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "pinned submodule"})
+		case r.Blocker() != "":
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "not behind; untouched (" + r.Blocker() + ")"})
+		default:
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "not behind locally"})
+		}
+	}
+	appendWorkspaceSkipped(p, w)
+	p.Available = len(p.Blocked) == 0 && len(p.Targets) > 0
+	p.PointerDifferences = makePointerDiffs(w.Repos, moving)
+	p.Notes = []string{LocalSourceNote, noImplicitStageMsg}
+}
+
+func planRefreshAction(p *ActionPlan, w *Workspace, scopeArgs []string) {
+	p.CLISupported = true
+	p.CLI = append([]string{cliBinaryName, "status", "--fetch"}, scopeArgs...)
+	p.SideEffects = PlanSideEffects{Network: true, WritesRefs: true}
+	p.Order = "parallel-fetch"
+	p.OrderReason = "remote-tracking refs are fetched independently without touching worktrees"
+	order := 0
+	for _, r := range w.Repos {
+		if CanRefresh(r) {
+			order++
+			p.Targets = append(p.Targets, PlanTarget{
+				Path:      r.Path,
+				Operation: "fetch",
+				Order:     order,
+				Effects:   []string{"update remote-tracking ref " + r.Upstream + " without moving HEAD"},
+			})
+			continue
+		}
+		why := r.Blocker()
+		if r.IsDirLink() && why == "" {
+			why = dirLinkSkipReason
+		} else if why == "" {
+			why = "no same-name origin tracking branch"
+		}
+		p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: why})
+	}
+	appendWorkspaceSkipped(p, w)
+	p.Available = len(p.Targets) > 0
+}
+
+func planInitAction(p *ActionPlan, action string, w *Workspace) {
+	p.CLISupported = true
+	if action == PhaseInit {
+		p.CLI = []string{cliBinaryName, PhaseInit}
+	} else {
+		p.CLI = []string{cliBinaryName, actionSyncName, "--init"}
+	}
+	p.SideEffects = PlanSideEffects{Network: true, WritesWorktree: true, WritesRefs: true}
+	p.Order = "parents-first-init"
+	p.OrderReason = "initialize parent checkouts before nested manifests or submodules"
+	order := 0
+	for _, r := range w.Repos {
+		switch {
+		case r.IsLazyUncloned():
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "lazy (not cloned)"})
+		case r.IsDirLink():
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: dirLinkSkipReason})
+		case r.Kind == kindLinked && r.Missing:
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "linked repository is not cloned by init"})
+		case r.Missing:
+			order++
+			p.Targets = append(p.Targets, PlanTarget{
+				Path: r.Path, Operation: PhaseInit, Order: order,
+				Effects: []string{"clone or initialize checkout from trusted manifest"},
+			})
+		case action == "init-sync":
+			switch {
+			case r.Blocker() != "":
+				p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: r.Blocker()})
+			case r.Kind == kindSubmodule && r.Target == "":
+				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "pinned submodule"})
+			case r.Behind > 0 || r.DetachedModule():
+				order++
+				p.Targets = append(p.Targets, PlanTarget{
+					Path: r.Path, Operation: "fast-forward", Order: order,
+					Effects: []string{"fast-forward after initialization"},
+				})
+			}
+		}
+	}
+	appendWorkspaceSkipped(p, w)
+	p.Available = len(p.Blocked) == 0 && len(p.Targets) > 0
+}
+
+func planLockedAction(p *ActionPlan, w *Workspace) {
+	p.CLISupported = true
+	p.CLI = []string{cliBinaryName, actionSyncName, "--locked"}
+	p.SideEffects = PlanSideEffects{WritesWorktree: true, WritesRefs: true}
+	p.Order = "parents-first-restore"
+	p.OrderReason = "restore direct submodule gitlinks from parent index recursively"
+	order := 0
+	for _, r := range w.Repos {
+		switch {
+		case r.Kind != kindSubmodule:
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "not a submodule"})
+		case r.Missing:
+			order++
+			p.Targets = append(p.Targets, PlanTarget{
+				Path: r.Path, Operation: "restore-pin", Order: order,
+				Effects: []string{"initialize missing submodule at indexed commit"},
+			})
+		case !r.PointerChanged:
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "already at indexed commit"})
+		case r.Changes > 0 || r.Conflicts > 0 || r.Staged || r.Operation != "":
+			p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: "local changes"})
+		default:
+			order++
+			p.Targets = append(p.Targets, PlanTarget{
+				Path: r.Path, Operation: "restore-pin", Order: order,
+				Effects: []string{"checkout indexed commit without fetching branches"},
+			})
+		}
+	}
+	appendWorkspaceSkipped(p, w)
+	p.Available = len(p.Blocked) == 0 && len(p.Targets) > 0
+	p.Notes = []string{"restores submodules to indexed commits only; manifest clones are untouched"}
+}
+
+func deliveryActionCLI(action string, scopeArgs []string) []string {
+	switch action {
+	case PhaseCommit:
+		return append([]string{cliBinaryName, PhaseCommit, "-m", commitMsgPlaceholder}, scopeArgs...)
+	case "commit-push":
+		return append([]string{cliBinaryName, PhaseCommit, "-m", commitMsgPlaceholder, "--push"}, scopeArgs...)
+	case "sync-commit":
+		return append([]string{cliBinaryName, PhaseCommit, "-m", commitMsgPlaceholder, "--sync-first"}, scopeArgs...)
+	case "sync-commit-push":
+		return append([]string{cliBinaryName, PhaseCommit, "-m", commitMsgPlaceholder, "--sync-first", "--push"}, scopeArgs...)
+	case PhasePush:
+		return append([]string{cliBinaryName, PhasePush}, scopeArgs...)
+	case "sync-push":
+		return append([]string{cliBinaryName, PhasePush, "--sync-first"}, scopeArgs...)
+	case "snapshot":
+		return append([]string{cliBinaryName, PhaseCommit, "--snapshot", "-m", commitMsgPlaceholder}, scopeArgs...)
+	case "snapshot-push":
+		return append([]string{cliBinaryName, PhaseCommit, "--snapshot", "-m", commitMsgPlaceholder, "--push"}, scopeArgs...)
+	default:
+		return nil
+	}
+}
+
+func appendDeliveryTargets(p *ActionPlan, d Delivery, changes []Change, order *int, touched map[string]bool) {
+	for _, c := range changes {
+		*order++
+		touched[c.Repo.Path] = true
+		op := PhasePush
+		var effects []string
+		if c.Commit && d.Push {
+			op = "commit+push"
+		} else if c.Commit {
+			op = PhaseCommit
+		}
+		if len(c.Links) > 0 {
+			var linkPaths []string
+			for _, child := range c.Links {
+				linkPaths = append(linkPaths, child.Path)
+			}
+			effects = append(effects, "record submodule snapshot(s): "+strings.Join(linkPaths, ", "))
+		}
+		if c.Repo.Staged {
+			effects = append(effects, fmt.Sprintf("commit %d staged file(s) only", len(c.Repo.StagedFiles)))
+		}
+		if d.Push {
+			effects = append(effects, "push existing and new ahead commits to "+c.Repo.Upstream)
+		}
+		p.Targets = append(p.Targets, PlanTarget{
+			Path: c.Repo.Path, Operation: op, Order: *order, Effects: effects,
+		})
+	}
+}
+
+func planDeliveryAction(p *ActionPlan, action string, w *Workspace, scopeArgs []string) {
+	d := Delivery{
+		PushOnly:  action == PhasePush || action == "sync-push",
+		Push:      strings.HasSuffix(action, PhasePush),
+		Snapshot:  strings.HasPrefix(action, "snapshot"),
+		SyncFirst: strings.HasPrefix(action, "sync-"),
+	}
+	p.CLISupported = true
+	p.CLI = deliveryActionCLI(action, scopeArgs)
+	p.SideEffects = PlanSideEffects{
+		Network:          d.SyncFirst || d.Push,
+		WritesWorktree:   d.SyncFirst,
+		WritesRefs:       true,
+		UpdatesSnapshots: d.Snapshot,
+		Pushes:           d.Push,
+	}
+	p.Order = "children-first"
+	p.OrderReason = childrenFirstNote
+
+	moving := map[string]bool{}
+	touched := map[string]bool{}
+	order := 0
+	if d.SyncFirst {
+		for _, r := range slices.Backward(w.Repos) {
+			if r.Behind <= 0 || (r.Kind == kindSubmodule && r.Target == "") {
+				continue
+			}
+			if why := r.Blocker(); why != "" {
+				p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: why})
+				continue
+			}
+			order++
+			moving[r.Path] = true
+			touched[r.Path] = true
+			p.Targets = append(p.Targets, PlanTarget{
+				Path: r.Path, Operation: "fast-forward", Order: order,
+				Effects: []string{fmt.Sprintf("fast-forward %d commit(s) before delivery", r.Behind)},
+			})
+		}
+	}
+	if changes, err := d.Plan(w.Repos); err != nil {
+		p.Available = false
+		p.Notes = append(p.Notes, err.Error())
+	} else {
+		appendDeliveryTargets(p, d, changes, &order, touched)
+	}
+	for _, r := range w.Repos {
+		if !touched[r.Path] {
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "no staged changes or ahead commits for this action"})
+		}
+	}
+	appendWorkspaceSkipped(p, w)
+	p.Available = p.Available && len(p.Blocked) == 0 && len(p.Targets) > 0
+	p.PointerDifferences = makePointerDiffs(w.Repos, moving)
+	if !d.Snapshot {
+		p.Notes = append(p.Notes, noImplicitStageMsg)
+	}
+	if d.Push {
+		p.Notes = append(p.Notes, "explicit push authorization required; pushes include existing ahead commits")
+	}
+}
+
+func planPromptAction(p *ActionPlan, w *Workspace, scopeArgs []string) {
+	p.CLISupported = true
+	p.CLI = append([]string{cliBinaryName, actionPromptName}, scopeArgs...)
+	p.Order = "workspace-order"
+	order := 0
+	for _, r := range w.Repos {
+		if r.Conflicts > 0 || r.Missing || r.Staged || r.Changes > 0 || r.Behind > 0 || r.Blocker() != "" {
+			order++
+			p.Targets = append(p.Targets, PlanTarget{
+				Path: r.Path, Operation: "review", Order: order,
+				Effects: []string{"include in read-only handoff prompt"},
+			})
+		}
+	}
+	appendWorkspaceSkipped(p, w)
+	p.PointerDifferences = makePointerDiffs(w.Repos, nil)
+	p.Notes = []string{"read-only handoff; does not modify files, refs, or invoke external commands"}
+}
+
+func planResolveAction(p *ActionPlan, w *Workspace) {
+	p.CLISupported = false
+	p.CLIGap = "interactive menu action; configure resolveCommand and run 'agent-repos auto' or resolve conflicts manually"
+	p.SideEffects = PlanSideEffects{WritesWorktree: true, InvokesCommand: true}
+	p.Order = "workspace-order"
+	order := 0
+	for _, r := range w.Repos {
+		if r.Conflicts > 0 {
+			order++
+			p.Targets = append(p.Targets, PlanTarget{
+				Path: r.Path, Operation: "resolve-conflicts", Order: order,
+				Effects: []string{fmt.Sprintf("resolve and stage %d conflicted text file(s)", r.Conflicts)},
+			})
+		}
+	}
+	appendWorkspaceSkipped(p, w)
+	p.Available = len(p.Targets) > 0
 }
 
 // BuildActionPlan computes the deterministic ActionPlan for a single action ID.
@@ -291,386 +681,24 @@ func BuildActionPlan(action string, w *Workspace, scope PlanScope, recommended b
 		Recommended: recommended,
 	}
 	scopeArgs := scopeCLIArgs(scope)
-	addWorkspaceSkipped := func() {
-		for _, skip := range w.Skipped {
-			p.Skipped = append(p.Skipped, PlanIssue{Path: skip, Reason: "update=none"})
-		}
-	}
 
 	switch action {
-	case "sync":
-		p.CLISupported = true
-		p.CLI = append([]string{"agent-repos", "sync"}, scopeArgs...)
-		p.SideEffects = PlanSideEffects{Network: true, WritesWorktree: true, WritesRefs: true}
-		p.Order = "children-first"
-		p.OrderReason = childrenFirstNote
-		moving := map[string]bool{}
-		hasTracked := false
-		order := 0
-		for _, r := range slices.Backward(w.Repos) {
-
-			if r.IsLazyUncloned() {
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "lazy (not cloned)"})
-				continue
-			}
-			if r.IsDirLink() {
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: dirLinkSkipReason})
-				continue
-			}
-			if r.Missing && r.Kind != kindLinked {
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "missing checkout"})
-				continue
-			}
-			if why := r.Blocker(); why != "" {
-				p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: why})
-				continue
-			}
-			if r.Kind == "submodule" && r.Target == "" {
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "pinned submodule"})
-				continue
-			}
-			hasTracked = true
-			if r.Behind > 0 || r.DetachedModule() {
-				order++
-				moving[r.Path] = true
-				effects := []string{"fast-forward to tracked upstream (verified against remote on execution)"}
-				if r.DetachedModule() {
-					effects = append(effects, "attach configured branch "+r.Target)
-				}
-				if r.Kind == "submodule" && !r.PointerChanged {
-					effects = append(effects, "expected to create submodule pointer difference in parent; not staged")
-				}
-				p.Targets = append(p.Targets, PlanTarget{
-					Path:      r.Path,
-					Operation: "fast-forward",
-					Order:     order,
-					Effects:   effects,
-				})
-			} else {
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "up to date locally (fetch may discover remote commits)"})
-			}
-		}
-		addWorkspaceSkipped()
-		p.Available = len(p.Blocked) == 0 && hasTracked
-		p.PointerDifferences = makePointerDiffs(w.Repos, moving)
-		p.Notes = []string{LocalSourceNote, noImplicitStageMsg}
-
+	case actionSyncName:
+		planSyncAction(&p, w, scopeArgs)
 	case "behind":
-		p.CLISupported = true
-		p.CLI = appendUniqueArgs([]string{"agent-repos", "sync", "--behind"}, scopeArgs)
-		p.SideEffects = PlanSideEffects{Network: true, WritesWorktree: true, WritesRefs: true}
-		p.Order = "children-first"
-		p.OrderReason = childrenFirstNote
-		moving := map[string]bool{}
-		order := 0
-		for _, r := range slices.Backward(w.Repos) {
-
-			if r.Behind > 0 && (r.Kind != "submodule" || r.Target != "") {
-				if why := r.Blocker(); why != "" {
-					p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: why})
-					continue
-				}
-				order++
-				moving[r.Path] = true
-				effects := []string{fmt.Sprintf("fast-forward %d commit(s) behind local tracking ref", r.Behind)}
-				if r.DetachedModule() {
-					effects = append(effects, "attach configured branch "+r.Target)
-				}
-				if r.Kind == "submodule" && !r.PointerChanged {
-					effects = append(effects, "expected to create submodule pointer difference in parent; not staged")
-				}
-				p.Targets = append(p.Targets, PlanTarget{
-					Path:      r.Path,
-					Operation: "fast-forward",
-					Order:     order,
-					Effects:   effects,
-				})
-				continue
-			}
-			switch {
-			case r.IsLazyUncloned():
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "lazy (not cloned)"})
-			case r.IsDirLink():
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: dirLinkSkipReason})
-			case r.Kind == "submodule" && r.Target == "":
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "pinned submodule"})
-			case r.Blocker() != "":
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "not behind; untouched (" + r.Blocker() + ")"})
-			default:
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "not behind locally"})
-			}
-		}
-		addWorkspaceSkipped()
-		p.Available = len(p.Blocked) == 0 && len(p.Targets) > 0
-		p.PointerDifferences = makePointerDiffs(w.Repos, moving)
-		p.Notes = []string{LocalSourceNote, noImplicitStageMsg}
-
+		planBehindAction(&p, w, scopeArgs)
 	case "refresh":
-		p.CLISupported = true
-		p.CLI = append([]string{"agent-repos", "status", "--fetch"}, scopeArgs...)
-		p.SideEffects = PlanSideEffects{Network: true, WritesRefs: true}
-		p.Order = "parallel-fetch"
-		p.OrderReason = "remote-tracking refs are fetched independently without touching worktrees"
-		order := 0
-		for _, r := range w.Repos {
-			if CanRefresh(r) {
-				order++
-				p.Targets = append(p.Targets, PlanTarget{
-					Path:      r.Path,
-					Operation: "fetch",
-					Order:     order,
-					Effects:   []string{"update remote-tracking ref " + r.Upstream + " without moving HEAD"},
-				})
-			} else {
-				why := r.Blocker()
-				if r.IsDirLink() && why == "" {
-					why = dirLinkSkipReason
-				} else if why == "" {
-					why = "no same-name origin tracking branch"
-				}
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: why})
-			}
-		}
-		addWorkspaceSkipped()
-		p.Available = len(p.Targets) > 0
-
-	case "init", "init-sync":
-		p.CLISupported = true
-		if action == "init" {
-			p.CLI = []string{"agent-repos", "init"}
-		} else {
-			p.CLI = []string{"agent-repos", "sync", "--init"}
-		}
-		p.SideEffects = PlanSideEffects{Network: true, WritesWorktree: true, WritesRefs: true}
-		p.Order = "parents-first-init"
-		p.OrderReason = "initialize parent checkouts before nested manifests or submodules"
-		order := 0
-		for _, r := range w.Repos {
-			if r.IsLazyUncloned() {
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "lazy (not cloned)"})
-				continue
-			}
-			if r.IsDirLink() {
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: dirLinkSkipReason})
-				continue
-			}
-			if r.Kind == "linked" && r.Missing {
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "linked repository is not cloned by init"})
-				continue
-			}
-			if r.Missing {
-				order++
-				p.Targets = append(p.Targets, PlanTarget{
-					Path:      r.Path,
-					Operation: "init",
-					Order:     order,
-					Effects:   []string{"clone or initialize checkout from trusted manifest"},
-				})
-			} else if action == "init-sync" {
-				if why := r.Blocker(); why != "" {
-					p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: why})
-				} else if r.Kind == "submodule" && r.Target == "" {
-					p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "pinned submodule"})
-				} else if r.Behind > 0 || r.DetachedModule() {
-					order++
-					p.Targets = append(p.Targets, PlanTarget{
-						Path:      r.Path,
-						Operation: "fast-forward",
-						Order:     order,
-						Effects:   []string{"fast-forward after initialization"},
-					})
-				}
-			}
-		}
-		addWorkspaceSkipped()
-		p.Available = len(p.Blocked) == 0 && len(p.Targets) > 0
-
+		planRefreshAction(&p, w, scopeArgs)
+	case PhaseInit, "init-sync":
+		planInitAction(&p, action, w)
 	case "locked":
-		p.CLISupported = true
-		p.CLI = []string{"agent-repos", "sync", "--locked"}
-		p.SideEffects = PlanSideEffects{WritesWorktree: true, WritesRefs: true}
-		p.Order = "parents-first-restore"
-		p.OrderReason = "restore direct submodule gitlinks from parent index recursively"
-		order := 0
-		for _, r := range w.Repos {
-			if r.Kind != "submodule" {
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "not a submodule"})
-				continue
-			}
-			if r.Missing {
-				order++
-				p.Targets = append(p.Targets, PlanTarget{
-					Path: r.Path, Operation: "restore-pin", Order: order,
-					Effects: []string{"initialize missing submodule at indexed commit"},
-				})
-				continue
-			}
-			if !r.PointerChanged {
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "already at indexed commit"})
-				continue
-			}
-			if r.Changes > 0 || r.Conflicts > 0 || r.Staged || r.Operation != "" {
-				p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: "local changes"})
-				continue
-			}
-			order++
-			p.Targets = append(p.Targets, PlanTarget{
-				Path: r.Path, Operation: "restore-pin", Order: order,
-				Effects: []string{"checkout indexed commit without fetching branches"},
-			})
-		}
-		addWorkspaceSkipped()
-		p.Available = len(p.Blocked) == 0 && len(p.Targets) > 0
-		p.Notes = []string{"restores submodules to indexed commits only; manifest clones are untouched"}
-
-	case "commit", "commit-push", "sync-commit", "sync-commit-push", "push", "sync-push", "snapshot", "snapshot-push":
-		d := Delivery{
-			PushOnly:  action == "push" || action == "sync-push",
-			Push:      strings.HasSuffix(action, "push"),
-			Snapshot:  strings.HasPrefix(action, "snapshot"),
-			SyncFirst: strings.HasPrefix(action, "sync-"),
-		}
-		p.CLISupported = true
-		switch action {
-		case "commit":
-			p.CLI = append([]string{"agent-repos", "commit", "-m", "<message>"}, scopeArgs...)
-		case "commit-push":
-			p.CLI = append([]string{"agent-repos", "commit", "-m", "<message>", "--push"}, scopeArgs...)
-		case "sync-commit":
-			p.CLI = append([]string{"agent-repos", "commit", "-m", "<message>", "--sync-first"}, scopeArgs...)
-		case "sync-commit-push":
-			p.CLI = append([]string{"agent-repos", "commit", "-m", "<message>", "--sync-first", "--push"}, scopeArgs...)
-		case "push":
-			p.CLI = append([]string{"agent-repos", "push"}, scopeArgs...)
-		case "sync-push":
-			p.CLI = append([]string{"agent-repos", "push", "--sync-first"}, scopeArgs...)
-		case "snapshot":
-			p.CLI = append([]string{"agent-repos", "commit", "--snapshot", "-m", "<message>"}, scopeArgs...)
-		case "snapshot-push":
-			p.CLI = append([]string{"agent-repos", "commit", "--snapshot", "-m", "<message>", "--push"}, scopeArgs...)
-		}
-		p.SideEffects = PlanSideEffects{
-			Network:          d.SyncFirst || d.Push,
-			WritesWorktree:   d.SyncFirst,
-			WritesRefs:       true,
-			UpdatesSnapshots: d.Snapshot,
-			Pushes:           d.Push,
-		}
-		p.Order = "children-first"
-		p.OrderReason = childrenFirstNote
-
-		moving := map[string]bool{}
-		touched := map[string]bool{}
-		order := 0
-		if d.SyncFirst {
-			for _, r := range slices.Backward(w.Repos) {
-				if r.Behind > 0 && (r.Kind != "submodule" || r.Target != "") {
-					if why := r.Blocker(); why != "" {
-						p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: why})
-					} else {
-						order++
-						moving[r.Path] = true
-						touched[r.Path] = true
-						p.Targets = append(p.Targets, PlanTarget{
-							Path:      r.Path,
-							Operation: "fast-forward",
-							Order:     order,
-							Effects:   []string{fmt.Sprintf("fast-forward %d commit(s) before delivery", r.Behind)},
-						})
-					}
-				}
-			}
-		}
-		changes, err := d.Plan(w.Repos)
-		if err != nil {
-			p.Available = false
-			p.Notes = append(p.Notes, err.Error())
-		} else {
-			for _, c := range changes {
-				order++
-				touched[c.Repo.Path] = true
-				op := "push"
-				var effects []string
-				if c.Commit && d.Push {
-					op = "commit+push"
-				} else if c.Commit {
-					op = "commit"
-				}
-				if len(c.Links) > 0 {
-					var linkPaths []string
-					for _, child := range c.Links {
-						linkPaths = append(linkPaths, child.Path)
-					}
-					effects = append(effects, "record submodule snapshot(s): "+strings.Join(linkPaths, ", "))
-				}
-				if c.Repo.Staged {
-					effects = append(effects, fmt.Sprintf("commit %d staged file(s) only", len(c.Repo.StagedFiles)))
-				}
-				if d.Push {
-					effects = append(effects, "push existing and new ahead commits to "+c.Repo.Upstream)
-				}
-				p.Targets = append(p.Targets, PlanTarget{
-					Path:      c.Repo.Path,
-					Operation: op,
-					Order:     order,
-					Effects:   effects,
-				})
-			}
-		}
-		for _, r := range w.Repos {
-			if !touched[r.Path] {
-				p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "no staged changes or ahead commits for this action"})
-			}
-		}
-		addWorkspaceSkipped()
-		p.Available = p.Available && len(p.Blocked) == 0 && len(p.Targets) > 0
-		p.PointerDifferences = makePointerDiffs(w.Repos, moving)
-		if !d.Snapshot {
-			p.Notes = append(p.Notes, noImplicitStageMsg)
-		}
-		if d.Push {
-			p.Notes = append(p.Notes, "explicit push authorization required; pushes include existing ahead commits")
-		}
-
-	case "prompt":
-		p.CLISupported = true
-		p.CLI = append([]string{"agent-repos", "prompt"}, scopeArgs...)
-		p.Order = "workspace-order"
-		order := 0
-		for _, r := range w.Repos {
-			if r.Conflicts > 0 || r.Missing || r.Staged || r.Changes > 0 || r.Behind > 0 || r.Blocker() != "" {
-				order++
-				p.Targets = append(p.Targets, PlanTarget{
-					Path:      r.Path,
-					Operation: "review",
-					Order:     order,
-					Effects:   []string{"include in read-only handoff prompt"},
-				})
-			}
-		}
-		addWorkspaceSkipped()
-		p.PointerDifferences = makePointerDiffs(w.Repos, nil)
-		p.Notes = []string{"read-only handoff; does not modify files, refs, or invoke external commands"}
-
+		planLockedAction(&p, w)
+	case PhaseCommit, "commit-push", "sync-commit", "sync-commit-push", PhasePush, "sync-push", "snapshot", "snapshot-push":
+		planDeliveryAction(&p, action, w, scopeArgs)
+	case actionPromptName:
+		planPromptAction(&p, w, scopeArgs)
 	case "resolve":
-		p.CLISupported = false
-		p.CLIGap = "interactive menu action; configure resolveCommand and run 'agent-repos auto' or resolve conflicts manually"
-		p.SideEffects = PlanSideEffects{WritesWorktree: true, InvokesCommand: true}
-		p.Order = "workspace-order"
-		order := 0
-		for _, r := range w.Repos {
-			if r.Conflicts > 0 {
-				order++
-				p.Targets = append(p.Targets, PlanTarget{
-					Path:      r.Path,
-					Operation: "resolve-conflicts",
-					Order:     order,
-					Effects:   []string{fmt.Sprintf("resolve and stage %d conflicted text file(s)", r.Conflicts)},
-				})
-			}
-		}
-		addWorkspaceSkipped()
-		p.Available = len(p.Targets) > 0
+		planResolveAction(&p, w)
 
 	default:
 		p.CLISupported = false

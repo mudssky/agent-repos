@@ -7,8 +7,29 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/ui"
 )
+
+func printLocalizedFlagGroup(out interface{ Write([]byte) (int, error) }, l i18n.Language, name string, flags *pflag.FlagSet) {
+	if !flags.HasAvailableFlags() {
+		return
+	}
+	fmt.Fprintln(out, "\n"+name)
+	flags.VisitAll(func(f *pflag.Flag) {
+		if f.Hidden {
+			return
+		}
+		label := "    --" + f.Name
+		if f.Shorthand != "" {
+			label = "-" + f.Shorthand + ", --" + f.Name
+		}
+		if f.Value.Type() == "string" {
+			label += " <值>"
+		}
+		fmt.Fprintf(out, "  %-24s %s\n", label, l.FlagDesc(f.Name))
+	})
+}
 
 func installHelp(root *cobra.Command) {
 	original := root.HelpFunc()
@@ -31,28 +52,8 @@ func installHelp(root *cobra.Command) {
 				}
 			}
 		}
-		for _, group := range []struct {
-			name  string
-			flags *pflag.FlagSet
-		}{{l.T("help.flags"), cmd.LocalFlags()}, {l.T("help.global_flags"), cmd.InheritedFlags()}} {
-			if !group.flags.HasAvailableFlags() {
-				continue
-			}
-			fmt.Fprintln(out, "\n"+group.name)
-			group.flags.VisitAll(func(f *pflag.Flag) {
-				if f.Hidden {
-					return
-				}
-				label := "    --" + f.Name
-				if f.Shorthand != "" {
-					label = "-" + f.Shorthand + ", --" + f.Name
-				}
-				if f.Value.Type() == "string" {
-					label += " <值>"
-				}
-				fmt.Fprintf(out, "  %-24s %s\n", label, l.FlagDesc(f.Name))
-			})
-		}
+		printLocalizedFlagGroup(out, l, l.T("help.flags"), cmd.LocalFlags())
+		printLocalizedFlagGroup(out, l, l.T("help.global_flags"), cmd.InheritedFlags())
 		if cmd.HasExample() {
 			fmt.Fprintln(out, "\n"+l.T("help.examples")+"\n"+cmd.Example)
 		}

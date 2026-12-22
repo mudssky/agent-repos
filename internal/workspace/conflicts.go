@@ -108,7 +108,7 @@ func (e *conflictEdit) resolve(a config.AgentConfig, note string) error {
 	return nil
 }
 
-func (e conflictEdit) apply() error {
+func (e *conflictEdit) apply() error {
 	head, err := gitx.Git(e.dir, "rev-parse", "HEAD")
 	if err != nil || head != e.head {
 		return errors.New("HEAD changed during conflict resolution")

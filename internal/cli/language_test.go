@@ -47,7 +47,7 @@ func TestLanguageSelection(t *testing.T) {
 }
 
 func formatVerbs(s string) []string {
-	re := regexp.MustCompile(`%[%#0\-\+ \.\d]*[a-zA-Z]`)
+	re := regexp.MustCompile(`%[%#\-\+ .\d]*[a-zA-Z]`)
 	var out []string
 	for _, m := range re.FindAllString(s, -1) {
 		if m == "%%" {

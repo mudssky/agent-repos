@@ -67,6 +67,52 @@ func DetectPackageManager(dir, pkgManagerField string) string {
 	}
 }
 
+func parseJSONScriptObject(raw json.RawMessage) (ScriptSpec, error) {
+	var spec ScriptSpec
+	var obj struct {
+		Desc        string          `json:"desc"`
+		Cmd         json.RawMessage `json:"cmd"`
+		Scope       []string        `json:"scope"`
+		Timeout     string          `json:"timeout"`
+		FailFast    bool            `json:"failFast"`
+		Concurrency int             `json:"concurrency"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return spec, err
+	}
+	spec.Desc = strings.TrimSpace(obj.Desc)
+	spec.Scope = obj.Scope
+	spec.FailFast = obj.FailFast
+	if obj.Concurrency < 0 || obj.Concurrency > 32 {
+		return spec, fmt.Errorf("invalid script concurrency %d (expected 1-32)", obj.Concurrency)
+	}
+	spec.Concurrency = obj.Concurrency
+	if obj.Timeout != "" {
+		d, err := time.ParseDuration(obj.Timeout)
+		if err != nil || d < 0 {
+			return spec, fmt.Errorf("invalid script timeout %q", obj.Timeout)
+		}
+		spec.Timeout = d
+	}
+	cmdTrim := strings.TrimSpace(string(obj.Cmd))
+	if cmdTrim == "" || cmdTrim == "null" {
+		return spec, errors.New("script object requires cmd")
+	}
+	switch cmdTrim[0] {
+	case '"':
+		if err := json.Unmarshal(obj.Cmd, &spec.Shell); err != nil || strings.TrimSpace(spec.Shell) == "" {
+			return spec, errors.New("script cmd must be a non-empty string or string array")
+		}
+	case '[':
+		if err := json.Unmarshal(obj.Cmd, &spec.Args); err != nil || len(spec.Args) == 0 || strings.TrimSpace(spec.Args[0]) == "" {
+			return spec, errors.New("script cmd array cannot be empty")
+		}
+	default:
+		return spec, errors.New("script cmd must be a string or string array")
+	}
+	return spec, nil
+}
+
 func parseJSONScriptSpec(raw json.RawMessage) (ScriptSpec, error) {
 	var spec ScriptSpec
 	trimmed := strings.TrimSpace(string(raw))
@@ -95,48 +141,7 @@ func parseJSONScriptSpec(raw json.RawMessage) (ScriptSpec, error) {
 		spec.Args = args
 		return spec, nil
 	case '{':
-		var obj struct {
-			Desc        string          `json:"desc"`
-			Cmd         json.RawMessage `json:"cmd"`
-			Scope       []string        `json:"scope"`
-			Timeout     string          `json:"timeout"`
-			FailFast    bool            `json:"failFast"`
-			Concurrency int             `json:"concurrency"`
-		}
-		if err := json.Unmarshal(raw, &obj); err != nil {
-			return spec, err
-		}
-		spec.Desc = strings.TrimSpace(obj.Desc)
-		spec.Scope = obj.Scope
-		spec.FailFast = obj.FailFast
-		if obj.Concurrency < 0 || obj.Concurrency > 32 {
-			return spec, fmt.Errorf("invalid script concurrency %d (expected 1-32)", obj.Concurrency)
-		}
-		spec.Concurrency = obj.Concurrency
-		if obj.Timeout != "" {
-			d, err := time.ParseDuration(obj.Timeout)
-			if err != nil || d < 0 {
-				return spec, fmt.Errorf("invalid script timeout %q", obj.Timeout)
-			}
-			spec.Timeout = d
-		}
-		cmdTrim := strings.TrimSpace(string(obj.Cmd))
-		if cmdTrim == "" || cmdTrim == "null" {
-			return spec, errors.New("script object requires cmd")
-		}
-		switch cmdTrim[0] {
-		case '"':
-			if err := json.Unmarshal(obj.Cmd, &spec.Shell); err != nil || strings.TrimSpace(spec.Shell) == "" {
-				return spec, errors.New("script cmd must be a non-empty string or string array")
-			}
-		case '[':
-			if err := json.Unmarshal(obj.Cmd, &spec.Args); err != nil || len(spec.Args) == 0 || strings.TrimSpace(spec.Args[0]) == "" {
-				return spec, errors.New("script cmd array cannot be empty")
-			}
-		default:
-			return spec, errors.New("script cmd must be a string or string array")
-		}
-		return spec, nil
+		return parseJSONScriptObject(raw)
 	default:
 		return spec, errors.New("script must be a string, string array, or object")
 	}

@@ -127,7 +127,7 @@ func conflictRepo(t *testing.T) string {
 	return root
 }
 
-func commitWithDate(t *testing.T, dir, content string, when time.Time) string {
+func commitWithDate(t *testing.T, dir, content string, when time.Time) {
 	t.Helper()
 	write(t, dir, "data", content)
 	mustGit(t, dir, "add", "data")
@@ -141,5 +141,4 @@ func commitWithDate(t *testing.T, dir, content string, when time.Time) string {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git commit with date: %v\n%s", err, out)
 	}
-	return mustGit(t, dir, "rev-parse", "HEAD")
 }

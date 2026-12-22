@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -105,9 +106,9 @@ func (r *Resolved) add(key, source, value string) {
 	r.history[key] = append(r.history[key], layer{source, value})
 }
 
-func loadLocalGitReposConfig(root string) (map[string]string, error) {
+func loadLocalGitReposConfigContext(ctx context.Context, root string) (map[string]string, error) {
 	result := map[string]string{}
-	data, err := gitx.GitRead(root, "config", "--local", "--no-includes", "-z", "--get-regexp", `^repos\.`)
+	data, err := gitx.GitReadContext(ctx, root, "config", "--local", "--no-includes", "-z", "--get-regexp", `^repos\.`)
 	if gitx.NoMatch(err) {
 		return result, nil
 	}
@@ -130,8 +131,8 @@ func loadLocalGitReposConfig(root string) (map[string]string, error) {
 	return result, nil
 }
 
-func (r *Resolved) loadFiles(root string) error {
-	_, global, _, err := GlobalConfig()
+func (r *Resolved) loadFilesContext(ctx context.Context, root string) error {
+	_, global, _, err := GlobalConfigContext(ctx)
 	if err != nil {
 		return err
 	}
@@ -142,7 +143,7 @@ func (r *Resolved) loadFiles(root string) error {
 		if err != nil {
 			return err
 		}
-		_, local, err = LocalConfig(root)
+		_, local, err = LocalConfigContext(ctx, root)
 		if err != nil {
 			return err
 		}
@@ -150,7 +151,7 @@ func (r *Resolved) loadFiles(root string) error {
 	shared := m.SharedPreferences()
 	var gitReposCfg map[string]string
 	if root != "" && gitx.Exists(filepath.Join(root, ".git")) {
-		gitReposCfg, err = loadLocalGitReposConfig(root)
+		gitReposCfg, err = loadLocalGitReposConfigContext(ctx, root)
 		if err != nil {
 			return err
 		}
@@ -176,12 +177,17 @@ func (r *Resolved) Value(key string) string {
 // Resolve merges configured keys, not whole files. Empty root selects global
 // defaults only; only flags explicitly supplied by the caller belong in flags.
 func Resolve(root string, flags map[string]string) (Resolved, error) {
+	return ResolveContext(context.Background(), root, flags)
+}
+
+// ResolveContext is the context-aware variant of Resolve.
+func ResolveContext(ctx context.Context, root string, flags map[string]string) (Resolved, error) {
 	r := Resolved{values: map[string]string{}, history: map[string][]layer{}}
 	base := defaults()
 	for _, key := range Keys {
 		r.add(key, "default", base[key])
 	}
-	if err := r.loadFiles(root); err != nil {
+	if err := r.loadFilesContext(ctx, root); err != nil {
 		return Resolved{}, err
 	}
 	if root != "" {

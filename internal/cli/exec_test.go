@@ -54,7 +54,7 @@ groups:
 	if !strings.Contains(verboseOut, "apps/missing") {
 		t.Fatalf("exec -v should expand folded missing repo path, got:\n%s", verboseOut)
 	}
-	if !strings.Contains(out, filepath.Join(root, "apps/a")) || !strings.Contains(out, filepath.Join(root, "apps/b")) {
+	if !strings.Contains(out, filepath.Join(root, "apps", "a")) || !strings.Contains(out, filepath.Join(root, "apps", "b")) {
 		t.Fatalf("exec did not isolate GIT_DIR per repo:\n%s", out)
 	}
 
@@ -90,7 +90,7 @@ repos:
   apps/c: {url: %q, branch: main}
 `, a, b, c))
 	run(t, root, "init")
-	write(t, filepath.Join(root, "apps/b"), "fail.flag", "1")
+	write(t, filepath.Join(root, "apps", "b"), "fail.flag", "1")
 
 	// Partial failure without --fail-fast runs all repos, exits non-zero, and preserves all results in JSON.
 	out, err := runWithErr(root, "exec", "apps", "--json", "--concurrency", "2", "--", "sh", "-c", "if [ -f fail.flag ]; then echo boom >&2; exit 7; fi; echo ok")
@@ -122,7 +122,7 @@ repos:
 	}
 
 	// --fail-fast with concurrency=1 cancels remaining repositories after the first failure.
-	write(t, filepath.Join(root, "apps/a"), "fail.flag", "1")
+	write(t, filepath.Join(root, "apps", "a"), "fail.flag", "1")
 	outFF, errFF := runWithErr(root, "exec", "apps", "--json", "--concurrency", "1", "--fail-fast", "--", "sh", "-c", "if [ -f fail.flag ]; then exit 3; fi; echo should-not-run")
 	if errFF == nil {
 		t.Fatalf("expected fail-fast error, got nil\n%s", outFF)

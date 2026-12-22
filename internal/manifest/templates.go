@@ -55,7 +55,7 @@ func RenderInitIgnoreTemplate(name string) (string, error) {
 	}
 	data, err := templateFS.ReadFile("templates/" + canon + ".ignore")
 	if err != nil {
-		return "", nil
+		return "", nil //nolint:nilerr // companion .ignore file is optional for templates
 	}
 	return string(data), nil
 }

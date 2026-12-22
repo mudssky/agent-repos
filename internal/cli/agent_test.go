@@ -28,7 +28,7 @@ func TestFakeAgent(t *testing.T) {
 			os.Exit(4)
 		}
 	}
-	fmt.Println(os.Getenv("AGENT_REPLY"))
+	_, _ = fmt.Fprintln(os.Stdout, os.Getenv("AGENT_REPLY"))
 	os.Exit(0)
 }
 

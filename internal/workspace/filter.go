@@ -91,7 +91,7 @@ func (f Filter) Validate() error {
 	if f.Missing && (f.Dirty || f.Clean || f.Staged) {
 		return errors.New("--missing cannot be combined with --dirty, --clean, or --staged")
 	}
-	if f.Kind != "" && f.Kind != "root" && f.Kind != "clone" && f.Kind != "submodule" && f.Kind != "linked" && f.Kind != "discovered" {
+	if f.Kind != "" && f.Kind != "root" && f.Kind != "clone" && f.Kind != kindSubmodule && f.Kind != kindLinked && f.Kind != "discovered" {
 		return fmt.Errorf("--kind: expected root, clone, submodule, linked, or discovered, got %q", f.Kind)
 	}
 	if f.Branch != "" {
@@ -117,24 +117,33 @@ func (f Filter) Validate() error {
 	return nil
 }
 
+func parseRelativeDayWeek(s string, now time.Time) (time.Time, bool) {
+	if len(s) < 2 {
+		return time.Time{}, false
+	}
+	unit := s[len(s)-1]
+	if unit != 'd' && unit != 'D' && unit != 'w' && unit != 'W' {
+		return time.Time{}, false
+	}
+	n, err := strconv.Atoi(s[:len(s)-1])
+	if err != nil || n <= 0 {
+		return time.Time{}, false
+	}
+	hours := time.Duration(n) * 24 * time.Hour
+	if unit == 'w' || unit == 'W' {
+		hours *= 7
+	}
+	return now.Add(-hours), true
+}
+
 // ParseSince parses relative durations (30d, 2w, 24h, 90m) or calendar dates (2006-01-02, RFC3339).
 func ParseSince(raw string, now time.Time) (time.Time, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return time.Time{}, errors.New("--since cannot be empty")
 	}
-	if len(s) >= 2 {
-		unit := s[len(s)-1]
-		if unit == 'd' || unit == 'D' || unit == 'w' || unit == 'W' {
-			n, err := strconv.Atoi(s[:len(s)-1])
-			if err == nil && n > 0 {
-				hours := time.Duration(n) * 24 * time.Hour
-				if unit == 'w' || unit == 'W' {
-					hours *= 7
-				}
-				return now.Add(-hours), nil
-			}
-		}
+	if t, ok := parseRelativeDayWeek(s, now); ok {
+		return t, nil
 	}
 	if d, err := time.ParseDuration(s); err == nil && d > 0 {
 		return now.Add(-d), nil
@@ -368,6 +377,54 @@ func (w *Workspace) SelectReposWithPolicy(filters []string, exact, includeExplic
 	return out, nil
 }
 
+func isRepoClean(r Repository) bool {
+	return !r.Missing && !r.IsScanDeferred() && !r.HasInspectProblem() && !r.HasLinkProblem() &&
+		r.Changes <= 0 && !r.Staged && r.Conflicts <= 0 && r.Operation == ""
+}
+
+func matchesRepoMetadata(r Repository, rf Filter) bool {
+	if rf.Kind != "" && r.Kind != rf.Kind {
+		return false
+	}
+	if rf.Remote != "" && !MatchesRemoteFilter(r, rf.Remote) {
+		return false
+	}
+	if rf.Tag != "" && !MatchesTagFilter(r, rf.Tag) {
+		return false
+	}
+	if rf.Branch != "" {
+		if r.Missing {
+			return false
+		}
+		if ok, err := path.Match(rf.Branch, r.Branch); err != nil || !ok {
+			return false
+		}
+	}
+	return rf.Since == "" || !r.Missing
+}
+
+func matchesDynamicState(r Repository, rf Filter) bool {
+	if rf.Dirty && r.Changes <= 0 && !r.Staged && r.Conflicts <= 0 {
+		return false
+	}
+	if rf.Clean && !isRepoClean(r) {
+		return false
+	}
+	if rf.Missing && !r.Missing {
+		return false
+	}
+	if rf.Staged && !r.Staged {
+		return false
+	}
+	if rf.Behind && r.Behind <= 0 {
+		return false
+	}
+	if rf.Ahead && r.Ahead <= 0 {
+		return false
+	}
+	return matchesRepoMetadata(r, rf)
+}
+
 func applyDynamicFilter(ctx context.Context, repos []Repository, rf Filter, localLimit int, now time.Time) ([]Repository, error) {
 	var cutoff time.Time
 	var err error
@@ -380,46 +437,9 @@ func applyDynamicFilter(ctx context.Context, repos []Repository, rf Filter, loca
 
 	var stage1 []Repository
 	for _, r := range repos {
-		if rf.Dirty && (r.Changes <= 0 && !r.Staged && r.Conflicts <= 0) {
-			continue
+		if matchesDynamicState(r, rf) {
+			stage1 = append(stage1, r)
 		}
-		if rf.Clean && (r.Missing || r.IsScanDeferred() || r.HasInspectProblem() || r.HasLinkProblem() || r.Changes > 0 || r.Staged || r.Conflicts > 0 || r.Operation != "") {
-			continue
-		}
-		if rf.Missing && !r.Missing {
-			continue
-		}
-		if rf.Staged && !r.Staged {
-			continue
-		}
-		if rf.Behind && r.Behind <= 0 {
-			continue
-		}
-		if rf.Ahead && r.Ahead <= 0 {
-			continue
-		}
-		if rf.Kind != "" && r.Kind != rf.Kind {
-			continue
-		}
-		if rf.Remote != "" && !MatchesRemoteFilter(r, rf.Remote) {
-			continue
-		}
-		if rf.Tag != "" && !MatchesTagFilter(r, rf.Tag) {
-			continue
-		}
-		if rf.Branch != "" {
-			if r.Missing {
-				continue
-			}
-			ok, err := path.Match(rf.Branch, r.Branch)
-			if err != nil || !ok {
-				continue
-			}
-		}
-		if rf.Since != "" && r.Missing {
-			continue
-		}
-		stage1 = append(stage1, r)
 	}
 
 	if rf.Since == "" || len(stage1) == 0 {
@@ -431,7 +451,7 @@ func applyDynamicFilter(ctx context.Context, repos []Repository, rf Filter, loca
 		out, err := gitx.GitContext(c, stage1[idx].Dir, "log", "-1", "--format=%ct")
 		if err != nil {
 			// An unborn repository has no commits yet and does not match --since.
-			return 0, nil
+			return 0, nil //nolint:nilerr // unborn repo has no commits and simply fails the --since cutoff
 		}
 		out = strings.TrimSpace(out)
 		if out == "" {

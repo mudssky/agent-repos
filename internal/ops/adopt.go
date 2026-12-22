@@ -2,6 +2,7 @@ package ops
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,16 +73,66 @@ type AdoptReport struct {
 	GitignoreAdded  []string          `json:"gitignoreAdded,omitempty"`
 }
 
+func walkUnmanagedRepos(ctx context.Context, m manifest.Manifest, managed map[string]bool, absDir, relDir string, depth int, found *[]UnmanagedRepo) error {
+	if depth > maxUnmanagedScanDepth {
+		return nil
+	}
+	entries, err := os.ReadDir(absDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || skipScanDirs[name] || entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
+			continue
+		}
+		childRel := name
+		if relDir != "" {
+			childRel = relDir + "/" + name
+		}
+		if managed[childRel] {
+			continue
+		}
+		childAbs := filepath.Join(absDir, name)
+		if gitx.Exists(filepath.Join(childAbs, ".git")) {
+			// Respect direct parent ownership: do not recurse inside this child repo.
+			if m.MatchesDiscover(childRel) {
+				continue
+			}
+			if err := gitx.CheckoutContext(ctx, childAbs); err != nil {
+				continue
+			}
+			origin, _ := gitx.GitReadContext(ctx, childAbs, "config", "--get", "remote.origin.url")
+			branch, _ := gitx.GitReadContext(ctx, childAbs, "branch", "--show-current")
+			*found = append(*found, UnmanagedRepo{
+				Path:   childRel,
+				Origin: strings.TrimSpace(origin),
+				Branch: strings.TrimSpace(branch),
+			})
+			continue
+		}
+		if err := walkUnmanagedRepos(ctx, m, managed, childAbs, childRel, depth+1, found); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ScanUnmanagedRepos walks root for local Git repositories not yet declared in
 // root's direct repos.yaml or .gitmodules. It stops descending whenever it hits
 // an existing managed repository or a newly discovered unmanaged repository so
 // nested .gitmodules / repos.yaml remain owned by their direct parent.
 func ScanUnmanagedRepos(root string) ([]UnmanagedRepo, error) {
+	return ScanUnmanagedReposContext(context.Background(), root)
+}
+
+// ScanUnmanagedReposContext is the context-aware variant of ScanUnmanagedRepos.
+func ScanUnmanagedReposContext(ctx context.Context, root string) ([]UnmanagedRepo, error) {
 	m, err := manifest.Load(root)
 	if err != nil {
 		return nil, err
 	}
-	subs, err := manifest.Submodules(root)
+	subs, err := manifest.SubmodulesContext(ctx, root)
 	if err != nil {
 		return nil, err
 	}
@@ -97,58 +148,7 @@ func ScanUnmanagedRepos(root string) ([]UnmanagedRepo, error) {
 	}
 
 	var found []UnmanagedRepo
-	var walk func(absDir, relDir string, depth int) error
-	walk = func(absDir, relDir string, depth int) error {
-		if depth > maxUnmanagedScanDepth {
-			return nil
-		}
-		entries, err := os.ReadDir(absDir)
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if strings.HasPrefix(name, ".") || skipScanDirs[name] {
-				continue
-			}
-			// Never follow symlinks when scanning disk for unmanaged repositories.
-			if entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
-				continue
-			}
-			childRel := name
-			if relDir != "" {
-				childRel = relDir + "/" + name
-			}
-			if managed[childRel] {
-				continue
-			}
-			childAbs := filepath.Join(absDir, name)
-			if gitx.Exists(filepath.Join(childAbs, ".git")) {
-				// Respect direct parent ownership: do not recurse inside this child repo.
-				// Skip repositories already auto-managed via manifest discover patterns.
-				if m.MatchesDiscover(childRel) {
-					continue
-				}
-				if err := gitx.Checkout(childAbs); err != nil {
-					continue
-				}
-				origin, _ := gitx.Git(childAbs, "config", "--get", "remote.origin.url")
-				branch, _ := gitx.Git(childAbs, "branch", "--show-current")
-				found = append(found, UnmanagedRepo{
-					Path:   childRel,
-					Origin: strings.TrimSpace(origin),
-					Branch: strings.TrimSpace(branch),
-				})
-				continue
-			}
-			if err := walk(childAbs, childRel, depth+1); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-
-	if err := walk(root, "", 0); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := walkUnmanagedRepos(ctx, m, managed, root, "", 0, &found); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i].Path < found[j].Path })
@@ -199,6 +199,195 @@ func matchesAdoptSelectors(rel string, selectors []string) bool {
 	return false
 }
 
+func filterAdoptCandidates(root string, unmanaged []UnmanagedRepo, selectors []string) ([]UnmanagedRepo, []AdoptSkipped) {
+	var candidates []UnmanagedRepo
+	var skipped []AdoptSkipped
+	for _, u := range unmanaged {
+		if !matchesAdoptSelectors(u.Path, selectors) {
+			continue
+		}
+		if err := manifest.CheckPath(root, u.Path); err != nil {
+			skipped = append(skipped, AdoptSkipped{Path: u.Path, Reason: err.Error()})
+			continue
+		}
+		if tracked, gerr := gitx.Git(root, "ls-files", "--stage", "-z", "--", u.Path); gerr == nil && tracked != "" {
+			skipped = append(skipped, AdoptSkipped{Path: u.Path, Reason: "path already tracked by parent"})
+			continue
+		}
+		if u.Origin == "" {
+			skipped = append(skipped, AdoptSkipped{Path: u.Path, Reason: "no origin remote configured"})
+			continue
+		}
+		candidates = append(candidates, u)
+	}
+	return candidates, skipped
+}
+
+func clusterAdoptRemotes(m manifest.Manifest, candidates []UnmanagedRepo, manifestCreated bool) (map[string]string, map[string]string) {
+	usedAliases := map[string]bool{}
+	prefixToAlias := map[string]string{}
+	for alias, base := range m.Remotes {
+		norm := strings.TrimRight(strings.TrimSpace(base), "/")
+		usedAliases[alias] = true
+		if norm != "" {
+			prefixToAlias[norm] = alias
+		}
+	}
+
+	prefixCounts := map[string]int{}
+	var prefixOrder []string
+	for _, c := range candidates {
+		prefix, _, ok := manifest.SplitRemoteURL(c.Origin)
+		if !ok {
+			continue
+		}
+		if _, existsAlias := prefixToAlias[prefix]; existsAlias {
+			continue
+		}
+		if prefixCounts[prefix] == 0 {
+			prefixOrder = append(prefixOrder, prefix)
+		}
+		prefixCounts[prefix]++
+	}
+	sort.Strings(prefixOrder)
+
+	addedRemotes := map[string]string{}
+	for _, prefix := range prefixOrder {
+		platform := manifest.DetectRemotePlatform("", prefix+"/repo.git")
+		wellKnown := platform == "github" || platform == "gitea" || platform == "gitlab" || platform == "bitbucket"
+		if prefixCounts[prefix] >= 2 || wellKnown || (manifestCreated && len(prefixOrder) == 1) {
+			alias := suggestRemoteAlias(prefix, usedAliases)
+			usedAliases[alias] = true
+			prefixToAlias[prefix] = alias
+			addedRemotes[alias] = prefix
+		}
+	}
+	return prefixToAlias, addedRemotes
+}
+
+func loadOrInitManifestDoc(manifestFile string, create bool) (yaml.Node, *yaml.Node, error) {
+	var doc yaml.Node
+	if create {
+		if err := yaml.Unmarshal([]byte("version: 1\nrepos: {}\n"), &doc); err != nil {
+			return doc, nil, err
+		}
+	} else {
+		rawYAML, err := os.ReadFile(manifestFile)
+		if err != nil {
+			return doc, nil, err
+		}
+		if err := yaml.Unmarshal(rawYAML, &doc); err != nil {
+			return doc, nil, err
+		}
+	}
+	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return doc, nil, fmt.Errorf("%s: unexpected YAML root", manifestFile)
+	}
+	return doc, doc.Content[0], nil
+}
+
+func ensureMappingNode(n *yaml.Node) {
+	if n.Kind != yaml.MappingNode {
+		n.Kind = yaml.MappingNode
+		n.Tag = yamlTagMap
+		n.Value = ""
+		n.Content = nil
+	}
+}
+
+func encodeAndValidateManifest(doc *yaml.Node, errPrefix string) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(doc); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	newYAML := buf.Bytes()
+	var checkM manifest.Manifest
+	dec := yaml.NewDecoder(bytes.NewReader(newYAML))
+	dec.KnownFields(true)
+	if err := dec.Decode(&checkM); err != nil {
+		return nil, fmt.Errorf("%s %s failed validation: %w", errPrefix, manifest.ManifestName, err)
+	}
+	return newYAML, nil
+}
+
+func appendSuggestedGroups(rootMap *yaml.Node, suggestedGroups map[string]bool, rep *AdoptReport) {
+	if len(suggestedGroups) == 0 {
+		return
+	}
+	groupsNode := manifest.MappingValue(rootMap, "groups")
+	ensureMappingNode(groupsNode)
+	names := make([]string, 0, len(suggestedGroups))
+	for g := range suggestedGroups {
+		names = append(names, g)
+	}
+	sort.Strings(names)
+	for _, g := range names {
+		if manifest.FindMappingNode(groupsNode, g) != nil {
+			continue
+		}
+		seq := manifest.MappingValue(groupsNode, g)
+		seq.Kind, seq.Tag, seq.Style = yaml.SequenceNode, "!!seq", yaml.FlowStyle
+		seq.Content = []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: g + "/*"}}
+		rep.AddedGroups = append(rep.AddedGroups, g)
+	}
+}
+
+func appendAdoptedEntries(rootMap *yaml.Node, m manifest.Manifest, candidates []UnmanagedRepo, prefixToAlias, addedRemotes map[string]string, rep *AdoptReport) {
+	if len(addedRemotes) > 0 {
+		remotesNode := manifest.MappingValue(rootMap, "remotes")
+		ensureMappingNode(remotesNode)
+		aliases := make([]string, 0, len(addedRemotes))
+		for a := range addedRemotes {
+			aliases = append(aliases, a)
+		}
+		sort.Strings(aliases)
+		for _, a := range aliases {
+			manifest.MappingValue(remotesNode, a).SetString(addedRemotes[a])
+		}
+	}
+
+	reposNode := manifest.MappingValue(rootMap, "repos")
+	ensureMappingNode(reposNode)
+	suggestedGroups := map[string]bool{}
+	for _, c := range candidates {
+		entry := AdoptedEntry{Path: c.Path, Branch: c.Branch}
+		vNode := manifest.MappingValue(reposNode, c.Path)
+		vNode.Kind, vNode.Tag, vNode.Value, vNode.Content = yaml.MappingNode, yamlTagMap, "", nil
+		prefix, repoName, ok := manifest.SplitRemoteURL(c.Origin)
+		if ok && prefixToAlias[prefix] != "" {
+			alias := prefixToAlias[prefix]
+			entry.Remote = alias
+			if alias != m.Defaults.Remote {
+				manifest.MappingValue(vNode, "remote").SetString(alias)
+			}
+			if repoName != "" && repoName != path.Base(c.Path) {
+				entry.Repo = repoName
+				manifest.MappingValue(vNode, "repo").SetString(repoName)
+			}
+		} else {
+			entry.URL = c.Origin
+			manifest.MappingValue(vNode, "url").SetString(c.Origin)
+		}
+		if c.Branch != "" && c.Branch != m.Defaults.Branch {
+			manifest.MappingValue(vNode, "branch").SetString(c.Branch)
+		}
+		rep.Adopted = append(rep.Adopted, entry)
+		if idx := strings.IndexByte(c.Path, '/'); idx > 0 {
+			topDir := c.Path[:idx]
+			if _, existsGroup := m.Groups[topDir]; !existsGroup {
+				suggestedGroups[topDir] = true
+			}
+		}
+	}
+
+	appendSuggestedGroups(rootMap, suggestedGroups, rep)
+}
+
 // RunAdopt discovers unmanaged local Git repositories under root, clusters frequent
 // remote URL prefixes into remotes aliases, and updates repos.yaml and .gitignore.
 func RunAdopt(root string, opts AdoptOptions) (AdoptReport, error) {
@@ -217,28 +406,7 @@ func RunAdopt(root string, opts AdoptOptions) (AdoptReport, error) {
 		return AdoptReport{}, err
 	}
 
-	var candidates []UnmanagedRepo
-	var skipped []AdoptSkipped
-	for _, u := range unmanaged {
-		if !matchesAdoptSelectors(u.Path, opts.Selectors) {
-			continue
-		}
-		if err := manifest.CheckPath(root, u.Path); err != nil {
-			skipped = append(skipped, AdoptSkipped{Path: u.Path, Reason: err.Error()})
-			continue
-		}
-		// Never adopt a path tracked by parent's Git index.
-		if tracked, gerr := gitx.Git(root, "ls-files", "--stage", "-z", "--", u.Path); gerr == nil && tracked != "" {
-			skipped = append(skipped, AdoptSkipped{Path: u.Path, Reason: "path already tracked by parent"})
-			continue
-		}
-		if u.Origin == "" {
-			skipped = append(skipped, AdoptSkipped{Path: u.Path, Reason: "no origin remote configured"})
-			continue
-		}
-		candidates = append(candidates, u)
-	}
-
+	candidates, skipped := filterAdoptCandidates(root, unmanaged, opts.Selectors)
 	rep := AdoptReport{
 		DryRun:          opts.DryRun,
 		ManifestCreated: manifestCreated && len(candidates) > 0,
@@ -249,180 +417,19 @@ func RunAdopt(root string, opts AdoptOptions) (AdoptReport, error) {
 		return rep, nil
 	}
 
-	// Build prefix table: preserve existing remotes first, then cluster newly discovered prefixes.
-	remotes := map[string]string{}
-	usedAliases := map[string]bool{}
-	prefixToAlias := map[string]string{}
-	for alias, base := range m.Remotes {
-		norm := strings.TrimRight(strings.TrimSpace(base), "/")
-		remotes[alias] = norm
-		usedAliases[alias] = true
-		if norm != "" {
-			prefixToAlias[norm] = alias
-		}
-	}
-
-	prefixCounts := map[string]int{}
-	var prefixOrder []string
-	for _, c := range candidates {
-		if prefix, _, ok := manifest.SplitRemoteURL(c.Origin); ok {
-			if _, existsAlias := prefixToAlias[prefix]; !existsAlias {
-				if prefixCounts[prefix] == 0 {
-					prefixOrder = append(prefixOrder, prefix)
-				}
-				prefixCounts[prefix]++
-			}
-		}
-	}
-	sort.Strings(prefixOrder)
-
-	addedRemotes := map[string]string{}
-	for _, prefix := range prefixOrder {
-		// Promote to a named remote alias when used by >=2 repos, or when it is a
-		// well-known platform / sole prefix for a newly created manifest.
-		platform := manifest.DetectRemotePlatform("", prefix+"/repo.git")
-		wellKnown := platform == "github" || platform == "gitea" || platform == "gitlab" || platform == "bitbucket"
-		if prefixCounts[prefix] >= 2 || wellKnown || (manifestCreated && len(prefixOrder) == 1) {
-			alias := suggestRemoteAlias(prefix, usedAliases)
-			usedAliases[alias] = true
-			remotes[alias] = prefix
-			prefixToAlias[prefix] = alias
-			addedRemotes[alias] = prefix
-		}
-	}
+	prefixToAlias, addedRemotes := clusterAdoptRemotes(m, candidates, manifestCreated)
 	if len(addedRemotes) > 0 {
 		rep.AddedRemotes = addedRemotes
 	}
 
-	var doc yaml.Node
-	if manifestCreated {
-		if err := yaml.Unmarshal([]byte("version: 1\nrepos: {}\n"), &doc); err != nil {
-			return AdoptReport{}, err
-		}
-	} else {
-		rawYAML, err := os.ReadFile(manifestFile)
-		if err != nil {
-			return AdoptReport{}, err
-		}
-		if err := yaml.Unmarshal(rawYAML, &doc); err != nil {
-			return AdoptReport{}, err
-		}
-	}
-	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return AdoptReport{}, fmt.Errorf("%s: unexpected YAML root", manifestFile)
-	}
-	rootMap := doc.Content[0]
-
-	if len(addedRemotes) > 0 {
-		remotesNode := manifest.MappingValue(rootMap, "remotes")
-		if remotesNode.Kind != yaml.MappingNode {
-			remotesNode.Kind = yaml.MappingNode
-			remotesNode.Tag = "!!map"
-			remotesNode.Value = ""
-			remotesNode.Content = nil
-		}
-		aliases := make([]string, 0, len(addedRemotes))
-		for a := range addedRemotes {
-			aliases = append(aliases, a)
-		}
-		sort.Strings(aliases)
-		for _, a := range aliases {
-			v := manifest.MappingValue(remotesNode, a)
-			v.SetString(addedRemotes[a])
-		}
-	}
-
-	reposNode := manifest.MappingValue(rootMap, "repos")
-	if reposNode.Kind != yaml.MappingNode {
-		reposNode.Kind = yaml.MappingNode
-		reposNode.Tag = "!!map"
-		reposNode.Value = ""
-		reposNode.Content = nil
-	}
-
-	defaultRemote := m.Defaults.Remote
-	defaultBranch := m.Defaults.Branch
-
-	suggestedGroups := map[string]bool{}
-	for _, c := range candidates {
-		entry := AdoptedEntry{Path: c.Path, Branch: c.Branch}
-		vNode := manifest.MappingValue(reposNode, c.Path)
-		vNode.Kind = yaml.MappingNode
-		vNode.Tag = "!!map"
-		vNode.Value = ""
-		vNode.Content = nil
-
-		prefix, repoName, ok := manifest.SplitRemoteURL(c.Origin)
-		if ok && prefixToAlias[prefix] != "" {
-			alias := prefixToAlias[prefix]
-			entry.Remote = alias
-			if alias != defaultRemote {
-				manifest.MappingValue(vNode, "remote").SetString(alias)
-			}
-			if repoName != "" && repoName != path.Base(c.Path) {
-				entry.Repo = repoName
-				manifest.MappingValue(vNode, "repo").SetString(repoName)
-			}
-		} else {
-			entry.URL = c.Origin
-			manifest.MappingValue(vNode, "url").SetString(c.Origin)
-		}
-		if c.Branch != "" && c.Branch != defaultBranch {
-			manifest.MappingValue(vNode, "branch").SetString(c.Branch)
-		}
-		rep.Adopted = append(rep.Adopted, entry)
-
-		if idx := strings.IndexByte(c.Path, '/'); idx > 0 {
-			topDir := c.Path[:idx]
-			if _, existsGroup := m.Groups[topDir]; !existsGroup {
-				suggestedGroups[topDir] = true
-			}
-		}
-	}
-
-	if len(suggestedGroups) > 0 {
-		groupsNode := manifest.MappingValue(rootMap, "groups")
-		if groupsNode.Kind != yaml.MappingNode {
-			groupsNode.Kind = yaml.MappingNode
-			groupsNode.Tag = "!!map"
-			groupsNode.Value = ""
-			groupsNode.Content = nil
-		}
-		names := make([]string, 0, len(suggestedGroups))
-		for g := range suggestedGroups {
-			names = append(names, g)
-		}
-		sort.Strings(names)
-		for _, g := range names {
-			if manifest.FindMappingNode(groupsNode, g) != nil {
-				continue
-			}
-			seq := manifest.MappingValue(groupsNode, g)
-			seq.Kind = yaml.SequenceNode
-			seq.Tag = "!!seq"
-			seq.Style = yaml.FlowStyle
-			seq.Content = []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: g + "/*"}}
-			rep.AddedGroups = append(rep.AddedGroups, g)
-		}
-	}
-
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
+	doc, rootMap, err := loadOrInitManifestDoc(manifestFile, manifestCreated)
+	if err != nil {
 		return AdoptReport{}, err
 	}
-	if err := enc.Close(); err != nil {
+	appendAdoptedEntries(rootMap, m, candidates, prefixToAlias, addedRemotes, &rep)
+	newYAML, err := encodeAndValidateManifest(&doc, "adopted")
+	if err != nil {
 		return AdoptReport{}, err
-	}
-	newYAML := buf.Bytes()
-
-	// Validate rewritten manifest in memory before touching disk.
-	var checkM manifest.Manifest
-	dec := yaml.NewDecoder(bytes.NewReader(newYAML))
-	dec.KnownFields(true)
-	if err := dec.Decode(&checkM); err != nil {
-		return AdoptReport{}, fmt.Errorf("adopted %s failed validation: %w", manifest.ManifestName, err)
 	}
 
 	for _, entry := range rep.Adopted {
@@ -532,6 +539,150 @@ type AddRepoReport struct {
 	GitignoreUpdated bool     `json:"gitignoreUpdated"`
 }
 
+func resolveAddRepoTarget(m manifest.Manifest, rawTarget, remoteOpt string) (resolvedURL, remoteAlias, repoName string, err error) {
+	isFullURL := strings.HasPrefix(rawTarget, "https://") ||
+		strings.HasPrefix(rawTarget, "ssh://") ||
+		strings.HasPrefix(rawTarget, "git@") ||
+		filepath.IsAbs(rawTarget)
+	if isFullURL {
+		if remoteOpt != "" {
+			return "", "", "", errors.New("pass either a full URL or --remote with a repository name, not both")
+		}
+		resolvedURL = rawTarget
+		if prefix, name, ok := manifest.SplitRemoteURL(rawTarget); ok {
+			repoName = name
+			if alias := m.MatchRemoteAlias(rawTarget); alias != "" && strings.TrimRight(m.Remotes[alias], "/") == prefix {
+				remoteAlias = alias
+			}
+		}
+		return resolvedURL, remoteAlias, repoName, nil
+	}
+	alias := strings.TrimSpace(remoteOpt)
+	if alias == "" {
+		alias = m.Defaults.Remote
+	}
+	base := strings.TrimRight(m.Remotes[alias], "/")
+	if base == "" {
+		return "", "", "", fmt.Errorf("unknown remote %q; pass a full URL or configure remotes in %s", alias, manifest.ManifestName)
+	}
+	name := strings.TrimSuffix(rawTarget, ".git")
+	if !filepath.IsLocal(name) || path.Clean(name) != name || strings.Contains(name, "\\") {
+		return "", "", "", fmt.Errorf("invalid repository name %q", rawTarget)
+	}
+	return base + "/" + name + ".git", alias, name, nil
+}
+
+func validateAddRepoPath(root, rel string, m manifest.Manifest, subs map[string]manifest.Child) error {
+	if err := manifest.CheckPath(root, rel); err != nil {
+		return err
+	}
+	if _, ok := m.Repos[rel]; ok {
+		return fmt.Errorf("%q is already declared in %s", rel, manifest.ManifestName)
+	}
+	if _, ok := subs[rel]; ok {
+		return fmt.Errorf("%q already belongs to .gitmodules", rel)
+	}
+	for other := range m.Repos {
+		if strings.HasPrefix(rel, other+"/") || strings.HasPrefix(other, rel+"/") {
+			return fmt.Errorf("path %q conflicts with repository %q", rel, other)
+		}
+	}
+	for other := range subs {
+		if strings.HasPrefix(rel, other+"/") || strings.HasPrefix(other, rel+"/") {
+			return fmt.Errorf("path %q conflicts with submodule %q", rel, other)
+		}
+	}
+	if tracked, err := gitx.Git(root, "ls-files", "--stage", "-z", "--", rel); err == nil && tracked != "" {
+		return fmt.Errorf("%s: path already tracked by parent", rel)
+	}
+	return nil
+}
+
+func normalizeAddRepoTags(rawTags []string) ([]string, error) {
+	var cleanTags []string
+	for _, rawTag := range rawTags {
+		for part := range strings.SplitSeq(rawTag, ",") {
+			tag := strings.TrimSpace(part)
+			if tag == "" {
+				continue
+			}
+			if err := manifest.ValidateTag(tag); err != nil {
+				return nil, err
+			}
+			cleanTags = append(cleanTags, tag)
+		}
+	}
+	return manifest.MergeTags(cleanTags), nil
+}
+
+func populateAddRepoNode(entryNode *yaml.Node, m manifest.Manifest, rel, resolvedURL, remoteAlias, repoName, branch, desc string, opts AddRepoOptions, cleanTags []string) string {
+	entryNode.Kind, entryNode.Tag, entryNode.Value, entryNode.Content = yaml.MappingNode, yamlTagMap, "", nil
+	writtenRepo := ""
+	if remoteAlias != "" {
+		if remoteAlias != m.Defaults.Remote {
+			manifest.MappingValue(entryNode, "remote").SetString(remoteAlias)
+		}
+		if repoName != "" && repoName != path.Base(rel) {
+			writtenRepo = repoName
+			manifest.MappingValue(entryNode, "repo").SetString(repoName)
+		}
+	} else {
+		manifest.MappingValue(entryNode, "url").SetString(resolvedURL)
+	}
+	if branch != "" && branch != m.Defaults.Branch {
+		manifest.MappingValue(entryNode, "branch").SetString(branch)
+	}
+	if opts.Lazy && !m.IsLazyPath(rel) {
+		ln := manifest.MappingValue(entryNode, "lazy")
+		ln.Kind, ln.Tag, ln.Value = yaml.ScalarNode, "!!bool", "true"
+	}
+	if desc != "" {
+		manifest.MappingValue(entryNode, "desc").SetString(desc)
+	}
+	if len(cleanTags) > 0 {
+		tn := manifest.MappingValue(entryNode, "tags")
+		tn.Kind, tn.Tag, tn.Style, tn.Content = yaml.SequenceNode, "!!seq", yaml.FlowStyle, nil
+		for _, tag := range cleanTags {
+			tn.Content = append(tn.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: tag})
+		}
+	}
+	return writtenRepo
+}
+
+func checkAddRepoCheckout(destAbs, rel, resolvedURL string) (bool, error) {
+	alreadyCloned := gitx.Exists(filepath.Join(destAbs, ".git"))
+	if alreadyCloned {
+		return true, gitx.CheckOrigin(destAbs, resolvedURL)
+	}
+	if gitx.Exists(destAbs) {
+		if contents, err := os.ReadDir(destAbs); err != nil || len(contents) != 0 {
+			return false, fmt.Errorf("%s: refusing to overwrite existing non-empty directory", rel)
+		}
+	}
+	return false, nil
+}
+
+func resolveAddRepoRelPath(rawPath, repoName, resolvedURL string) string {
+	if rel := workspace.NormalizeSelector(rawPath); rel != "" {
+		return rel
+	}
+	if repoName != "" {
+		return repoName
+	}
+	return strings.TrimSuffix(path.Base(strings.TrimRight(resolvedURL, "/")), ".git")
+}
+
+func validateAddRepoBranch(root, rawBranch string) (string, error) {
+	branch := strings.TrimSpace(rawBranch)
+	if branch == "" {
+		return "", nil
+	}
+	if validated, err := gitx.Git(root, "check-ref-format", "--branch", branch); err != nil || validated != branch {
+		return "", fmt.Errorf("invalid branch %q", branch)
+	}
+	return branch, nil
+}
+
 // RunAddRepo incrementally adds a single clone repository to agent-repos.yaml, cloning it
 // (unless lazy or already checked out with matching origin) and updating .gitignore.
 func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
@@ -553,194 +704,44 @@ func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 		return AddRepoReport{}, err
 	}
 
-	isFullURL := strings.HasPrefix(rawTarget, "https://") ||
-		strings.HasPrefix(rawTarget, "ssh://") ||
-		strings.HasPrefix(rawTarget, "git@") ||
-		filepath.IsAbs(rawTarget)
-
-	var resolvedURL, remoteAlias, repoName string
-	if isFullURL {
-		if opts.Remote != "" {
-			return AddRepoReport{}, errors.New("pass either a full URL or --remote with a repository name, not both")
-		}
-		resolvedURL = rawTarget
-		if prefix, name, ok := manifest.SplitRemoteURL(rawTarget); ok {
-			repoName = name
-			if alias := m.MatchRemoteAlias(rawTarget); alias != "" {
-				if strings.TrimRight(m.Remotes[alias], "/") == prefix {
-					remoteAlias = alias
-				}
-			}
-		}
-	} else {
-		alias := strings.TrimSpace(opts.Remote)
-		if alias == "" {
-			alias = m.Defaults.Remote
-		}
-		base := strings.TrimRight(m.Remotes[alias], "/")
-		if base == "" {
-			return AddRepoReport{}, fmt.Errorf("unknown remote %q; pass a full URL or configure remotes in %s", alias, manifest.ManifestName)
-		}
-		name := strings.TrimSuffix(rawTarget, ".git")
-		if !filepath.IsLocal(name) || path.Clean(name) != name || strings.Contains(name, "\\") {
-			return AddRepoReport{}, fmt.Errorf("invalid repository name %q", rawTarget)
-		}
-		remoteAlias = alias
-		repoName = name
-		resolvedURL = base + "/" + name + ".git"
-	}
-
-	rel := workspace.NormalizeSelector(opts.Path)
-	if rel == "" {
-		if repoName != "" {
-			rel = repoName
-		} else {
-			rel = strings.TrimSuffix(path.Base(strings.TrimRight(resolvedURL, "/")), ".git")
-		}
-	}
-	if err := manifest.CheckPath(root, rel); err != nil {
+	resolvedURL, remoteAlias, repoName, err := resolveAddRepoTarget(m, rawTarget, opts.Remote)
+	if err != nil {
 		return AddRepoReport{}, err
 	}
-	if _, ok := m.Repos[rel]; ok {
-		return AddRepoReport{}, fmt.Errorf("%q is already declared in %s", rel, manifest.ManifestName)
-	}
-	if _, ok := subs[rel]; ok {
-		return AddRepoReport{}, fmt.Errorf("%q already belongs to .gitmodules", rel)
-	}
-	for other := range m.Repos {
-		if strings.HasPrefix(rel, other+"/") || strings.HasPrefix(other, rel+"/") {
-			return AddRepoReport{}, fmt.Errorf("path %q conflicts with repository %q", rel, other)
-		}
-	}
-	for other := range subs {
-		if strings.HasPrefix(rel, other+"/") || strings.HasPrefix(other, rel+"/") {
-			return AddRepoReport{}, fmt.Errorf("path %q conflicts with submodule %q", rel, other)
-		}
-	}
-	if tracked, err := gitx.Git(root, "ls-files", "--stage", "-z", "--", rel); err == nil && tracked != "" {
-		return AddRepoReport{}, fmt.Errorf("%s: path already tracked by parent", rel)
-	}
 
-	branch := strings.TrimSpace(opts.Branch)
-	if branch != "" {
-		if validated, err := gitx.Git(root, "check-ref-format", "--branch", branch); err != nil || validated != branch {
-			return AddRepoReport{}, fmt.Errorf("invalid branch %q", branch)
-		}
+	rel := resolveAddRepoRelPath(opts.Path, repoName, resolvedURL)
+	if err := validateAddRepoPath(root, rel, m, subs); err != nil {
+		return AddRepoReport{}, err
+	}
+	branch, err := validateAddRepoBranch(root, opts.Branch)
+	if err != nil {
+		return AddRepoReport{}, err
 	}
 
 	destAbs := filepath.Join(root, filepath.FromSlash(rel))
-	alreadyCloned := gitx.Exists(filepath.Join(destAbs, ".git"))
-	if alreadyCloned {
-		if err := gitx.CheckOrigin(destAbs, resolvedURL); err != nil {
-			return AddRepoReport{}, err
-		}
-	} else if gitx.Exists(destAbs) {
-		if contents, err := os.ReadDir(destAbs); err != nil || len(contents) != 0 {
-			return AddRepoReport{}, fmt.Errorf("%s: refusing to overwrite existing non-empty directory", rel)
-		}
+	alreadyCloned, err := checkAddRepoCheckout(destAbs, rel, resolvedURL)
+	if err != nil {
+		return AddRepoReport{}, err
 	}
 
 	effectiveLazy := opts.Lazy || m.IsLazyPath(rel)
 	willClone := !alreadyCloned && !effectiveLazy
 
-	var doc yaml.Node
-	if !gitx.Exists(manifestFile) {
-		if err := yaml.Unmarshal([]byte("version: 1\nrepos: {}\n"), &doc); err != nil {
-			return AddRepoReport{}, err
-		}
-	} else {
-		rawYAML, err := os.ReadFile(manifestFile)
-		if err != nil {
-			return AddRepoReport{}, err
-		}
-		if err := yaml.Unmarshal(rawYAML, &doc); err != nil {
-			return AddRepoReport{}, err
-		}
+	doc, rootMap, err := loadOrInitManifestDoc(manifestFile, !gitx.Exists(manifestFile))
+	if err != nil {
+		return AddRepoReport{}, err
 	}
-	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return AddRepoReport{}, fmt.Errorf("%s: unexpected YAML root", manifestFile)
-	}
-	rootMap := doc.Content[0]
 	reposNode := manifest.MappingValue(rootMap, "repos")
-	if reposNode.Kind != yaml.MappingNode {
-		reposNode.Kind = yaml.MappingNode
-		reposNode.Tag = "!!map"
-		reposNode.Value = ""
-		reposNode.Content = nil
-	}
-
-	entryNode := manifest.MappingValue(reposNode, rel)
-	entryNode.Kind = yaml.MappingNode
-	entryNode.Tag = "!!map"
-	entryNode.Value = ""
-	entryNode.Content = nil
-
-	writtenRepo := ""
-	if remoteAlias != "" {
-		if remoteAlias != m.Defaults.Remote {
-			manifest.MappingValue(entryNode, "remote").SetString(remoteAlias)
-		}
-		if repoName != "" && repoName != path.Base(rel) {
-			writtenRepo = repoName
-			manifest.MappingValue(entryNode, "repo").SetString(repoName)
-		}
-	} else {
-		manifest.MappingValue(entryNode, "url").SetString(resolvedURL)
-	}
-	if branch != "" && branch != m.Defaults.Branch {
-		manifest.MappingValue(entryNode, "branch").SetString(branch)
-	}
-	if opts.Lazy && !m.IsLazyPath(rel) {
-		ln := manifest.MappingValue(entryNode, "lazy")
-		ln.Kind = yaml.ScalarNode
-		ln.Tag = "!!bool"
-		ln.Value = "true"
-	}
+	ensureMappingNode(reposNode)
 	desc := strings.TrimSpace(opts.Desc)
-	if desc != "" {
-		manifest.MappingValue(entryNode, "desc").SetString(desc)
-	}
-	var cleanTags []string
-	for _, rawTag := range opts.Tags {
-		for part := range strings.SplitSeq(rawTag, ",") {
-			tag := strings.TrimSpace(part)
-			if tag == "" {
-				continue
-			}
-			if err := manifest.ValidateTag(tag); err != nil {
-				return AddRepoReport{}, err
-			}
-			cleanTags = append(cleanTags, tag)
-		}
-	}
-	cleanTags = manifest.MergeTags(cleanTags)
-	if len(cleanTags) > 0 {
-		tn := manifest.MappingValue(entryNode, "tags")
-		tn.Kind = yaml.SequenceNode
-		tn.Tag = "!!seq"
-		tn.Style = yaml.FlowStyle
-		tn.Content = nil
-		for _, tag := range cleanTags {
-			tn.Content = append(tn.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: tag})
-		}
-	}
-
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
+	cleanTags, err := normalizeAddRepoTags(opts.Tags)
+	if err != nil {
 		return AddRepoReport{}, err
 	}
-	if err := enc.Close(); err != nil {
+	writtenRepo := populateAddRepoNode(manifest.MappingValue(reposNode, rel), m, rel, resolvedURL, remoteAlias, repoName, branch, desc, opts, cleanTags)
+	newYAML, err := encodeAndValidateManifest(&doc, "updated")
+	if err != nil {
 		return AddRepoReport{}, err
-	}
-	newYAML := buf.Bytes()
-
-	var checkM manifest.Manifest
-	dec := yaml.NewDecoder(bytes.NewReader(newYAML))
-	dec.KnownFields(true)
-	if err := dec.Decode(&checkM); err != nil {
-		return AddRepoReport{}, fmt.Errorf("updated %s failed validation: %w", manifest.ManifestName, err)
 	}
 
 	hasIgnore, err := workspace.HasAnchoredIgnoreLine(root, rel)
@@ -765,25 +766,28 @@ func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 	if opts.DryRun {
 		return rep, nil
 	}
-
-	if willClone {
-		cloneBranch := branch
-		if cloneBranch == "" {
-			cloneBranch = m.Defaults.Branch
-		}
-		c := manifest.Child{Path: rel, URL: resolvedURL, Branch: cloneBranch}
-		if err := workspace.Initialize(root, c); err != nil {
-			return AddRepoReport{}, fmt.Errorf("%s: %w", rel, err)
-		}
-	} else if alreadyCloned {
-		if err := workspace.IgnoreClone(root, rel); err != nil {
-			return AddRepoReport{}, err
-		}
-	}
-	if err := gitx.AtomicWriteFile(manifestFile, newYAML, 0o644); err != nil {
+	if err := applyAddRepoDiskChanges(root, manifestFile, rel, resolvedURL, branch, m.Defaults.Branch, willClone, alreadyCloned, newYAML); err != nil {
 		return AddRepoReport{}, err
 	}
 	return rep, nil
+}
+
+func applyAddRepoDiskChanges(root, manifestFile, rel, resolvedURL, branch, defaultBranch string, willClone, alreadyCloned bool, newYAML []byte) error {
+	if willClone {
+		cloneBranch := branch
+		if cloneBranch == "" {
+			cloneBranch = defaultBranch
+		}
+		c := manifest.Child{Path: rel, URL: resolvedURL, Branch: cloneBranch}
+		if err := workspace.Initialize(root, c); err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+	} else if alreadyCloned {
+		if err := workspace.IgnoreClone(root, rel); err != nil {
+			return err
+		}
+	}
+	return gitx.AtomicWriteFile(manifestFile, newYAML, 0o644)
 }
 
 // RenderAddReport prints an AddRepoReport in JSON or human-readable format.
@@ -798,11 +802,12 @@ func RenderAddReport(l i18n.Language, out io.Writer, rep AddRepoReport, asJSON b
 	} else {
 		fmt.Fprintf(out, l.T("add.done_header"), rep.Path, rep.URL)
 	}
-	if rep.Cloned {
+	switch {
+	case rep.Cloned:
 		fmt.Fprintf(out, "  - %s\n", l.Tf("add.step.clone", rep.Path))
-	} else if rep.AdoptedExisting {
+	case rep.AdoptedExisting:
 		fmt.Fprintf(out, "  - %s\n", l.Tf("add.step.existing", rep.Path))
-	} else if rep.Lazy {
+	case rep.Lazy:
 		fmt.Fprintf(out, "  - %s\n", l.T("add.step.lazy"))
 	}
 	if rep.GitignoreUpdated {

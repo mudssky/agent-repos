@@ -113,70 +113,67 @@ var Preferences = manifest.Preferences
 
 // ValidatePref checks both shared and trusted-only preferences.
 func ValidatePref(key, value string) error {
-	if key == keyMaxTokens {
-		v := strings.TrimSpace(value)
-		if v == "" {
-			return nil
+	switch key {
+	case keyMaxTokens:
+		return validateNonNegativeInt(key, value, "expected non-negative integer (e.g. 2000, or 0 to disable)")
+	case keyScanTimeout:
+		return wrapPrefErr(key, func() error { _, err := ParseScanTimeout(value); return err })
+	case keyScanConcurrency:
+		return wrapPrefErr(key, func() error { _, err := ParseScanConcurrency(value); return err })
+	case keyScanCacheTTL:
+		return wrapPrefErr(key, func() error { _, err := ParseScanCacheTTL(value); return err })
+	case keyLogsKeep:
+		return validateBoundedInt(key, value, 1, 500)
+	case keyLogsMaxAge:
+		return wrapPrefErr(key, func() error { _, err := runstate.ParseMaxAge(value); return err })
+	case keyTelemetryEnabled:
+		v := strings.ToLower(strings.TrimSpace(value))
+		if v != "" && v != "true" && v != "false" {
+			return fmt.Errorf("%s: expected true or false", key)
 		}
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 {
-			return fmt.Errorf("%s: expected non-negative integer (e.g. 2000, or 0 to disable)", key)
+		return nil
+	case keyTelemetryDir:
+		if strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			return fmt.Errorf("%s: invalid control character in directory path", key)
 		}
 		return nil
 	}
 	if strings.HasPrefix(key, "view.") || strings.HasPrefix(key, "ui.") || strings.HasPrefix(key, "exec.") {
 		return manifest.ValidateSharedPreference(key, value)
 	}
-	if key == keyScanTimeout {
-		if _, err := ParseScanTimeout(value); err != nil {
-			return fmt.Errorf("%s: %w", key, err)
-		}
-		return nil
-	}
-	if key == keyScanConcurrency {
-		if _, err := ParseScanConcurrency(value); err != nil {
-			return fmt.Errorf("%s: %w", key, err)
-		}
-		return nil
-	}
-	if key == keyScanCacheTTL {
-		if _, err := ParseScanCacheTTL(value); err != nil {
-			return fmt.Errorf("%s: %w", key, err)
-		}
-		return nil
-	}
-	if key == keyLogsKeep {
-		v := strings.TrimSpace(value)
-		if v == "" {
-			return nil
-		}
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > 500 {
-			return fmt.Errorf("%s: expected integer between 1 and 500", key)
-		}
-		return nil
-	}
-	if key == keyLogsMaxAge {
-		if _, err := runstate.ParseMaxAge(value); err != nil {
-			return fmt.Errorf("%s: %w", key, err)
-		}
-		return nil
-	}
-	if key == keyTelemetryEnabled {
-		v := strings.ToLower(strings.TrimSpace(value))
-		if v != "" && v != "true" && v != "false" {
-			return fmt.Errorf("%s: expected true or false", key)
-		}
-		return nil
-	}
-	if key == keyTelemetryDir {
-		if strings.IndexFunc(value, unicode.IsControl) >= 0 {
-			return fmt.Errorf("%s: invalid control character in directory path", key)
-		}
-		return nil
-	}
 	if allowed, ok := Preferences[key]; ok && value != "" && !slices.Contains(allowed, value) {
 		return fmt.Errorf("%s: expected %s", key, strings.Join(allowed, ", "))
+	}
+	return nil
+}
+
+func wrapPrefErr(key string, fn func() error) error {
+	if err := fn(); err != nil {
+		return fmt.Errorf("%s: %w", key, err)
+	}
+	return nil
+}
+
+func validateNonNegativeInt(key, value, hint string) error {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return fmt.Errorf("%s: %s", key, hint)
+	}
+	return nil
+}
+
+func validateBoundedInt(key, value string, minVal, maxVal int) error {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < minVal || n > maxVal {
+		return fmt.Errorf("%s: expected integer between %d and %d", key, minVal, maxVal)
 	}
 	return nil
 }
@@ -198,11 +195,16 @@ func GlobalConfigPath() (string, error) {
 
 // GlobalConfig reads and validates the user-level global configuration file.
 func GlobalConfig() (*yaml.Node, map[string]string, string, error) {
+	return GlobalConfigContext(context.Background())
+}
+
+// GlobalConfigContext is the context-aware variant of GlobalConfig.
+func GlobalConfigContext(ctx context.Context) (*yaml.Node, map[string]string, string, error) {
 	file, err := GlobalConfigPath()
 	if err != nil {
 		return nil, map[string]string{}, "", err
 	}
-	doc, values, err := readConfigFile(file, "", false)
+	doc, values, err := readConfigFileContext(ctx, file, "", false)
 	return doc, values, file, err
 }
 
@@ -241,8 +243,13 @@ func GlobalTelemetryDir() string {
 // LocalConfig reads and validates the untracked workspace-local configuration file.
 // Commands and model selection must not come from a tracked checkout.
 func LocalConfig(root string) (*yaml.Node, map[string]string, error) {
+	return LocalConfigContext(context.Background(), root)
+}
+
+// LocalConfigContext is the context-aware variant of LocalConfig.
+func LocalConfigContext(ctx context.Context, root string) (*yaml.Node, map[string]string, error) {
 	file := filepath.Join(root, LocalName)
-	return readConfigFile(file, root, true)
+	return readConfigFileContext(ctx, file, root, true)
 }
 
 // LocalLink describes an external local repository mounted via untracked agent-repos.local.yaml.
@@ -283,6 +290,102 @@ func validateLinkKey(key string) error {
 	return nil
 }
 
+func parseLinkTags(file, key string, fv *yaml.Node) ([]string, error) {
+	if fv.Kind != yaml.SequenceNode {
+		return nil, fmt.Errorf("%s: link %q field %q must be a string list", file, key, "tags")
+	}
+	var tags []string
+	for _, item := range fv.Content {
+		if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+			return nil, fmt.Errorf("%s: link %q tags must contain strings", file, key)
+		}
+		if err := manifest.ValidateTag(item.Value); err != nil {
+			return nil, fmt.Errorf("%s: link %q: %w", file, key, err)
+		}
+		tags = append(tags, item.Value)
+	}
+	return tags, nil
+}
+
+type parsedLinkSpec struct {
+	rawPath string
+	branch  string
+	remote  string
+	desc    string
+	tags    []string
+}
+
+func parseLinkMapping(file, key string, vNode *yaml.Node) (parsedLinkSpec, error) {
+	var spec parsedLinkSpec
+	fieldSeen := map[string]bool{}
+	for j := 0; j < len(vNode.Content); j += 2 {
+		fk, fv := vNode.Content[j].Value, vNode.Content[j+1]
+		if fieldSeen[fk] {
+			return spec, fmt.Errorf("%s: link %q duplicate field %q", file, key, fk)
+		}
+		fieldSeen[fk] = true
+		if fk == "tags" {
+			parsedTags, err := parseLinkTags(file, key, fv)
+			if err != nil {
+				return spec, err
+			}
+			spec.tags = append(spec.tags, parsedTags...)
+			continue
+		}
+		if fv.Kind != yaml.ScalarNode || fv.Tag != "!!str" {
+			return spec, fmt.Errorf("%s: link %q field %q must be a string", file, key, fk)
+		}
+		switch fk {
+		case "path":
+			spec.rawPath = fv.Value
+		case "branch":
+			spec.branch = strings.TrimSpace(fv.Value)
+		case "remote":
+			spec.remote = strings.TrimSpace(fv.Value)
+		case "desc":
+			spec.desc = strings.TrimSpace(fv.Value)
+		default:
+			return spec, fmt.Errorf("%s: link %q unknown field %q", file, key, fk)
+		}
+	}
+	return spec, nil
+}
+
+func parseSingleLinkEntry(file, key string, vNode *yaml.Node) (LocalLink, error) {
+	var spec parsedLinkSpec
+	var err error
+	switch vNode.Kind {
+	case yaml.ScalarNode:
+		if vNode.Tag != "!!str" || strings.TrimSpace(vNode.Value) == "" {
+			return LocalLink{}, fmt.Errorf("%s: link %q must specify an absolute path", file, key)
+		}
+		spec.rawPath = vNode.Value
+	case yaml.MappingNode:
+		spec, err = parseLinkMapping(file, key, vNode)
+		if err != nil {
+			return LocalLink{}, err
+		}
+	default:
+		return LocalLink{}, fmt.Errorf("%s: link %q must be a path string or mapping", file, key)
+	}
+
+	expanded, err := expandHomePath(spec.rawPath)
+	if err != nil {
+		return LocalLink{}, fmt.Errorf("%s: link %q: %w", file, key, err)
+	}
+	if !filepath.IsAbs(expanded) {
+		return LocalLink{}, fmt.Errorf("%s: link %q path %q must be an absolute path", file, key, spec.rawPath)
+	}
+	return LocalLink{
+		Key:    key,
+		Dir:    filepath.Clean(expanded),
+		Branch: spec.branch,
+		Remote: spec.remote,
+		Desc:   spec.desc,
+		Tags:   manifest.MergeTags(spec.tags),
+	}, nil
+}
+
 func parseLinksNode(file string, node *yaml.Node) ([]LocalLink, error) {
 	if node.Kind == yaml.ScalarNode && node.Tag == "!!null" {
 		return nil, nil
@@ -302,73 +405,11 @@ func parseLinksNode(file string, node *yaml.Node) ([]LocalLink, error) {
 			return nil, fmt.Errorf("%s: duplicate link %q", file, key)
 		}
 		seen[key] = true
-
-		var rawPath, branch, remote, desc string
-		var tags []string
-		switch vNode.Kind {
-		case yaml.ScalarNode:
-			if vNode.Tag != "!!str" || strings.TrimSpace(vNode.Value) == "" {
-				return nil, fmt.Errorf("%s: link %q must specify an absolute path", file, key)
-			}
-			rawPath = vNode.Value
-		case yaml.MappingNode:
-			fieldSeen := map[string]bool{}
-			for j := 0; j < len(vNode.Content); j += 2 {
-				fk, fv := vNode.Content[j].Value, vNode.Content[j+1]
-				if fieldSeen[fk] {
-					return nil, fmt.Errorf("%s: link %q duplicate field %q", file, key, fk)
-				}
-				fieldSeen[fk] = true
-				if fk == "tags" {
-					if fv.Kind != yaml.SequenceNode {
-						return nil, fmt.Errorf("%s: link %q field %q must be a string list", file, key, fk)
-					}
-					for _, item := range fv.Content {
-						if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
-							return nil, fmt.Errorf("%s: link %q tags must contain strings", file, key)
-						}
-						if err := manifest.ValidateTag(item.Value); err != nil {
-							return nil, fmt.Errorf("%s: link %q: %w", file, key, err)
-						}
-						tags = append(tags, item.Value)
-					}
-					continue
-				}
-				if fv.Kind != yaml.ScalarNode || fv.Tag != "!!str" {
-					return nil, fmt.Errorf("%s: link %q field %q must be a string", file, key, fk)
-				}
-				switch fk {
-				case "path":
-					rawPath = fv.Value
-				case "branch":
-					branch = strings.TrimSpace(fv.Value)
-				case "remote":
-					remote = strings.TrimSpace(fv.Value)
-				case "desc":
-					desc = strings.TrimSpace(fv.Value)
-				default:
-					return nil, fmt.Errorf("%s: link %q unknown field %q", file, key, fk)
-				}
-			}
-		default:
-			return nil, fmt.Errorf("%s: link %q must be a path string or mapping", file, key)
-		}
-
-		expanded, err := expandHomePath(rawPath)
+		link, err := parseSingleLinkEntry(file, key, vNode)
 		if err != nil {
-			return nil, fmt.Errorf("%s: link %q: %w", file, key, err)
+			return nil, err
 		}
-		if !filepath.IsAbs(expanded) {
-			return nil, fmt.Errorf("%s: link %q path %q must be an absolute path", file, key, rawPath)
-		}
-		links = append(links, LocalLink{
-			Key:    key,
-			Dir:    filepath.Clean(expanded),
-			Branch: branch,
-			Remote: remote,
-			Desc:   desc,
-			Tags:   manifest.MergeTags(tags),
-		})
+		links = append(links, link)
 	}
 	sort.Slice(links, func(i, j int) bool { return links[i].Key < links[j].Key })
 	return links, nil
@@ -401,27 +442,32 @@ func readConfigFile(file, gitRoot string, requireUntracked bool) (*yaml.Node, ma
 	return readConfigFileContext(context.Background(), file, gitRoot, requireUntracked)
 }
 
-func readConfigFileContext(ctx context.Context, file, gitRoot string, requireUntracked bool) (*yaml.Node, map[string]string, error) {
-	data := []byte("{}")
+func readConfigBytes(ctx context.Context, file, gitRoot string, requireUntracked bool) ([]byte, error) {
 	info, err := os.Lstat(file)
-	if err == nil {
-		if !info.Mode().IsRegular() || info.Size() > 1<<20 {
-			return nil, nil, fmt.Errorf("unsafe %s", file)
-		}
-		if requireUntracked && gitRoot != "" {
-			tracked, err := gitx.GitReadContext(ctx, gitRoot, "ls-files", "--stage", "--", LocalName)
-			if err != nil {
-				return nil, nil, err
-			}
-			if tracked != "" {
-				return nil, nil, fmt.Errorf("%s must be untracked", file)
-			}
-		}
-		data, err = os.ReadFile(file)
+	if os.IsNotExist(err) {
+		return []byte("{}"), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return nil, fmt.Errorf("unsafe %s", file)
+	}
+	if requireUntracked && gitRoot != "" {
+		tracked, err := gitx.GitReadContext(ctx, gitRoot, "ls-files", "--stage", "--", LocalName)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-	} else if !os.IsNotExist(err) {
+		if tracked != "" {
+			return nil, fmt.Errorf("%s must be untracked", file)
+		}
+	}
+	return os.ReadFile(file)
+}
+
+func readConfigFileContext(ctx context.Context, file, gitRoot string, requireUntracked bool) (*yaml.Node, map[string]string, error) {
+	data, err := readConfigBytes(ctx, file, gitRoot, requireUntracked)
+	if err != nil {
 		return nil, nil, err
 	}
 	var doc yaml.Node
@@ -581,7 +627,12 @@ func parseConfigTopLevelKey(file, key string, value *yaml.Node, values map[strin
 
 // Settings returns effective values for legacy string-based consumers.
 func Settings(root string) (map[string]string, error) {
-	result, err := Resolve(root, nil)
+	return SettingsContext(context.Background(), root)
+}
+
+// SettingsContext is the context-aware variant of Settings.
+func SettingsContext(ctx context.Context, root string) (map[string]string, error) {
+	result, err := ResolveContext(ctx, root, nil)
 	return result.values, err
 }
 
@@ -626,57 +677,65 @@ func EditGlobalConfig(args []string) error {
 	return editConfigFile(file, "", false, args)
 }
 
+func applyConfigMutation(doc *yaml.Node, file string, args []string) error {
+	if len(args) == 1 && args[0] == "init" {
+		if gitx.Exists(file) {
+			return fmt.Errorf("%s already exists", file)
+		}
+		return yaml.Unmarshal(localTemplate, doc)
+	}
+	if len(args) < 2 || !slices.Contains(Keys, args[1]) || ((args[0] != "set" || len(args) != 3) && (args[0] != "unset" || len(args) != 2)) {
+		return fmt.Errorf("expected config init, set KEY VALUE or unset KEY, keys: %s", strings.Join(Keys, ", "))
+	}
+	key := args[1]
+	mapping := doc.Content[0]
+	mapping.Style = 0
+	field := key
+	if group, name, nested := strings.Cut(key, "."); nested {
+		mapping = manifest.MappingValue(mapping, group)
+		mapping.Kind, mapping.Tag = yaml.MappingNode, "!!map"
+		field = name
+	}
+	value := manifest.MappingValue(mapping, field)
+	*value = yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", LineComment: value.LineComment}
+	if args[0] != "set" {
+		return nil
+	}
+	return setConfigNodeValue(value, key, args[2])
+}
+
+func setConfigNodeValue(value *yaml.Node, key, text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("use config unset to clear a setting")
+	}
+	if strings.HasSuffix(key, "Command") {
+		if _, err := MakeAgent(key, text, "", ""); err != nil {
+			return err
+		}
+	}
+	if key == "model" {
+		if _, err := MakeAgent(key, "pi", text, ""); err != nil {
+			return err
+		}
+	}
+	if err := ValidatePref(key, text); err != nil {
+		return err
+	}
+	value.SetString(text)
+	if key == "sync.fetchOnStart" || key == "sync.push" {
+		value.Tag = "!!bool"
+		value.Style = 0
+	}
+	return nil
+}
+
 func editConfigFile(file, gitRoot string, isLocal bool, args []string) error {
 	doc, _, err := readConfigFile(file, gitRoot, isLocal)
 	if err != nil {
 		return err
 	}
-	if len(args) == 1 && args[0] == "init" {
-		if gitx.Exists(file) {
-			return fmt.Errorf("%s already exists", file)
-		}
-		if err := yaml.Unmarshal(localTemplate, doc); err != nil {
-			return err
-		}
-	} else {
-		if len(args) < 2 || !slices.Contains(Keys, args[1]) || ((args[0] != "set" || len(args) != 3) && (args[0] != "unset" || len(args) != 2)) {
-			return fmt.Errorf("expected config init, set KEY VALUE or unset KEY, keys: %s", strings.Join(Keys, ", "))
-		}
-		key := args[1]
-		mapping := doc.Content[0]
-		mapping.Style = 0
-		field := key
-		if group, name, nested := strings.Cut(key, "."); nested {
-			mapping = manifest.MappingValue(mapping, group)
-			mapping.Kind, mapping.Tag = yaml.MappingNode, "!!map"
-			field = name
-		}
-		value := manifest.MappingValue(mapping, field)
-		*value = yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", LineComment: value.LineComment}
-		if args[0] == "set" {
-			text := args[2]
-			if strings.TrimSpace(text) == "" {
-				return errors.New("use config unset to clear a setting")
-			}
-			if strings.HasSuffix(key, "Command") {
-				if _, err := MakeAgent(key, text, "", ""); err != nil {
-					return err
-				}
-			}
-			if key == "model" {
-				if _, err := MakeAgent(key, "pi", text, ""); err != nil {
-					return err
-				}
-			}
-			if err := ValidatePref(key, text); err != nil {
-				return err
-			}
-			value.SetString(text)
-			if key == "sync.fetchOnStart" || key == "sync.push" {
-				value.Tag = "!!bool"
-				value.Style = 0
-			}
-		}
+	if err := applyConfigMutation(doc, file, args); err != nil {
+		return err
 	}
 	if isLocal {
 		if err := ignoreLocalConfig(gitRoot); err != nil {

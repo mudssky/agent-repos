@@ -391,6 +391,65 @@ func classifyExecResult(workerCtx, repoCtx context.Context, opts ExecOptions, er
 	}
 }
 
+func fillUninvokedExecResults(results []ExecResult, tasks []RepoExecTask, recorder *runstate.Recorder) {
+	for i := range results {
+		if results[i].Path != "" {
+			continue
+		}
+		task := tasks[i]
+		r := task.Repo
+		switch {
+		case task.SkipReason != "":
+			results[i] = ExecResult{Path: r.Path, Status: runstate.StatusSkipped, Error: task.SkipReason}
+		case r.Missing:
+			results[i] = ExecResult{Path: r.Path, Status: runstate.StatusSkipped, Error: "missing checkout"}
+		default:
+			results[i] = ExecResult{Path: r.Path, Command: append([]string(nil), task.Command...), Status: runstate.StatusCanceled, ExitCode: -1, Error: runstate.StatusCanceled}
+			if recorder != nil {
+				_ = recorder.MarkFinished(i, runstate.RepoFinish{Status: runstate.StatusCanceled, ExitCode: -1, Error: runstate.StatusCanceled})
+			}
+		}
+	}
+}
+
+func summarizeExecReport(results []ExecResult, opts ExecOptions, prep preparedResume, limit int, startedAt time.Time, recorder *runstate.Recorder) ExecReport {
+	if results == nil {
+		results = []ExecResult{}
+	}
+	report := ExecReport{
+		ResumedFrom: prep.resumedFrom,
+		Script:      opts.Script,
+		Command:     append([]string(nil), opts.Command...),
+		Concurrency: limit,
+		DurationMs:  time.Since(startedAt).Milliseconds(),
+		Results:     results,
+	}
+	if recorder != nil {
+		report.RunID = recorder.RunID()
+		policy := opts.Retention
+		if policy.Keep == 0 && policy.MaxAge == 0 {
+			policy = runstate.RetentionPolicy{Keep: runstate.DefaultKeepRuns, MaxAge: runstate.DefaultMaxAge}
+		}
+		_, _ = recorder.Finalize(policy)
+	}
+	for _, res := range results {
+		switch res.Status {
+		case runstate.StatusSucceeded:
+			report.Succeeded++
+		case runstate.StatusSkipped:
+			report.Skipped++
+		case runstate.StatusFailed:
+			report.Failed++
+		case runstate.StatusCanceled:
+			report.Canceled++
+		case runstate.StatusTimedOut:
+			report.TimedOut++
+		}
+	}
+	report.Success = report.Failed == 0 && report.Canceled == 0 && report.TimedOut == 0
+	return report
+}
+
 // RunExecTasks executes heterogeneous per-repository tasks under bounded concurrency.
 func RunExecTasks(parentCtx context.Context, tasks []RepoExecTask, opts ExecOptions) (ExecReport, error) {
 	if opts.Timeout < 0 {
@@ -429,63 +488,12 @@ func RunExecTasks(parentCtx context.Context, tasks []RepoExecTask, opts ExecOpti
 		return executeSingleRepoTask(workerCtx, idx, tasks[idx], opts, env, &streamMu, recorder, prog, cancel), nil
 	})
 	prog.Finish()
+	fillUninvokedExecResults(results, tasks, recorder)
 
-	// Fill any slot skipped by RunBounded when workerCtx was already canceled before invocation.
-	for i := range results {
-		if results[i].Path == "" {
-			task := tasks[i]
-			r := task.Repo
-			switch {
-			case task.SkipReason != "":
-				results[i] = ExecResult{Path: r.Path, Status: runstate.StatusSkipped, Error: task.SkipReason}
-			case r.Missing:
-				results[i] = ExecResult{Path: r.Path, Status: runstate.StatusSkipped, Error: "missing checkout"}
-			default:
-				results[i] = ExecResult{Path: r.Path, Command: append([]string(nil), task.Command...), Status: runstate.StatusCanceled, ExitCode: -1, Error: runstate.StatusCanceled}
-				if recorder != nil {
-					_ = recorder.MarkFinished(i, runstate.RepoFinish{Status: runstate.StatusCanceled, ExitCode: -1, Error: runstate.StatusCanceled})
-				}
-			}
-		}
-	}
-
-	if results == nil {
-		results = []ExecResult{}
-	}
-	report := ExecReport{
-		ResumedFrom: prep.resumedFrom,
-		Script:      opts.Script,
-		Command:     append([]string(nil), opts.Command...),
-		Concurrency: limit,
-		DurationMs:  time.Since(startedAt).Milliseconds(),
-		Results:     results,
-	}
-	if recorder != nil {
-		report.RunID = recorder.RunID()
-		policy := opts.Retention
-		if policy.Keep == 0 && policy.MaxAge == 0 {
-			policy = runstate.RetentionPolicy{Keep: runstate.DefaultKeepRuns, MaxAge: runstate.DefaultMaxAge}
-		}
-		_, _ = recorder.Finalize(policy)
-	}
-	for _, res := range results {
-		switch res.Status {
-		case runstate.StatusSucceeded:
-			report.Succeeded++
-		case runstate.StatusSkipped:
-			report.Skipped++
-		case runstate.StatusFailed:
-			report.Failed++
-		case runstate.StatusCanceled:
-			report.Canceled++
-		case runstate.StatusTimedOut:
-			report.TimedOut++
-		}
-	}
-	report.Success = report.Failed == 0 && report.Canceled == 0 && report.TimedOut == 0
+	report := summarizeExecReport(results, opts, prep, limit, startedAt, recorder)
 	if !report.Success {
 		return report, fmt.Errorf("exec failed in %d/%d repositories (failed=%d, timed_out=%d, canceled=%d)",
-			report.Failed+report.TimedOut+report.Canceled, len(results)-report.Skipped,
+			report.Failed+report.TimedOut+report.Canceled, len(report.Results)-report.Skipped,
 			report.Failed, report.TimedOut, report.Canceled)
 	}
 	return report, nil
@@ -521,28 +529,26 @@ func RenderExecReportWithOptions(l i18n.Language, out io.Writer, report ExecRepo
 		}
 		otherSkipped[reason] = append(otherSkipped[reason], res.Path)
 	}
-	if !streamed {
-		for _, res := range report.Results {
-			if res.Status == "skipped" {
-				collectSkipped(res)
-				continue
-			}
+	renderResult := func(res ExecResult) {
+		if res.Status == hookStatusSkipped {
+			collectSkipped(res)
+			return
+		}
+		if !streamed {
 			renderExecResultBlock(l, out, res)
+			return
 		}
-	} else {
-		for _, res := range report.Results {
-			if res.Status == "skipped" {
-				collectSkipped(res)
-				continue
-			}
-			if res.Status == "failed" || res.Status == "timed_out" || res.Status == "canceled" {
-				if res.LogFile != "" {
-					fmt.Fprintf(out, "[%s] %s: %s (log: %s)\n", res.Path, res.Status, res.Error, res.LogFile)
-				} else {
-					fmt.Fprintf(out, "[%s] %s: %s\n", res.Path, res.Status, res.Error)
-				}
-			}
+		if res.Status != "failed" && res.Status != "timed_out" && res.Status != "canceled" {
+			return
 		}
+		if res.LogFile != "" {
+			fmt.Fprintf(out, "[%s] %s: %s (log: %s)\n", res.Path, res.Status, res.Error, res.LogFile)
+		} else {
+			fmt.Fprintf(out, "[%s] %s: %s\n", res.Path, res.Status, res.Error)
+		}
+	}
+	for _, res := range report.Results {
+		renderResult(res)
 	}
 	for _, reason := range otherSkipOrder {
 		workspace.RenderFoldedSkipped(l, out, reason, otherSkipped[reason], opts)

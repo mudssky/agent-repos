@@ -243,25 +243,106 @@ func (h *HookStep) unmarshalCmd(v *yaml.Node) error {
 	return nil
 }
 
+func parseYAMLStringSlice(node *yaml.Node, nonEmptyErr, typeErr string) ([]string, error) {
+	var out []string
+	for _, item := range node.Content {
+		if item.Kind != yaml.ScalarNode || item.Tag != yamlTagStr {
+			return nil, errors.New(typeErr)
+		}
+		out = append(out, item.Value)
+	}
+	if len(out) == 0 || strings.TrimSpace(out[0]) == "" {
+		return nil, errors.New(nonEmptyErr)
+	}
+	return out, nil
+}
+
+func (s *ScriptSpec) unmarshalYAMLMappingField(k string, v *yaml.Node) error {
+	switch k {
+	case "desc":
+		if v.Kind != yaml.ScalarNode || v.Tag != yamlTagStr {
+			return errors.New("script desc must be a string")
+		}
+		s.Desc = v.Value
+	case "cmd":
+		return s.unmarshalYAMLCmd(v)
+	case "scope":
+		return s.unmarshalYAMLScope(v)
+	case "timeout":
+		if v.Kind != yaml.ScalarNode || v.Tag != yamlTagStr {
+			return errors.New("script timeout must be a duration string")
+		}
+		d, err := time.ParseDuration(v.Value)
+		if err != nil || d < 0 {
+			return fmt.Errorf("invalid script timeout %q", v.Value)
+		}
+		s.Timeout = d
+	case "failFast":
+		if v.Kind != yaml.ScalarNode || v.Tag != "!!bool" {
+			return errors.New("script failFast must be a boolean")
+		}
+		s.FailFast = v.Value == "true"
+	case "concurrency":
+		if v.Kind != yaml.ScalarNode || v.Tag != "!!int" {
+			return errors.New("script concurrency must be an integer between 1 and 32")
+		}
+		n, err := strconv.Atoi(v.Value)
+		if err != nil || n < 1 || n > 32 {
+			return fmt.Errorf("invalid script concurrency %q (expected 1-32)", v.Value)
+		}
+		s.Concurrency = n
+	default:
+		return fmt.Errorf("unknown script field %q", k)
+	}
+	return nil
+}
+
+func (s *ScriptSpec) unmarshalYAMLCmd(v *yaml.Node) error {
+	switch v.Kind {
+	case yaml.ScalarNode:
+		if v.Tag != yamlTagStr || strings.TrimSpace(v.Value) == "" {
+			return errors.New("script cmd must be a non-empty string or string array")
+		}
+		s.Shell = v.Value
+		return nil
+	case yaml.SequenceNode:
+		args, err := parseYAMLStringSlice(v, "script cmd array cannot be empty", "script cmd array must contain strings")
+		if err != nil {
+			return err
+		}
+		s.Args = args
+		return nil
+	default:
+		return errors.New("script cmd must be a string or string array")
+	}
+}
+
+func (s *ScriptSpec) unmarshalYAMLScope(v *yaml.Node) error {
+	if v.Kind != yaml.SequenceNode {
+		return errors.New("script scope must be a string array")
+	}
+	for _, item := range v.Content {
+		if item.Kind != yaml.ScalarNode || item.Tag != yamlTagStr || strings.TrimSpace(item.Value) == "" {
+			return errors.New("script scope entries must be non-empty strings")
+		}
+		s.Scope = append(s.Scope, item.Value)
+	}
+	return nil
+}
+
 // UnmarshalYAML parses string, argv array, or structured mapping forms of a script declaration.
 func (s *ScriptSpec) UnmarshalYAML(value *yaml.Node) error {
 	switch value.Kind {
 	case yaml.ScalarNode:
-		if value.Tag != "!!str" || strings.TrimSpace(value.Value) == "" {
+		if value.Tag != yamlTagStr || strings.TrimSpace(value.Value) == "" {
 			return errors.New("script must be a non-empty string, string array, or mapping")
 		}
 		s.Shell = value.Value
 		return nil
 	case yaml.SequenceNode:
-		var args []string
-		for _, item := range value.Content {
-			if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
-				return errors.New("script command array must contain strings")
-			}
-			args = append(args, item.Value)
-		}
-		if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
-			return errors.New("script command array cannot be empty")
+		args, err := parseYAMLStringSlice(value, "script command array cannot be empty", "script command array must contain strings")
+		if err != nil {
+			return err
 		}
 		s.Args = args
 		return nil
@@ -273,67 +354,8 @@ func (s *ScriptSpec) UnmarshalYAML(value *yaml.Node) error {
 				return fmt.Errorf("duplicate script field %q", k)
 			}
 			seen[k] = true
-			switch k {
-			case "desc":
-				if v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
-					return errors.New("script desc must be a string")
-				}
-				s.Desc = v.Value
-			case "cmd":
-				switch v.Kind {
-				case yaml.ScalarNode:
-					if v.Tag != "!!str" || strings.TrimSpace(v.Value) == "" {
-						return errors.New("script cmd must be a non-empty string or string array")
-					}
-					s.Shell = v.Value
-				case yaml.SequenceNode:
-					for _, item := range v.Content {
-						if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
-							return errors.New("script cmd array must contain strings")
-						}
-						s.Args = append(s.Args, item.Value)
-					}
-					if len(s.Args) == 0 || strings.TrimSpace(s.Args[0]) == "" {
-						return errors.New("script cmd array cannot be empty")
-					}
-				default:
-					return errors.New("script cmd must be a string or string array")
-				}
-			case "scope":
-				if v.Kind != yaml.SequenceNode {
-					return errors.New("script scope must be a string array")
-				}
-				for _, item := range v.Content {
-					if item.Kind != yaml.ScalarNode || item.Tag != "!!str" || strings.TrimSpace(item.Value) == "" {
-						return errors.New("script scope entries must be non-empty strings")
-					}
-					s.Scope = append(s.Scope, item.Value)
-				}
-			case "timeout":
-				if v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
-					return errors.New("script timeout must be a duration string")
-				}
-				d, err := time.ParseDuration(v.Value)
-				if err != nil || d < 0 {
-					return fmt.Errorf("invalid script timeout %q", v.Value)
-				}
-				s.Timeout = d
-			case "failFast":
-				if v.Kind != yaml.ScalarNode || v.Tag != "!!bool" {
-					return errors.New("script failFast must be a boolean")
-				}
-				s.FailFast = v.Value == "true"
-			case "concurrency":
-				if v.Kind != yaml.ScalarNode || v.Tag != "!!int" {
-					return errors.New("script concurrency must be an integer between 1 and 32")
-				}
-				n, err := strconv.Atoi(v.Value)
-				if err != nil || n < 1 || n > 32 {
-					return fmt.Errorf("invalid script concurrency %q (expected 1-32)", v.Value)
-				}
-				s.Concurrency = n
-			default:
-				return fmt.Errorf("unknown script field %q", k)
+			if err := s.unmarshalYAMLMappingField(k, v); err != nil {
+				return err
 			}
 		}
 		if s.Shell == "" && len(s.Args) == 0 {
@@ -464,58 +486,55 @@ var discoverSkipDirs = map[string]bool{
 // DiscoverChildren walks dir for local Git repositories matching m.Discover that are
 // not already declared in existing (repos or .gitmodules). It never follows symlinks
 // and stops descending at any repository boundary to preserve direct-parent ownership.
+func (m Manifest) discoverStep(absDir, relDir string, depth int, existing map[string]bool, found *[]Child) error {
+	const maxDiscoverDepth = 8
+	if depth > maxDiscoverDepth {
+		return nil
+	}
+	entries, err := os.ReadDir(absDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || discoverSkipDirs[name] || entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
+			continue
+		}
+		childRel := name
+		if relDir != "" {
+			childRel = relDir + "/" + name
+		}
+		if existing[childRel] {
+			continue
+		}
+		if _, isLinkTpl := m.LinkTemplates[childRel]; isLinkTpl {
+			continue
+		}
+		childAbs := filepath.Join(absDir, name)
+		if gitx.Exists(filepath.Join(childAbs, ".git")) {
+			// Respect repository boundary regardless of whether this repo matches discover.
+			if m.MatchesDiscover(childRel) {
+				*found = append(*found, Child{
+					Path:       childRel,
+					Lazy:       m.IsLazyPath(childRel),
+					Discovered: true,
+				})
+			}
+			continue
+		}
+		if err := m.discoverStep(childAbs, childRel, depth+1, existing, found); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (m Manifest) DiscoverChildren(dir string, existing map[string]bool) ([]Child, error) {
 	if len(m.Discover) == 0 {
 		return nil, nil
 	}
-	const maxDiscoverDepth = 8
 	var found []Child
-	var walk func(absDir, relDir string, depth int) error
-	walk = func(absDir, relDir string, depth int) error {
-		if depth > maxDiscoverDepth {
-			return nil
-		}
-		entries, err := os.ReadDir(absDir)
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if strings.HasPrefix(name, ".") || discoverSkipDirs[name] {
-				continue
-			}
-			if entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
-				continue
-			}
-			childRel := name
-			if relDir != "" {
-				childRel = relDir + "/" + name
-			}
-			if existing[childRel] {
-				continue
-			}
-			if _, isLinkTpl := m.LinkTemplates[childRel]; isLinkTpl {
-				continue
-			}
-			childAbs := filepath.Join(absDir, name)
-			if gitx.Exists(filepath.Join(childAbs, ".git")) {
-				// Respect repository boundary regardless of whether this repo matches discover.
-				if m.MatchesDiscover(childRel) {
-					found = append(found, Child{
-						Path:       childRel,
-						Lazy:       m.IsLazyPath(childRel),
-						Discovered: true,
-					})
-				}
-				continue
-			}
-			if err := walk(childAbs, childRel, depth+1); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if err := walk(dir, "", 0); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := m.discoverStep(dir, "", 0, existing, &found); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i].Path < found[j].Path })
@@ -582,6 +601,61 @@ func (m Manifest) MatchRemoteAlias(rawURL string) string {
 	return bestAlias
 }
 
+func validateManifestPatterns(file string, m *Manifest) error {
+	for _, tag := range m.Tags {
+		if err := ValidateTag(tag); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	m.Tags = MergeTags(m.Tags)
+	for _, pattern := range m.Lazy {
+		if err := ValidateLazyPattern(pattern); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	for _, pattern := range m.ScanExplicit {
+		if err := ValidateLazyPattern(pattern); err != nil {
+			return fmt.Errorf("%s: scanExplicit: %w", file, err)
+		}
+	}
+	for _, pattern := range m.Discover {
+		if err := ValidateDiscoverPattern(pattern); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	return nil
+}
+
+func validateManifestReposAndHooks(file string, m Manifest) error {
+	for rel, decl := range m.Repos {
+		if err := ValidateScanPolicy(decl.Scan); err != nil {
+			return fmt.Errorf("%s: %s: %w", file, rel, err)
+		}
+		for _, tag := range decl.Tags {
+			if err := ValidateTag(tag); err != nil {
+				return fmt.Errorf("%s: %s: %w", file, rel, err)
+			}
+		}
+	}
+	for name := range m.Scripts {
+		if strings.TrimSpace(name) == "" || strings.IndexFunc(name, unicode.IsSpace) >= 0 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			return fmt.Errorf("%s: invalid script name %q", file, name)
+		}
+	}
+	for stage, steps := range m.Hooks {
+		if err := validateHookStage(stage, steps); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	if err := validateHookPolicies(m.HookPolicies); err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	if err := validateLinkTemplates(m.LinkTemplates, m.Repos); err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	return nil
+}
+
 // Load reads and validates agent-repos.yaml (or .agent-repos.yaml) in dir, returning a zero Manifest if absent.
 func Load(dir string) (Manifest, error) {
 	var m Manifest
@@ -621,52 +695,11 @@ func Load(dir string) (Manifest, error) {
 			return m, fmt.Errorf("%s: %s is not a shared prompt, use agent-repos.local.yaml for commands and model", file, key)
 		}
 	}
-	for _, tag := range m.Tags {
-		if err := ValidateTag(tag); err != nil {
-			return m, fmt.Errorf("%s: %w", file, err)
-		}
+	if err := validateManifestPatterns(file, &m); err != nil {
+		return m, err
 	}
-	m.Tags = MergeTags(m.Tags)
-	for _, pattern := range m.Lazy {
-		if err := ValidateLazyPattern(pattern); err != nil {
-			return m, fmt.Errorf("%s: %w", file, err)
-		}
-	}
-	for _, pattern := range m.ScanExplicit {
-		if err := ValidateLazyPattern(pattern); err != nil {
-			return m, fmt.Errorf("%s: scanExplicit: %w", file, err)
-		}
-	}
-	for _, pattern := range m.Discover {
-		if err := ValidateDiscoverPattern(pattern); err != nil {
-			return m, fmt.Errorf("%s: %w", file, err)
-		}
-	}
-	for rel, decl := range m.Repos {
-		if err := ValidateScanPolicy(decl.Scan); err != nil {
-			return m, fmt.Errorf("%s: %s: %w", file, rel, err)
-		}
-		for _, tag := range decl.Tags {
-			if err := ValidateTag(tag); err != nil {
-				return m, fmt.Errorf("%s: %s: %w", file, rel, err)
-			}
-		}
-	}
-	for name := range m.Scripts {
-		if strings.TrimSpace(name) == "" || strings.IndexFunc(name, unicode.IsSpace) >= 0 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-			return m, fmt.Errorf("%s: invalid script name %q", file, name)
-		}
-	}
-	for stage, steps := range m.Hooks {
-		if err := validateHookStage(stage, steps); err != nil {
-			return m, fmt.Errorf("%s: %w", file, err)
-		}
-	}
-	if err := validateHookPolicies(m.HookPolicies); err != nil {
-		return m, fmt.Errorf("%s: %w", file, err)
-	}
-	if err := validateLinkTemplates(m.LinkTemplates, m.Repos); err != nil {
-		return m, fmt.Errorf("%s: %w", file, err)
+	if err := validateManifestReposAndHooks(file, m); err != nil {
+		return m, err
 	}
 	return m, nil
 }

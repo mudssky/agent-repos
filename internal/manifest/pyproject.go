@@ -68,6 +68,64 @@ func toStringSlice(raw any) ([]string, bool) {
 	return out, true
 }
 
+func parseTOMLScriptTable(v map[string]any) (ScriptSpec, error) {
+	var spec ScriptSpec
+	if desc, ok := v["desc"].(string); ok {
+		spec.Desc = strings.TrimSpace(desc)
+	}
+	if scopeRaw, exists := v["scope"]; exists {
+		scope, ok := toStringSlice(scopeRaw)
+		if !ok {
+			return spec, errors.New("script scope must be a string array")
+		}
+		spec.Scope = scope
+	}
+	if ff, ok := v["failFast"].(bool); ok {
+		spec.FailFast = ff
+	} else if ff, ok := v["fail_fast"].(bool); ok {
+		spec.FailFast = ff
+	}
+	if rawC, exists := v["concurrency"]; exists {
+		ci, ok := rawC.(int64)
+		if !ok || ci < 1 || ci > 32 {
+			return spec, fmt.Errorf("invalid script concurrency %v (expected 1-32)", rawC)
+		}
+		spec.Concurrency = int(ci)
+	}
+	if ts, ok := v["timeout"].(string); ok && strings.TrimSpace(ts) != "" {
+		d, err := time.ParseDuration(ts)
+		if err != nil || d < 0 {
+			return spec, fmt.Errorf("invalid script timeout %q", ts)
+		}
+		spec.Timeout = d
+	}
+	cmdRaw, exists := v["cmd"]
+	if !exists {
+		return spec, errors.New("script table requires cmd")
+	}
+	return applyTOMLScriptCmd(spec, cmdRaw)
+}
+
+func applyTOMLScriptCmd(spec ScriptSpec, cmdRaw any) (ScriptSpec, error) {
+	switch cv := cmdRaw.(type) {
+	case string:
+		if strings.TrimSpace(cv) == "" {
+			return spec, errors.New("script cmd cannot be empty")
+		}
+		spec.Shell = cv
+		return spec, nil
+	case []any:
+		args, ok := toStringSlice(cv)
+		if !ok || len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+			return spec, errors.New("script cmd array must contain non-empty strings")
+		}
+		spec.Args = args
+		return spec, nil
+	default:
+		return spec, errors.New("script cmd must be a string or string array")
+	}
+}
+
 func parseTOMLScriptSpec(raw any) (ScriptSpec, error) {
 	var spec ScriptSpec
 	switch v := raw.(type) {
@@ -85,55 +143,7 @@ func parseTOMLScriptSpec(raw any) (ScriptSpec, error) {
 		spec.Args = args
 		return spec, nil
 	case map[string]any:
-		if desc, ok := v["desc"].(string); ok {
-			spec.Desc = strings.TrimSpace(desc)
-		}
-		if scopeRaw, exists := v["scope"]; exists {
-			scope, ok := toStringSlice(scopeRaw)
-			if !ok {
-				return spec, errors.New("script scope must be a string array")
-			}
-			spec.Scope = scope
-		}
-		if ff, ok := v["failFast"].(bool); ok {
-			spec.FailFast = ff
-		} else if ff, ok := v["fail_fast"].(bool); ok {
-			spec.FailFast = ff
-		}
-		if rawC, exists := v["concurrency"]; exists {
-			ci, ok := rawC.(int64)
-			if !ok || ci < 1 || ci > 32 {
-				return spec, fmt.Errorf("invalid script concurrency %v (expected 1-32)", rawC)
-			}
-			spec.Concurrency = int(ci)
-		}
-		if ts, ok := v["timeout"].(string); ok && strings.TrimSpace(ts) != "" {
-			d, err := time.ParseDuration(ts)
-			if err != nil || d < 0 {
-				return spec, fmt.Errorf("invalid script timeout %q", ts)
-			}
-			spec.Timeout = d
-		}
-		cmdRaw, exists := v["cmd"]
-		if !exists {
-			return spec, errors.New("script table requires cmd")
-		}
-		switch cv := cmdRaw.(type) {
-		case string:
-			if strings.TrimSpace(cv) == "" {
-				return spec, errors.New("script cmd cannot be empty")
-			}
-			spec.Shell = cv
-		case []any:
-			args, ok := toStringSlice(cv)
-			if !ok || len(args) == 0 || strings.TrimSpace(args[0]) == "" {
-				return spec, errors.New("script cmd array must contain non-empty strings")
-			}
-			spec.Args = args
-		default:
-			return spec, errors.New("script cmd must be a string or string array")
-		}
-		return spec, nil
+		return parseTOMLScriptTable(v)
 	default:
 		return spec, errors.New("script must be a string, string array, or table")
 	}

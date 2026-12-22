@@ -35,8 +35,8 @@ func TestStructuredPlanMixedWorkspaceComparison(t *testing.T) {
 	mustGit(t, d, "clone", rootRemote, root)
 	run(t, root, "init")
 
-	mid := filepath.Join(root, "sub/mid")
-	leaf := filepath.Join(root, "sub/mid/leaf")
+	mid := filepath.Join(root, "sub", "mid")
+	leaf := filepath.Join(root, "sub", "mid", "leaf")
 	mustGit(t, mid, "switch", "main")
 	mustGit(t, leaf, "switch", "main")
 

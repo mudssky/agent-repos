@@ -90,6 +90,41 @@ type CatalogWriteResult struct {
 	Updated bool   `json:"updated"`
 }
 
+func findNestedParents(repos []workspace.Repository) (map[string]workspace.Repository, map[string]bool) {
+	repoByPath := make(map[string]workspace.Repository, len(repos))
+	for _, r := range repos {
+		repoByPath[r.Path] = r
+	}
+	nestedParents := map[string]bool{}
+	for _, r := range repos {
+		if r.Path == "." {
+			continue
+		}
+		for cand := range repoByPath {
+			if cand != "." && cand != r.Path && strings.HasPrefix(r.Path, cand+"/") {
+				nestedParents[cand] = true
+			}
+		}
+	}
+	return repoByPath, nestedParents
+}
+
+func resolveCatalogSection(repoPath string, nestedParents map[string]bool, repoByPath map[string]workspace.Repository) (string, string) {
+	bestParent := ""
+	for cand := range nestedParents {
+		if strings.HasPrefix(repoPath, cand+"/") && len(cand) > len(bestParent) {
+			bestParent = cand
+		}
+	}
+	if bestParent != "" {
+		return bestParent, strings.TrimSpace(repoByPath[bestParent].Desc)
+	}
+	if idx := strings.IndexByte(repoPath, '/'); idx > 0 {
+		return repoPath[:idx], ""
+	}
+	return "root", ""
+}
+
 // BuildCatalog organizes selected workspace repositories into deterministic catalog sections.
 // Repositories under a nested parent repository (such as hubs/agent-hub/*) are grouped into
 // their parent hub's section so multi-level workspaces stay readable.
@@ -107,24 +142,7 @@ func BuildCatalog(root string, w *workspace.Workspace, repos []workspace.Reposit
 		sort.Strings(doc.Groups)
 	}
 
-	// Identify nested parent repositories that have children in repos so their subtree
-	// gets a dedicated section carrying the parent repository's own description.
-	repoByPath := make(map[string]workspace.Repository, len(repos))
-	for _, r := range repos {
-		repoByPath[r.Path] = r
-	}
-	nestedParents := map[string]bool{}
-	for _, r := range repos {
-		if r.Path == "." {
-			continue
-		}
-		for cand := range repoByPath {
-			if cand != "." && cand != r.Path && strings.HasPrefix(r.Path, cand+"/") {
-				nestedParents[cand] = true
-			}
-		}
-	}
-
+	repoByPath, nestedParents := findNestedParents(repos)
 	sectionOrder := []string{}
 	sectionMap := map[string]*CatalogSection{}
 	ensureSection := func(name, desc string) *CatalogSection {
@@ -152,12 +170,11 @@ func BuildCatalog(root string, w *workspace.Workspace, repos []workspace.Reposit
 		if branch == "" {
 			branch = r.Branch
 		}
-		platform := manifest.DetectRemotePlatform(r.Remote, r.EffectiveURL())
 		entry := CatalogEntry{
 			Path:     r.Path,
 			Kind:     r.Kind,
 			Remote:   r.Remote,
-			Platform: platform,
+			Platform: manifest.DetectRemotePlatform(r.Remote, r.EffectiveURL()),
 			Branch:   branch,
 			Lazy:     r.Lazy,
 			Missing:  r.Missing,
@@ -165,23 +182,7 @@ func BuildCatalog(root string, w *workspace.Workspace, repos []workspace.Reposit
 			Desc:     strings.TrimSpace(r.Desc),
 			URL:      r.EffectiveURL(),
 		}
-
-		// Find the deepest nested parent repo that contains r.Path, if any.
-		bestParent := ""
-		for cand := range nestedParents {
-			if strings.HasPrefix(r.Path, cand+"/") && len(cand) > len(bestParent) {
-				bestParent = cand
-			}
-		}
-		var secName, secDesc string
-		if bestParent != "" {
-			secName = bestParent
-			secDesc = strings.TrimSpace(repoByPath[bestParent].Desc)
-		} else if idx := strings.IndexByte(r.Path, '/'); idx > 0 {
-			secName = r.Path[:idx]
-		} else {
-			secName = "root"
-		}
+		secName, secDesc := resolveCatalogSection(r.Path, nestedParents, repoByPath)
 		sec := ensureSection(secName, secDesc)
 		sec.Entries = append(sec.Entries, entry)
 	}
@@ -200,6 +201,69 @@ func escapeMDCell(s string) string {
 	return strings.TrimSpace(s)
 }
 
+func formatCatalogPathCell(e CatalogEntry) string {
+	pathCell := "`" + escapeMDCell(e.Path) + "`"
+	switch {
+	case e.Lazy:
+		return pathCell + " _(lazy)_"
+	case e.Kind == "submodule":
+		return pathCell + " _(submodule)_"
+	case e.Kind == "discovered":
+		return pathCell + " _(discovered)_"
+	case e.Kind == "linked":
+		return pathCell + " _(linked)_"
+	default:
+		return pathCell
+	}
+}
+
+func renderCatalogSectionMarkdown(b *strings.Builder, l i18n.Language, sec CatalogSection, headers []string) {
+	b.WriteString("\n### ")
+	if sec.Name == "root" {
+		b.WriteString(l.T("catalog.section.root"))
+	} else {
+		b.WriteString("`")
+		b.WriteString(sec.Name)
+		b.WriteString("/`")
+	}
+	fmt.Fprintf(b, " (%d)\n", len(sec.Entries))
+	if sec.Desc != "" {
+		b.WriteString("\n")
+		b.WriteString(sec.Desc)
+		b.WriteString("\n")
+	}
+	b.WriteString("\n| ")
+	b.WriteString(strings.Join(headers, " | "))
+	b.WriteString(" |\n| --- | --- | --- | --- | --- |\n")
+	for _, e := range sec.Entries {
+		remoteCell := e.Remote
+		if remoteCell == "" {
+			remoteCell = e.Platform
+		}
+		if remoteCell == "" {
+			remoteCell = "-"
+		}
+		branchCell := e.Branch
+		if branchCell == "" {
+			branchCell = "-"
+		}
+		tagsCell := "-"
+		if len(e.Tags) > 0 {
+			quoted := make([]string, len(e.Tags))
+			for i, t := range e.Tags {
+				quoted[i] = "`" + escapeMDCell(t) + "`"
+			}
+			tagsCell = strings.Join(quoted, " ")
+		}
+		descCell := escapeMDCell(e.Desc)
+		if descCell == "" {
+			descCell = "-"
+		}
+		fmt.Fprintf(b, "| %s | %s | %s | %s | %s |\n",
+			formatCatalogPathCell(e), escapeMDCell(remoteCell), escapeMDCell(branchCell), tagsCell, descCell)
+	}
+}
+
 // RenderCatalogMarkdown renders doc as GitHub-flavored Markdown tables grouped by section.
 func RenderCatalogMarkdown(l i18n.Language, doc CatalogDocument) string {
 	var b strings.Builder
@@ -215,67 +279,15 @@ func RenderCatalogMarkdown(l i18n.Language, doc CatalogDocument) string {
 	b.WriteString(l.Tf("catalog.summary", doc.Total, len(doc.Sections)))
 	b.WriteString("\n")
 
-	colPath := l.T("catalog.col.path")
-	colRemote := l.T("catalog.col.remote")
-	colBranch := l.T("catalog.col.branch")
-	colTags := l.T("catalog.col.tags")
-	colDesc := l.T("catalog.col.desc")
-
+	headers := []string{
+		l.T("catalog.col.path"),
+		l.T("catalog.col.remote"),
+		l.T("catalog.col.branch"),
+		l.T("catalog.col.tags"),
+		l.T("catalog.col.desc"),
+	}
 	for _, sec := range doc.Sections {
-		b.WriteString("\n### ")
-		if sec.Name == "root" {
-			b.WriteString(l.T("catalog.section.root"))
-		} else {
-			b.WriteString("`")
-			b.WriteString(sec.Name)
-			b.WriteString("/`")
-		}
-		fmt.Fprintf(&b, " (%d)\n", len(sec.Entries))
-		if sec.Desc != "" {
-			b.WriteString("\n")
-			b.WriteString(sec.Desc)
-			b.WriteString("\n")
-		}
-		b.WriteString("\n| ")
-		b.WriteString(strings.Join([]string{colPath, colRemote, colBranch, colTags, colDesc}, " | "))
-		b.WriteString(" |\n| --- | --- | --- | --- | --- |\n")
-		for _, e := range sec.Entries {
-			pathCell := "`" + escapeMDCell(e.Path) + "`"
-			if e.Lazy {
-				pathCell += " _(lazy)_"
-			} else if e.Kind == "submodule" {
-				pathCell += " _(submodule)_"
-			} else if e.Kind == "discovered" {
-				pathCell += " _(discovered)_"
-			} else if e.Kind == "linked" {
-				pathCell += " _(linked)_"
-			}
-			remoteCell := e.Remote
-			if remoteCell == "" {
-				remoteCell = e.Platform
-			}
-			if remoteCell == "" {
-				remoteCell = "-"
-			}
-			branchCell := e.Branch
-			if branchCell == "" {
-				branchCell = "-"
-			}
-			tagsCell := "-"
-			if len(e.Tags) > 0 {
-				quoted := make([]string, len(e.Tags))
-				for i, t := range e.Tags {
-					quoted[i] = "`" + escapeMDCell(t) + "`"
-				}
-				tagsCell = strings.Join(quoted, " ")
-			}
-			descCell := escapeMDCell(e.Desc)
-			if descCell == "" {
-				descCell = "-"
-			}
-			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n",
-				pathCell, escapeMDCell(remoteCell), escapeMDCell(branchCell), tagsCell, descCell)
-		}
+		renderCatalogSectionMarkdown(&b, l, sec, headers)
 	}
 	return b.String()
 }

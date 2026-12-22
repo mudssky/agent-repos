@@ -31,7 +31,7 @@ const (
 	maxMetadataBytes = int64(1 << 20)
 )
 
-var stableTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+var stableTag = regexp.MustCompile(`^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$`)
 
 // Version holds the active CLI version; main injects it via SetVersion before running.
 var Version = "dev"

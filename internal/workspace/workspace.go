@@ -17,6 +17,8 @@ import (
 )
 
 // Repository represents a single discovered Git repository in the workspace.
+//
+//nolint:recvcheck // Repository is a value snapshot passed in slices while Inspect mutates in place
 type Repository struct {
 	Operation          string    `json:"operation,omitempty"`
 	Path               string    `json:"path"`
@@ -153,18 +155,17 @@ func (o InitOptions) shouldInit(repoPath string, lazy bool) bool {
 func applyManifestMetadata(r *Repository, m manifest.Manifest) {
 	pkg := manifest.LoadPackageJSON(r.Dir)
 	py := manifest.LoadPyprojectTOML(r.Dir)
-	if d := strings.TrimSpace(m.Desc); d != "" {
-		r.Desc = d
-	} else if pkg.ExplicitDesc != "" {
+	switch {
+	case strings.TrimSpace(m.Desc) != "":
+		r.Desc = strings.TrimSpace(m.Desc)
+	case pkg.ExplicitDesc != "":
 		r.Desc = pkg.ExplicitDesc
-	} else if py.ExplicitDesc != "" {
+	case py.ExplicitDesc != "":
 		r.Desc = py.ExplicitDesc
-	} else if strings.TrimSpace(r.Desc) == "" {
-		if pkg.FallbackDesc != "" {
-			r.Desc = pkg.FallbackDesc
-		} else if py.FallbackDesc != "" {
-			r.Desc = py.FallbackDesc
-		}
+	case strings.TrimSpace(r.Desc) == "" && pkg.FallbackDesc != "":
+		r.Desc = pkg.FallbackDesc
+	case strings.TrimSpace(r.Desc) == "" && py.FallbackDesc != "":
+		r.Desc = py.FallbackDesc
 	}
 	if len(pkg.Tags) > 0 || len(py.Tags) > 0 || len(m.Tags) > 0 {
 		r.Tags = manifest.MergeTags(r.Tags, pkg.Tags, py.Tags, m.Tags)
@@ -548,6 +549,8 @@ func DiscoverManifestOnly(ctx context.Context, root string, limit int) (*Workspa
 }
 
 // DiscoverWithConfig scans the workspace rooted at root according to cfg.
+//
+//nolint:contextcheck // defensive fallback to context.Background when caller passes a nil context
 func DiscoverWithConfig(ctx context.Context, root string, cfg DiscoverConfig) (*Workspace, error) {
 	if ctx == nil {
 		ctx = context.Background()

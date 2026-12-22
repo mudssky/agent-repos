@@ -24,13 +24,16 @@ import (
 var embeddedSkills embed.FS
 
 // SkillName is the canonical directory name for the bundled agent-repos skill.
-const SkillName = "agent-repos"
+const (
+	SkillName   = "agent-repos"
+	skillLangZH = "zh-CN"
+)
 
 // SkillContent returns the canonical language ("en" or "zh-CN") and embedded SKILL.md bytes.
 func SkillContent(lang i18n.Language) (string, []byte, error) {
-	if lang == "zh-CN" {
+	if lang == skillLangZH {
 		data, err := embeddedSkills.ReadFile("skilldata/SKILL.zh-CN.md")
-		return "zh-CN", data, err
+		return skillLangZH, data, err
 	}
 	data, err := embeddedSkills.ReadFile("skilldata/SKILL.md")
 	return "en", data, err
@@ -47,7 +50,7 @@ func SkillFiles(lang i18n.Language) (string, map[string][]byte, error) {
 		"SKILL.md": skillBytes,
 	}
 	refDir := "skilldata/references"
-	if canon == "zh-CN" {
+	if canon == skillLangZH {
 		refDir = "skilldata/references-zh-CN"
 	}
 	entries, err := fs.ReadDir(embeddedSkills, refDir)
@@ -147,12 +150,12 @@ func skillTreeMatches(skillDir string, expected map[string][]byte) bool {
 
 func detectInstalledSkillTree(skillDir string) (string, bool) {
 	_, enFiles, _ := SkillFiles("en")
-	_, zhFiles, _ := SkillFiles("zh-CN")
+	_, zhFiles, _ := SkillFiles(skillLangZH)
 	if skillTreeMatches(skillDir, enFiles) {
 		return "en", true
 	}
 	if skillTreeMatches(skillDir, zhFiles) {
-		return "zh-CN", true
+		return skillLangZH, true
 	}
 	// Fall back to identifying language from SKILL.md so outdated trees still report their language.
 	if data, err := os.ReadFile(filepath.Join(skillDir, "SKILL.md")); err == nil {
@@ -161,7 +164,7 @@ func detectInstalledSkillTree(skillDir string) (string, bool) {
 			return "en", false
 		}
 		if bytes.Equal(norm, normalizeLF(zhFiles["SKILL.md"])) {
-			return "zh-CN", false
+			return skillLangZH, false
 		}
 	}
 	return "custom", false
@@ -203,6 +206,77 @@ func sortedKeys(m map[string][]byte) []string {
 	return keys
 }
 
+type claudeSkillSyncPlan struct {
+	linkPath         string
+	linkTarget       string
+	shouldLink       bool
+	shouldSyncCopied bool
+}
+
+func planClaudeSkillSync(scope, claudeSkillsDir string, files map[string][]byte) claudeSkillSyncPlan {
+	if scope != "global" || claudeSkillsDir == "" {
+		return claudeSkillSyncPlan{}
+	}
+	cInfo, cerr := os.Stat(claudeSkillsDir)
+	if cerr != nil || !cInfo.IsDir() {
+		return claudeSkillSyncPlan{}
+	}
+	plan := claudeSkillSyncPlan{
+		linkPath:   filepath.Join(claudeSkillsDir, SkillName),
+		linkTarget: filepath.Join("..", "..", ".agents", "skills", SkillName),
+	}
+	lInfo, lerr := os.Lstat(plan.linkPath)
+	switch {
+	case errors.Is(lerr, os.ErrNotExist):
+		plan.shouldLink = true
+	case lerr == nil && lInfo.Mode()&os.ModeSymlink != 0:
+		if cur, _ := os.Readlink(plan.linkPath); cur != plan.linkTarget {
+			plan.shouldLink = true
+		}
+	case lerr == nil && lInfo.IsDir():
+		if !skillTreeMatches(plan.linkPath, files) {
+			plan.shouldSyncCopied = true
+		}
+	}
+	return plan
+}
+
+func applyClaudeSkillSync(plan claudeSkillSyncPlan, files map[string][]byte, rep *SkillInstallReport) error {
+	if plan.shouldLink {
+		_ = os.Remove(plan.linkPath)
+		if err := os.Symlink(plan.linkTarget, plan.linkPath); err != nil {
+			if cpErr := writeSkillTree(plan.linkPath, files); cpErr != nil {
+				return fmt.Errorf("copy Claude Code skill %s (symlink failed: %w): %w", plan.linkPath, err, cpErr)
+			}
+			rep.ClaudeLinked = false
+			rep.ClaudeCopied = true
+		}
+		return nil
+	}
+	if plan.shouldSyncCopied {
+		if cpErr := writeSkillTree(plan.linkPath, files); cpErr != nil {
+			return fmt.Errorf("sync copied Claude Code skill %s: %w", plan.linkPath, cpErr)
+		}
+	}
+	return nil
+}
+
+func resolveSkillInstallScope(opts SkillInstallOptions) (baseDir, claudeSkillsDir, scope string, err error) {
+	switch {
+	case strings.TrimSpace(opts.Dir) != "":
+		abs, absErr := filepath.Abs(strings.TrimSpace(opts.Dir))
+		return abs, "", "custom", absErr
+	case opts.Global:
+		base, claudeDir, gErr := globalSkillsBaseDir()
+		return base, claudeDir, "global", gErr
+	default:
+		if strings.TrimSpace(opts.Root) == "" {
+			return "", "", "", errors.New("workspace root is required for project-local install; pass --global or --dir")
+		}
+		return filepath.Join(opts.Root, ".agents", "skills"), "", "workspace", nil
+	}
+}
+
 // RunSkillInstall writes the bundled SKILL.md and references/*.md in the requested language
 // into the workspace, user-global (~/.agents/skills/agent-repos/), or custom skills directory.
 func RunSkillInstall(opts SkillInstallOptions) (SkillInstallReport, error) {
@@ -210,28 +284,9 @@ func RunSkillInstall(opts SkillInstallOptions) (SkillInstallReport, error) {
 	if err != nil {
 		return SkillInstallReport{}, err
 	}
-
-	var baseDir, claudeSkillsDir, scope string
-	switch {
-	case strings.TrimSpace(opts.Dir) != "":
-		abs, err := filepath.Abs(strings.TrimSpace(opts.Dir))
-		if err != nil {
-			return SkillInstallReport{}, err
-		}
-		baseDir = abs
-		scope = "custom"
-	case opts.Global:
-		baseDir, claudeSkillsDir, err = globalSkillsBaseDir()
-		if err != nil {
-			return SkillInstallReport{}, err
-		}
-		scope = "global"
-	default:
-		if strings.TrimSpace(opts.Root) == "" {
-			return SkillInstallReport{}, errors.New("workspace root is required for project-local install; pass --global or --dir")
-		}
-		baseDir = filepath.Join(opts.Root, ".agents", "skills")
-		scope = "workspace"
+	baseDir, claudeSkillsDir, scope, err := resolveSkillInstallScope(opts)
+	if err != nil {
+		return SkillInstallReport{}, err
 	}
 
 	skillDir := filepath.Join(baseDir, SkillName)
@@ -245,8 +300,6 @@ func RunSkillInstall(opts SkillInstallOptions) (SkillInstallReport, error) {
 		Files:     sortedKeys(files),
 	}
 
-	// Guard against writing through an existing symlinked skill directory unless --force is passed,
-	// so `skill install` never accidentally overwrites a checked-out source repository.
 	replacedSymlink := false
 	if info, lerr := os.Lstat(skillDir); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
 		if !opts.Force {
@@ -259,47 +312,21 @@ func RunSkillInstall(opts SkillInstallOptions) (SkillInstallReport, error) {
 
 	_, statErr := os.Stat(skillFile)
 	switch {
-	case statErr == nil && !replacedSymlink:
-		if skillTreeMatches(skillDir, files) {
-			rep.Status = "unchanged"
-		} else {
-			rep.Status = "updated"
-		}
-	case statErr == nil && replacedSymlink:
+	case statErr == nil && !replacedSymlink && skillTreeMatches(skillDir, files):
+		rep.Status = "unchanged"
+	case statErr == nil:
 		rep.Status = "updated"
 	default:
 		rep.Status = "installed"
 	}
 
-	// For global installs, keep ~/.claude/skills/agent-repos symlinked (or synced if copied)
-	// when ~/.claude/skills exists.
-	var linkPath, linkTarget string
-	shouldLinkClaude := false
-	shouldSyncCopiedClaude := false
-	if scope == "global" && claudeSkillsDir != "" {
-		if cInfo, cerr := os.Stat(claudeSkillsDir); cerr == nil && cInfo.IsDir() {
-			linkPath = filepath.Join(claudeSkillsDir, SkillName)
-			linkTarget = filepath.Join("..", "..", ".agents", "skills", SkillName)
-			if lInfo, lerr := os.Lstat(linkPath); errors.Is(lerr, os.ErrNotExist) {
-				shouldLinkClaude = true
-			} else if lerr == nil && lInfo.Mode()&os.ModeSymlink != 0 {
-				if cur, _ := os.Readlink(linkPath); cur != linkTarget {
-					shouldLinkClaude = true
-				}
-			} else if lerr == nil && lInfo.IsDir() {
-				// Independent copied directory (e.g. Windows fallback): keep full tree synced.
-				if !skillTreeMatches(linkPath, files) {
-					shouldSyncCopiedClaude = true
-				}
-			}
-			if shouldLinkClaude {
-				rep.ClaudeLink = linkPath
-				rep.ClaudeLinked = true
-			} else if shouldSyncCopiedClaude {
-				rep.ClaudeLink = linkPath
-				rep.ClaudeCopied = true
-			}
-		}
+	claudePlan := planClaudeSkillSync(scope, claudeSkillsDir, files)
+	if claudePlan.shouldLink {
+		rep.ClaudeLink = claudePlan.linkPath
+		rep.ClaudeLinked = true
+	} else if claudePlan.shouldSyncCopied {
+		rep.ClaudeLink = claudePlan.linkPath
+		rep.ClaudeCopied = true
 	}
 
 	if opts.DryRun {
@@ -316,20 +343,8 @@ func RunSkillInstall(opts SkillInstallOptions) (SkillInstallReport, error) {
 			return SkillInstallReport{}, err
 		}
 	}
-	if shouldLinkClaude {
-		_ = os.Remove(linkPath)
-		if err := os.Symlink(linkTarget, linkPath); err != nil {
-			// Fall back to copying the full skill tree on platforms where symlink creation requires elevated privileges (e.g. Windows).
-			if cpErr := writeSkillTree(linkPath, files); cpErr != nil {
-				return SkillInstallReport{}, fmt.Errorf("copy Claude Code skill %s (symlink failed: %w): %w", linkPath, err, cpErr)
-			}
-			rep.ClaudeLinked = false
-			rep.ClaudeCopied = true
-		}
-	} else if shouldSyncCopiedClaude {
-		if cpErr := writeSkillTree(linkPath, files); cpErr != nil {
-			return SkillInstallReport{}, fmt.Errorf("sync copied Claude Code skill %s: %w", linkPath, cpErr)
-		}
+	if err := applyClaudeSkillSync(claudePlan, files, &rep); err != nil {
+		return SkillInstallReport{}, err
 	}
 	return rep, nil
 }
@@ -337,12 +352,12 @@ func RunSkillInstall(opts SkillInstallOptions) (SkillInstallReport, error) {
 // RunSkillStatus inspects global and (optionally) workspace-local installations of the agent-repos skill.
 func RunSkillStatus(root string, defaultLang i18n.Language) SkillStatusReport {
 	canon := "en"
-	if defaultLang == "zh-CN" {
-		canon = "zh-CN"
+	if defaultLang == skillLangZH {
+		canon = skillLangZH
 	}
 	rep := SkillStatusReport{
 		DefaultLang: canon,
-		Languages:   []string{"en", "zh-CN"},
+		Languages:   []string{"en", skillLangZH},
 		Locations:   []SkillLocationStatus{},
 	}
 
@@ -384,11 +399,12 @@ func RenderSkillInstallReport(l i18n.Language, out io.Writer, rep SkillInstallRe
 		enc.SetIndent("", "  ")
 		return enc.Encode(rep)
 	}
-	if rep.DryRun {
+	switch {
+	case rep.DryRun:
 		fmt.Fprintf(out, l.T("skill.install_dry_run"), rep.Lang, rep.SkillFile, rep.Status)
-	} else if rep.Status == "unchanged" {
+	case rep.Status == "unchanged":
 		fmt.Fprintf(out, l.T("skill.install_unchanged"), rep.Lang, rep.SkillFile)
-	} else {
+	default:
 		fmt.Fprintf(out, l.T("skill.install_done"), rep.Lang, rep.SkillFile, rep.Status)
 	}
 	if rep.ClaudeLinked {
@@ -465,8 +481,8 @@ func PlanGlobalSkillSync(lang i18n.Language) *SkillSyncSummary {
 		return &SkillSyncSummary{Status: skillSyncStatusSkippedNotInstalled, SkillFile: skillFile}
 	}
 	canon := "en"
-	if lang == "zh-CN" {
-		canon = "zh-CN"
+	if lang == skillLangZH {
+		canon = skillLangZH
 	}
 	return &SkillSyncSummary{Status: skillSyncStatusPlanned, Lang: canon, SkillFile: skillFile}
 }

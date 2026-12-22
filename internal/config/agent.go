@@ -42,7 +42,12 @@ type AgentConfig struct {
 
 // LoadAgent resolves the configured external CLI command for action ("commit" or "resolve").
 func LoadAgent(root, action string) (AgentConfig, error) {
-	values, err := Settings(root)
+	return LoadAgentContext(context.Background(), root, action)
+}
+
+// LoadAgentContext is the context-aware variant of LoadAgent.
+func LoadAgentContext(ctx context.Context, root, action string) (AgentConfig, error) {
+	values, err := SettingsContext(ctx, root)
 	if err != nil {
 		return AgentConfig{}, err
 	}
@@ -86,6 +91,7 @@ func (a AgentConfig) Ask(dir, task, note, data string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	// #nosec G204 -- a.Args is explicitly configured by the user in repos.commitCommand/resolveCommand and validated by MakeAgent
 	cmd := exec.CommandContext(ctx, a.Args[0], a.Args[1:]...)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(strings.Join([]string{task, a.Prompt, note, data}, "\n"))
@@ -99,35 +105,36 @@ func (a AgentConfig) Ask(dir, task, note, data string) (string, error) {
 	return strings.TrimSpace(string(output)), nil
 }
 
-// Configure executes `agent-repos config [init|set|unset]` and renders the resulting settings.
-func Configure(l i18n.Language, out io.Writer, root string, args []string, asJSON, global bool) error {
-	var values map[string]string
-	var file string
-	var err error
+func loadConfigureState(root string, args []string, global bool) (map[string]string, string, error) {
 	if global {
 		if len(args) > 0 {
 			if err := EditGlobalConfig(args); err != nil {
-				return err
+				return nil, "", err
 			}
 		}
-		_, values, file, err = GlobalConfig()
-		if err != nil {
-			return err
+		_, values, file, err := GlobalConfig()
+		return values, file, err
+	}
+	if err := gitx.Checkout(root); err != nil {
+		return nil, "", err
+	}
+	if len(args) > 0 {
+		if err := EditConfig(root, args); err != nil {
+			return nil, "", err
 		}
-	} else {
-		if err := gitx.Checkout(root); err != nil {
-			return err
-		}
-		if len(args) > 0 {
-			if err := EditConfig(root, args); err != nil {
-				return err
-			}
-		}
-		values, err = Settings(root)
-		if err != nil {
-			return err
-		}
-		file = filepath.Join(root, LocalName)
+	}
+	values, err := Settings(root)
+	if err != nil {
+		return nil, "", err
+	}
+	return values, filepath.Join(root, LocalName), nil
+}
+
+// Configure executes `agent-repos config [init|set|unset]` and renders the resulting settings.
+func Configure(l i18n.Language, out io.Writer, root string, args []string, asJSON, global bool) error {
+	values, file, err := loadConfigureState(root, args, global)
+	if err != nil {
+		return err
 	}
 	usesPi := values["commitCommand"] == "pi" || values["resolveCommand"] == "pi"
 	for _, action := range []string{"resolve", "commit"} {
@@ -149,11 +156,12 @@ func Configure(l i18n.Language, out io.Writer, root string, args []string, asJSO
 	if asJSON {
 		return json.NewEncoder(out).Encode(values)
 	}
-	if gitx.Exists(values["file"]) {
+	switch {
+	case gitx.Exists(values["file"]):
 		fmt.Fprintln(out, values["file"])
-	} else if global {
+	case global:
 		fmt.Fprintln(out, l.T("agent.config_global_init_hint"), values["file"])
-	} else {
+	default:
 		fmt.Fprintln(out, l.T("agent.config_init_hint"), values["file"])
 	}
 	for _, key := range Keys {

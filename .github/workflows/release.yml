@@ -12,7 +12,6 @@ env:
   GOTOOLCHAIN: local
   GOLANGCI_LINT_VERSION: 2.14.0
   GOLANGCI_LINT_SHA256: ab90aeb7b066f92a33415b638a50fe5344bbb75a0d32ad30cc248d88f81032ab
-  GOLANGCI_LINT_BASELINE: af8f9b5ea03e5fe656a4ba631832330fd763970c
   BETTERLEAKS_VERSION: 1.8.1
   BETTERLEAKS_SHA256: efa407244e1ea8e35f582b8a42becdeac08bdead04f68eb752adda722d583c2a
 
@@ -56,8 +55,8 @@ jobs:
         run: |
           golangci-lint config verify -c .golangci.yml
           golangci-lint fmt --diff
-      - name: Run golangci-lint (new issues since baseline)
-        run: golangci-lint run --new-from-rev="${GOLANGCI_LINT_BASELINE}" ./...
+      - name: Run golangci-lint (full repository)
+        run: golangci-lint run ./...
 
   secret-scan:
     runs-on: ubuntu-latest

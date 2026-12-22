@@ -61,7 +61,7 @@ groups:
 	if err := os.MkdirAll(filepath.Join(root, "apps", "a", "node_modules", "pkg"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(root, "apps/a"), "node_modules/pkg/fake.js", "UniqueNeedle in node_modules\n")
+	write(t, filepath.Join(root, "apps", "a"), "node_modules/pkg/fake.js", "UniqueNeedle in node_modules\n")
 
 	// 1. Without --allow-exit, `exec -- rg` fails when apps/b returns exit 1.
 	if _, err := runWithErr(root, "exec", "@apps", "--", "rg", "UniqueNeedle"); err == nil {
@@ -176,10 +176,8 @@ scripts:
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chdir(cwd); err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = os.Chdir(oldWd) }()
+		t.Chdir(cwd)
+		defer t.Chdir(oldWd)
 		cmd := NewCommand()
 		var out strings.Builder
 		cmd.SetOut(&out)
@@ -323,10 +321,8 @@ scripts:
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chdir(cwd); err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = os.Chdir(oldWd) }()
+		t.Chdir(cwd)
+		defer t.Chdir(oldWd)
 		cmd := NewCommand()
 		var out strings.Builder
 		cmd.SetOut(&out)

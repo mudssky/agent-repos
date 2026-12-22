@@ -36,7 +36,7 @@ func TestDoctorHealthyAndMultiIssueWorkspace(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, ".gitignore")); err != nil {
 		t.Fatal(err)
 	}
-	mustGit(t, filepath.Join(root, "apps/api"), "switch", "--detach")
+	mustGit(t, filepath.Join(root, "apps", "api"), "switch", "--detach")
 	run(t, root, "config", "set", "commitCommand", `["definitely-not-a-real-binary-xyz"]`)
 
 	out, err := runWithErr(root, "doctor", "--json")

@@ -120,23 +120,28 @@ type WorktreeIdentity struct {
 	IsBare   bool
 }
 
+func classifyInspectWorktreeErr(ctx context.Context, dir string, err error) (WorktreeIdentity, error) {
+	if ctx.Err() != nil {
+		return WorktreeIdentity{}, err
+	}
+	lowerErr := strings.ToLower(err.Error())
+	if strings.Contains(lowerErr, "not a git repository") {
+		return WorktreeIdentity{}, fmt.Errorf("not a git repository: %s", dir)
+	}
+	if strings.Contains(lowerErr, "must be run in a work tree") {
+		if bare, berr := GitReadContext(ctx, dir, "rev-parse", "--is-bare-repository"); berr == nil && strings.TrimSpace(bare) == "true" {
+			return WorktreeIdentity{IsBare: true}, fmt.Errorf("bare Git repository is not supported: %s", dir)
+		}
+	}
+	return WorktreeIdentity{}, err
+}
+
 // InspectWorktreeContext verifies that dir is a non-bare Git worktree root and returns its
 // top-level and absolute git-dir paths in a single Git invocation.
 func InspectWorktreeContext(ctx context.Context, dir string) (WorktreeIdentity, error) {
 	out, err := GitReadContext(ctx, dir, "rev-parse", "--is-bare-repository", "--show-toplevel", "--absolute-git-dir")
 	if err != nil {
-		if ctx.Err() == nil {
-			lowerErr := strings.ToLower(err.Error())
-			if strings.Contains(lowerErr, "not a git repository") {
-				return WorktreeIdentity{}, fmt.Errorf("not a git repository: %s", dir)
-			}
-			if strings.Contains(lowerErr, "must be run in a work tree") {
-				if bare, berr := GitReadContext(ctx, dir, "rev-parse", "--is-bare-repository"); berr == nil && strings.TrimSpace(bare) == "true" {
-					return WorktreeIdentity{IsBare: true}, fmt.Errorf("bare Git repository is not supported: %s", dir)
-				}
-			}
-		}
-		return WorktreeIdentity{}, err
+		return classifyInspectWorktreeErr(ctx, dir, err)
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) < 3 {

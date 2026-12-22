@@ -41,11 +41,11 @@ groups: {product: ["apps/*"]}
 	if got := run(t, root, "workspace", "apps/api"); !strings.Contains(got, "apps/api") || strings.Contains(got, "apps/web") {
 		t.Fatal(got)
 	}
-	checkout := filepath.Join(root, "apps/api")
+	checkout := filepath.Join(root, "apps", "api")
 	before := mustGit(t, checkout, "rev-parse", "HEAD")
 	want := advance(t, api, "api next")
 	advance(t, web, "web next")
-	write(t, filepath.Join(root, "apps/web"), "untracked", "local")
+	write(t, filepath.Join(root, "apps", "web"), "untracked", "local")
 	cmd := NewCommand()
 	cmd.SetArgs([]string{"-C", root, "sync", "--strict", "@product"})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "local changes") {
@@ -95,8 +95,8 @@ func TestPureSubmodulesAndNestedManifest(t *testing.T) {
 	}
 	original := mustGit(t, root, "write-tree")
 	run(t, root, "init")
-	shared := filepath.Join(root, "libs/shared")
-	if !gitx.Exists(filepath.Join(shared, "leaf/.git")) {
+	shared := filepath.Join(root, "libs", "shared")
+	if !gitx.Exists(filepath.Join(shared, "leaf", ".git")) {
 		t.Fatal("missing nested manifest clone")
 	}
 	if mustGit(t, shared, "branch", "--show-current") != "" {
@@ -175,7 +175,7 @@ func TestLockedSubmoduleWithoutManifestOrBranch(t *testing.T) {
 	mustGit(t, d, "clone", origin, root)
 	latest := advance(t, lib, "tip")
 	run(t, root, "sync", "--locked")
-	child := filepath.Join(root, "vendor/lib")
+	child := filepath.Join(root, "vendor", "lib")
 	if mustGit(t, child, "rev-parse", "HEAD") != pin || gitx.Exists(filepath.Join(root, "agent-repos.yaml")) {
 		t.Fatal("did not honor pure Git layout")
 	}

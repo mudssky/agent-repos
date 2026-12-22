@@ -71,7 +71,7 @@ scripts:
 		t.Fatalf("unexpected list output: %v", lines)
 	}
 	absLines := strings.Fields(run(t, root, "list", "--abs", "--exact", "apps/api"))
-	if len(absLines) != 1 || absLines[0] != filepath.Join(root, "apps/api") {
+	if len(absLines) != 1 || absLines[0] != filepath.Join(root, "apps", "api") {
 		t.Fatalf("unexpected list --abs output: %v", absLines)
 	}
 	var jsonPaths []string

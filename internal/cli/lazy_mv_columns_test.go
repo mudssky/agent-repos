@@ -48,16 +48,16 @@ groups:
 	run(t, root, "init")
 	mustGit(t, root, "add", "agent-repos.yaml", ".gitignore")
 	mustGit(t, root, "commit", "-qm", "add manifest")
-	if !gitx.Exists(filepath.Join(root, "apps/active/.git")) {
+	if !gitx.Exists(filepath.Join(root, "apps", "active", ".git")) {
 		t.Fatal("expected apps/active to be cloned")
 	}
-	if !gitx.Exists(filepath.Join(root, "archive/pinned/.git")) {
+	if !gitx.Exists(filepath.Join(root, "archive", "pinned", ".git")) {
 		t.Fatal("expected archive/pinned (lazy: false) to be cloned")
 	}
-	if gitx.Exists(filepath.Join(root, "archive/old/.git")) {
+	if gitx.Exists(filepath.Join(root, "archive", "old", ".git")) {
 		t.Fatal("expected archive/old to stay uncloned")
 	}
-	if gitx.Exists(filepath.Join(root, "tools/rare/.git")) {
+	if gitx.Exists(filepath.Join(root, "tools", "rare", ".git")) {
 		t.Fatal("expected tools/rare to stay uncloned")
 	}
 
@@ -125,23 +125,23 @@ groups:
 	wantActive := advance(t, active, "active v2")
 	_ = pinned
 	run(t, root, "sync", "apps/active")
-	if mustGit(t, filepath.Join(root, "apps/active"), "rev-parse", "HEAD") != wantActive {
+	if mustGit(t, filepath.Join(root, "apps", "active"), "rev-parse", "HEAD") != wantActive {
 		t.Fatal("failed to sync apps/active")
 	}
 
 	// On-demand init by explicit path clones only the requested lazy repo.
 	run(t, root, "init", "archive/old")
-	if !gitx.Exists(filepath.Join(root, "archive/old/.git")) {
+	if !gitx.Exists(filepath.Join(root, "archive", "old", ".git")) {
 		t.Fatal("expected archive/old to be cloned via explicit init")
 	}
-	if gitx.Exists(filepath.Join(root, "tools/rare/.git")) {
+	if gitx.Exists(filepath.Join(root, "tools", "rare", ".git")) {
 		t.Fatal("tools/rare should still be uncloned")
 	}
 	_ = archived
 
 	// init --include-lazy clones remaining lazy repos.
 	run(t, root, "init", "--include-lazy")
-	if !gitx.Exists(filepath.Join(root, "tools/rare/.git")) {
+	if !gitx.Exists(filepath.Join(root, "tools", "rare", ".git")) {
 		t.Fatal("expected tools/rare to be cloned via init --include-lazy")
 	}
 	_ = rare
@@ -179,7 +179,7 @@ groups:
 	if !dry.DryRun || !dry.MovedDir || !dry.GitignoreUpdated || !dry.LazyAfterMove || len(dry.UpdatedGroups) != 1 || dry.UpdatedGroups[0] != "featured" {
 		t.Fatalf("unexpected dry-run report: %+v", dry)
 	}
-	if !gitx.Exists(filepath.Join(root, "apps/app/.git")) || gitx.Exists(filepath.Join(root, "archive/app")) {
+	if !gitx.Exists(filepath.Join(root, "apps", "app", ".git")) || gitx.Exists(filepath.Join(root, "archive", "app")) {
 		t.Fatal("dry-run modified directories on disk")
 	}
 
@@ -191,7 +191,7 @@ groups:
 	if moved.DryRun || !moved.MovedDir || !moved.LazyAfterMove || !moved.GitignoreUpdated {
 		t.Fatalf("unexpected move report: %+v", moved)
 	}
-	if gitx.Exists(filepath.Join(root, "apps/app")) || !gitx.Exists(filepath.Join(root, "archive/app/.git")) {
+	if gitx.Exists(filepath.Join(root, "apps", "app")) || !gitx.Exists(filepath.Join(root, "archive", "app", ".git")) {
 		t.Fatal("directory not moved as expected")
 	}
 	yamlData, err := os.ReadFile(filepath.Join(root, "agent-repos.yaml"))
@@ -223,18 +223,18 @@ groups:
 	}
 
 	// --drop refuses when local repo has uncommitted changes.
-	write(t, filepath.Join(root, "tools/renamed-app"), "dirty.txt", "unsaved")
+	write(t, filepath.Join(root, "tools", "renamed-app"), "dirty.txt", "unsaved")
 	cmd := NewCommand()
 	cmd.SetArgs([]string{"-C", root, "mv", "tools/renamed-app", "archive/dropped", "--drop"})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "local changes") {
 		t.Fatalf("expected --drop to refuse dirty checkout, got: %v", err)
 	}
-	if err := os.Remove(filepath.Join(root, "tools/renamed-app/dirty.txt")); err != nil {
+	if err := os.Remove(filepath.Join(root, "tools", "renamed-app", "dirty.txt")); err != nil {
 		t.Fatal(err)
 	}
 
 	// --drop refuses when local repo has unpushed commits.
-	advance(t, filepath.Join(root, "tools/renamed-app"), "unpushed local commit")
+	advance(t, filepath.Join(root, "tools", "renamed-app"), "unpushed local commit")
 	cmd = NewCommand()
 	cmd.SetArgs([]string{"-C", root, "mv", "tools/renamed-app", "archive/dropped", "--drop"})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "unpushed") {
@@ -242,7 +242,7 @@ groups:
 	}
 
 	// Push commit (reset back to origin/main cleanly so local matches remote), then --drop succeeds.
-	mustGit(t, filepath.Join(root, "tools/renamed-app"), "reset", "--hard", "origin/main")
+	mustGit(t, filepath.Join(root, "tools", "renamed-app"), "reset", "--hard", "origin/main")
 	var dropped ops.MoveReport
 	if err := json.Unmarshal([]byte(run(t, root, "mv", "tools/renamed-app", "archive/dropped", "--drop", "--json")), &dropped); err != nil {
 		t.Fatal(err)
@@ -250,7 +250,7 @@ groups:
 	if !dropped.DroppedLocal || dropped.MovedDir || !dropped.LazyAfterMove {
 		t.Fatalf("unexpected drop report: %+v", dropped)
 	}
-	if gitx.Exists(filepath.Join(root, "tools/renamed-app")) || gitx.Exists(filepath.Join(root, "archive/dropped")) {
+	if gitx.Exists(filepath.Join(root, "tools", "renamed-app")) || gitx.Exists(filepath.Join(root, "archive", "dropped")) {
 		t.Fatal("expected local checkout to be removed after --drop")
 	}
 	// After dropping into archive/, doctor stays clean and status hides it as lazy.

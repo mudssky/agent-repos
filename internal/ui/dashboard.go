@@ -95,12 +95,14 @@ func scanProgressTick() tea.Cmd {
 }
 
 const (
-	pageScan  = "scan"
-	pageRepos = "repos"
-	keyEsc    = "esc"
-	keyEnter  = "enter"
-	keyUp     = "up"
-	keyDown   = "down"
+	pageScan    = "scan"
+	pageRefresh = "refresh"
+	pageRepos   = "repos"
+	stylePlain  = "plain"
+	keyEsc      = "esc"
+	keyEnter    = "enter"
+	keyUp       = "up"
+	keyDown     = "down"
 )
 
 // StartScan starts a cancellable background workspace discovery with live progress tracking.
@@ -163,7 +165,7 @@ func (m *Dashboard) StartRefresh() tea.Cmd {
 	if !slices.ContainsFunc(m.W.Repos, workspace.CanRefresh) {
 		return nil
 	}
-	m.Page = "refresh"
+	m.Page = pageRefresh
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
 	m.spin = spinner.New()
@@ -218,7 +220,7 @@ func (m *Dashboard) choose() tea.Cmd {
 		}
 		m.Delivery.Agent = nil
 	case "":
-		if action == "refresh" {
+		if action == pageRefresh {
 			return m.StartRefresh()
 		}
 		m.Delivery = workspace.Delivery{
@@ -250,6 +252,150 @@ func (m *Dashboard) choose() tea.Cmd {
 	return tea.Quit
 }
 
+func (m *Dashboard) handleScanResultMsg(v scanResultMsg) (tea.Model, tea.Cmd) {
+	m.cancel = nil
+	if v.err != nil {
+		m.Err = v.err
+		return m, tea.Quit
+	}
+	m.AllRepos = append([]workspace.Repository(nil), v.w.Repos...)
+	opW := *v.w
+	opW.Repos = workspace.FilterOperationalRepos(v.w.Repos)
+	m.W = &opW
+	if cmd := m.resetChoices(); cmd != nil {
+		return m, cmd
+	}
+	if m.StandaloneTUI || m.TUIConfig.StartView == config.TUIStartBrowser {
+		cmd := m.openRepoBrowser()
+		return m, cmd
+	}
+	if !m.NoFetch && m.Prefs["sync.fetchOnStart"] == "true" && len(m.W.IncompleteRepos()) == 0 {
+		cmd := m.StartRefresh()
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m *Dashboard) handleRefreshResultMsg(v refreshResult) (tea.Model, tea.Cmd) {
+	m.cancel = nil
+	if v.scanErr != nil {
+		m.Err = v.scanErr
+		return m, tea.Quit
+	}
+	m.W = v.w
+	m.W.Refreshed = v.fetchErr == nil
+	if cmd := m.resetChoices(); cmd != nil {
+		return m, cmd
+	}
+	if v.fetchErr != nil {
+		m.Page = "problem"
+		m.Problem = m.L.T("dashboard.refresh_failed") + "\n" + v.fetchErr.Error()
+		if errors.Is(v.fetchErr, context.Canceled) {
+			m.Problem = m.L.T("dashboard.refresh_cancelled")
+		}
+		return m, nil
+	}
+	if !m.NoFetch {
+		return m, func() tea.Msg { return updateTag(ops.UpdateNotice()) }
+	}
+	return m, nil
+}
+
+func (m *Dashboard) handleMainPageKey(key string) (tea.Model, tea.Cmd) {
+	switch key {
+	case "?":
+		m.Page = "help"
+	case "s":
+		m.Page = "settings"
+		m.SelectSetting(0)
+	case "tab", "b":
+		cmd := m.openRepoBrowser()
+		return m, cmd
+	case "r":
+		cmd := m.StartRefresh()
+		return m, cmd
+	case "q":
+		return m, tea.Quit
+	case keyDown, "j":
+		m.Cursor = (m.Cursor + 1) % len(m.Choices)
+	case keyUp, "k":
+		m.Cursor = (m.Cursor + len(m.Choices) - 1) % len(m.Choices)
+	case "pgdown":
+		m.Scroll++
+	case "pgup":
+		m.Scroll = max(0, m.Scroll-1)
+	case "d":
+		m.Action = "details"
+		return m, tea.Quit
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
+		idx := int(key[0] - '1')
+		if idx < len(m.Choices) {
+			m.Cursor = idx
+			cmd := m.choose()
+			return m, cmd
+		}
+	}
+	return m, nil
+}
+
+func (m *Dashboard) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+	key := msg.String()
+	if key == "ctrl+c" {
+		if m.cancel != nil {
+			m.cancel()
+		}
+		if m.Page == pageScan {
+			m.Err = context.Canceled
+		}
+		return m, tea.Quit, true
+	}
+	switch m.Page {
+	case pageScan:
+		if key == keyEsc || key == "q" {
+			if m.cancel != nil {
+				m.cancel()
+			}
+			m.Err = context.Canceled
+			return m, tea.Quit, true
+		}
+		return m, nil, true
+	case pageRefresh:
+		if key == keyEsc {
+			m.cancel()
+		}
+		return m, nil, true
+	case pageRepos:
+		cmd := m.repoBrowserKey(msg, key)
+		return m, cmd, true
+	}
+	if key == keyEsc {
+		if m.Page != "" {
+			m.Page = ""
+			return m, nil, true
+		}
+		return m, tea.Quit, true
+	}
+	switch m.Page {
+	case "help", "problem":
+		if key == keyEnter || key == "?" || key == "q" {
+			m.Page = ""
+		}
+		return m, nil, true
+	case "settings":
+		cmd := m.settingKey(key)
+		return m, cmd, true
+	}
+	if key == keyEnter {
+		cmd := m.choose()
+		return m, cmd, true
+	}
+	if m.Page == "" {
+		model, cmd := m.handleMainPageKey(key)
+		return model, cmd, true
+	}
+	return m, nil, false
+}
+
 // Update handles Bubble Tea messages for navigation, refresh, settings, control tower, and input forms.
 func (m *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if cmd, handled := m.handleBrowserAsyncMsg(msg); handled {
@@ -259,7 +405,7 @@ func (m *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case updateTag:
 		m.Notice = string(v)
 	case spinner.TickMsg:
-		if m.Page == "refresh" || m.Page == pageScan {
+		if m.Page == pageRefresh || m.Page == pageScan {
 			var cmd tea.Cmd
 			m.spin, cmd = m.spin.Update(v)
 			return m, cmd
@@ -269,47 +415,9 @@ func (m *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, scanProgressTick()
 		}
 	case scanResultMsg:
-		m.cancel = nil
-		if v.err != nil {
-			m.Err = v.err
-			return m, tea.Quit
-		}
-		m.AllRepos = append([]workspace.Repository(nil), v.w.Repos...)
-		opW := *v.w
-		opW.Repos = workspace.FilterOperationalRepos(v.w.Repos)
-		m.W = &opW
-		if cmd := m.resetChoices(); cmd != nil {
-			return m, cmd
-		}
-		if m.StandaloneTUI || m.TUIConfig.StartView == config.TUIStartBrowser {
-			cmd := m.openRepoBrowser()
-			return m, cmd
-		}
-		if !m.NoFetch && m.Prefs["sync.fetchOnStart"] == "true" && len(m.W.IncompleteRepos()) == 0 {
-			cmd := m.StartRefresh()
-			return m, cmd
-		}
-		return m, nil
+		return m.handleScanResultMsg(v)
 	case refreshResult:
-		m.cancel = nil
-		if v.scanErr != nil {
-			m.Err = v.scanErr
-			return m, tea.Quit
-		}
-		m.W = v.w
-		m.W.Refreshed = v.fetchErr == nil
-		if cmd := m.resetChoices(); cmd != nil {
-			return m, cmd
-		}
-		if v.fetchErr != nil {
-			m.Page = "problem"
-			m.Problem = m.L.T("dashboard.refresh_failed") + "\n" + v.fetchErr.Error()
-			if errors.Is(v.fetchErr, context.Canceled) {
-				m.Problem = m.L.T("dashboard.refresh_cancelled")
-			}
-		} else if !m.NoFetch {
-			return m, func() tea.Msg { return updateTag(ops.UpdateNotice()) }
-		}
+		return m.handleRefreshResultMsg(v)
 	case tea.WindowSizeMsg:
 		m.Width, m.Height = v.Width, v.Height
 		m.field.Width = max(1, m.Width-5)
@@ -317,93 +425,14 @@ func (m *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.repoFilter.Width = max(1, m.Width-12)
 		}
 	case tea.MouseMsg:
-		if m.Page == "repos" {
+		if m.Page == pageRepos {
 			cmd := m.handleBrowserMouse(v)
 			return m, cmd
 		}
 		return m, nil
 	case tea.KeyMsg:
-		key := v.String()
-		if key == "ctrl+c" {
-			if m.cancel != nil {
-				m.cancel()
-			}
-			if m.Page == pageScan {
-				m.Err = context.Canceled
-			}
-			return m, tea.Quit
-		}
-		if m.Page == pageScan {
-			if key == keyEsc || key == "q" {
-				if m.cancel != nil {
-					m.cancel()
-				}
-				m.Err = context.Canceled
-				return m, tea.Quit
-			}
-			return m, nil
-		}
-		if m.Page == "refresh" {
-			if key == keyEsc {
-				m.cancel()
-			}
-			return m, nil
-		}
-		if m.Page == "repos" {
-			return m, m.repoBrowserKey(msg, key)
-		}
-		if key == "esc" {
-			if m.Page != "" {
-				m.Page = ""
-				return m, nil
-			}
-			return m, tea.Quit
-		}
-		switch m.Page {
-		case "help", "problem":
-			if key == "enter" || key == "?" || key == "q" {
-				m.Page = ""
-			}
-			return m, nil
-		case "settings":
-			return m, m.settingKey(key)
-		}
-		if key == "enter" {
-			return m, m.choose()
-		}
-		if m.Page == "" {
-			switch key {
-			case "?":
-				m.Page = "help"
-			case "s":
-				m.Page = "settings"
-				m.SelectSetting(0)
-			case "tab", "b":
-				cmd := m.openRepoBrowser()
-				return m, cmd
-			case "r":
-				return m, m.StartRefresh()
-			case "q":
-				return m, tea.Quit
-			case "down", "j":
-				m.Cursor = (m.Cursor + 1) % len(m.Choices)
-			case "up", "k":
-				m.Cursor = (m.Cursor + len(m.Choices) - 1) % len(m.Choices)
-			case "pgdown":
-				m.Scroll++
-			case "pgup":
-				m.Scroll = max(0, m.Scroll-1)
-			case "d":
-				m.Action = "details"
-				return m, tea.Quit
-			case "1", "2", "3", "4", "5", "6", "7", "8", "9":
-				idx := int(key[0] - '1')
-				if idx < len(m.Choices) {
-					m.Cursor = idx
-					cmd := m.choose()
-					return m, cmd
-				}
-			}
+		if model, cmd, handled := m.handleKeyMsg(v); handled {
+			return model, cmd
 		}
 	}
 	if m.Page == "title" || m.Page == "note" {
@@ -422,59 +451,35 @@ func (m *Dashboard) accent(s string) string {
 	return m.palette().render(m.palette().title, s)
 }
 
-// View renders the current TUI screen.
-func (m *Dashboard) View() string {
+func (m *Dashboard) renderPromptPageView(current workspace.Choice, fit, wrap func(string) string) string {
 	l := m.L
-	width := max(1, m.Width-1)
-	fit := func(s string) string { return ansi.Truncate(s, width, "…") }
-	wrap := func(s string) string { return ansi.Hardwrap(s, width, false) }
+	prompt := l.T("dashboard.confirm_push")
 	switch m.Page {
-	case "help":
-		return wrap(l.T("dashboard.help"))
-	case "settings":
-		return wrap(m.SettingsView())
-	case "repos":
-		return m.ReposView()
-	case pageScan:
-		line := l.T("dashboard.refreshing")
-		if m.scanTracker != nil {
-			line = FormatScanProgressLine(m.scanTracker.Snapshot(time.Now()))
+	case "title":
+		prompt = l.T("dashboard.commit_required")
+		if m.Delivery.Agent != nil {
+			prompt = l.Tf("dashboard.commit_optional", m.Delivery.Agent.Label)
 		}
-		return m.spin.View() + " " + fit(line) + "\n\n" + m.palette().render(m.palette().dim, fit(l.T("dashboard.scanning_hint")))
-	case "refresh":
-		return m.spin.View() + " " + wrap(l.T("dashboard.refreshing"))
-	case "problem":
-		return wrap(m.Problem + "\n\n" + l.T("dashboard.esc_return"))
+	case "note":
+		prompt = l.T("dashboard.note_prompt")
 	}
-	current := m.Choices[m.Cursor]
-	if m.Page != "" {
-		prompt := l.T("dashboard.confirm_push")
-		switch m.Page {
-		case "title":
-			prompt = l.T("dashboard.commit_required")
-			if m.Delivery.Agent != nil {
-				prompt = l.Tf("dashboard.commit_optional", m.Delivery.Agent.Label)
-			}
-		case "note":
-			prompt = l.T("dashboard.note_prompt")
-		}
-		view := m.accent(wrap(current.Label)) + "\n\n" + wrap(prompt)
-		if m.Page != "confirm" {
-			view += "\n" + m.field.View() + "\n" + fit(l.T("dashboard.enter_confirm_esc"))
-		}
-		return view
+	view := m.accent(wrap(current.Label)) + "\n\n" + wrap(prompt)
+	if m.Page != "confirm" {
+		view += "\n" + m.field.View() + "\n" + fit(l.T("dashboard.enter_confirm_esc"))
 	}
+	return view
+}
+
+func (m *Dashboard) renderMainMenuView(current workspace.Choice, width int, fit, wrap func(string) string) string {
+	l := m.L
 	s := Summarize(l, m.W, m.Verbose, m.Verbose)
 	compact := m.appearance("style") == "compact"
 	cols := ResolveColumns(m.Prefs["ui.columns"], m.W.Repos)
-	showRemote := hasColumn(cols, "remote")
-	showBranch := hasColumn(cols, "branch")
-	showStatus := hasColumn(cols, "status")
-	showDesc := hasColumn(cols, "desc")
 	iconMode := ResolveIconMode(m.Prefs["ui.icons"], os.Stdout, false)
 	pal := m.palette()
 	title := filepath.Base(m.Root) + "  /  " + s.Title
-	rows := renderDashboardRepoRows(l, s, m.W.Skipped, width, compact, m.Verbose, showRemote, showBranch, showStatus, showDesc, iconMode, pal)
+	rows := renderDashboardRepoRows(l, s, m.W.Skipped, width, compact, m.Verbose,
+		hasColumn(cols, "remote"), hasColumn(cols, "branch"), hasColumn(cols, "status"), hasColumn(cols, "desc"), iconMode, pal)
 	top := []string{m.accent(fit(title)), pal.render(pal.dim, ansi.Wrap(s.Counts, width, ""))}
 	if incomplete := m.W.IncompleteRepos(); len(incomplete) > 0 {
 		top = append(top, pal.render(pal.danger, fit(l.Tf("dashboard.partial_scan_banner", len(incomplete)))))
@@ -511,14 +516,44 @@ func (m *Dashboard) View() string {
 	size := max(1, min(count, space-limit+1))
 	first := min(max(0, m.Cursor-size/2), count-size)
 	for i := first; i < first+size; i++ {
-		label := formatChoiceLabel(i, m.Choices[i].Label)
 		if i == m.Cursor {
 			top = append(top, m.accent(selected))
 		} else {
-			top = append(top, fit("  "+label))
+			top = append(top, fit("  "+formatChoiceLabel(i, m.Choices[i].Label)))
 		}
 	}
 	return strings.Join(append(top, pal.render(pal.dim, fit(footer))), "\n")
+}
+
+// View renders the current TUI screen.
+func (m *Dashboard) View() string {
+	l := m.L
+	width := max(1, m.Width-1)
+	fit := func(s string) string { return ansi.Truncate(s, width, "…") }
+	wrap := func(s string) string { return ansi.Hardwrap(s, width, false) }
+	switch m.Page {
+	case "help":
+		return wrap(l.T("dashboard.help"))
+	case "settings":
+		return wrap(m.SettingsView())
+	case pageRepos:
+		return m.ReposView()
+	case pageScan:
+		line := l.T("dashboard.refreshing")
+		if m.scanTracker != nil {
+			line = FormatScanProgressLine(m.scanTracker.Snapshot(time.Now()))
+		}
+		return m.spin.View() + " " + fit(line) + "\n\n" + m.palette().render(m.palette().dim, fit(l.T("dashboard.scanning_hint")))
+	case pageRefresh:
+		return m.spin.View() + " " + wrap(l.T("dashboard.refreshing"))
+	case "problem":
+		return wrap(m.Problem + "\n\n" + l.T("dashboard.esc_return"))
+	}
+	current := m.Choices[m.Cursor]
+	if m.Page != "" {
+		return m.renderPromptPageView(current, fit, wrap)
+	}
+	return m.renderMainMenuView(current, width, fit, wrap)
 }
 
 func formatChoiceLabel(idx int, label string) string {
@@ -820,8 +855,8 @@ func (m *Dashboard) settingKey(key string) tea.Cmd {
 		if cmd := m.resetChoices(); cmd != nil {
 			return cmd
 		}
-		if m.appearance("style") == "plain" {
-			m.Action = "plain"
+		if m.appearance("style") == stylePlain {
+			m.Action = stylePlain
 			return tea.Quit
 		}
 	}
@@ -904,7 +939,7 @@ func Menu(cmd *cobra.Command, root string, w *workspace.Workspace, verbose, noFe
 			return err
 		}
 	}
-	if !interactive(cmd) || m.appearance("style") == "plain" {
+	if !interactive(cmd) || m.appearance("style") == stylePlain {
 		if err := Preview(l, out, w, choices, verbose, false); err != nil {
 			return err
 		}
@@ -951,7 +986,7 @@ func MenuAsync(cmd *cobra.Command, root string, verbose, noFetch bool, discoverC
 			return err
 		}
 	}
-	if !interactive(cmd) || m.appearance("style") == "plain" {
+	if !interactive(cmd) || m.appearance("style") == stylePlain {
 		ctx := context.Background()
 		if cmd != nil && cmd.Context() != nil {
 			ctx = cmd.Context()
@@ -1052,7 +1087,7 @@ func runMenuDashboard(m *Dashboard, root string, verbose bool) error {
 	action := m.Action
 	w, l := m.W, m.L
 	switch action {
-	case "plain":
+	case stylePlain:
 		if err := Preview(l, out, w, m.Choices, verbose, false); err != nil {
 			return err
 		}

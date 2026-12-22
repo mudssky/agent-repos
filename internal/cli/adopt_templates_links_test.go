@@ -93,11 +93,11 @@ func TestAdoptAndDoctorUnmanaged(t *testing.T) {
 	nestedSrc := seed(t, giteaDir, "nested-child.git")
 
 	// Clone unmanaged repos into subdirectories (including one with a nested child repo).
-	mustGit(t, root, "clone", "-q", app1Src, filepath.Join(root, "apps/app1"))
-	mustGit(t, root, "clone", "-q", app2Src, filepath.Join(root, "apps/api"))
-	mustGit(t, root, "clone", "-q", toolSrc, filepath.Join(root, "tools/cli"))
+	mustGit(t, root, "clone", "-q", app1Src, filepath.Join(root, "apps", "app1"))
+	mustGit(t, root, "clone", "-q", app2Src, filepath.Join(root, "apps", "api"))
+	mustGit(t, root, "clone", "-q", toolSrc, filepath.Join(root, "tools", "cli"))
 	// Nested child inside apps/app1 must NOT be adopted by root (direct parent ownership).
-	mustGit(t, root, "clone", "-q", nestedSrc, filepath.Join(root, "apps/app1/sub"))
+	mustGit(t, root, "clone", "-q", nestedSrc, filepath.Join(root, "apps", "app1", "sub"))
 	// Repo without origin should be skipped gracefully.
 	seed(t, root, "scratch-no-origin")
 
@@ -205,7 +205,7 @@ repos: {}
 	if !dry.DryRun || !dry.Cloned || dry.Path != "apps/api" || dry.Remote != "team" {
 		t.Fatalf("unexpected dry-run add report: %+v", dry)
 	}
-	if gitx.Exists(filepath.Join(root, "apps/api")) {
+	if gitx.Exists(filepath.Join(root, "apps", "api")) {
 		t.Fatal("add --dry-run must not clone")
 	}
 
@@ -214,7 +214,7 @@ repos: {}
 	if err := json.Unmarshal([]byte(run(t, root, "add", "api", "apps/api", "--json")), &added); err != nil {
 		t.Fatal(err)
 	}
-	if !added.Cloned || !gitx.Exists(filepath.Join(root, "apps/api/.git")) {
+	if !added.Cloned || !gitx.Exists(filepath.Join(root, "apps", "api", ".git")) {
 		t.Fatalf("expected apps/api cloned, report: %+v", added)
 	}
 	_ = apiSrc
@@ -224,12 +224,12 @@ repos: {}
 	if err := json.Unmarshal([]byte(run(t, root, "add", oldSrc, "archive/legacy", "--json")), &lazyAdd); err != nil {
 		t.Fatal(err)
 	}
-	if lazyAdd.Cloned || !lazyAdd.Lazy || gitx.Exists(filepath.Join(root, "archive/legacy")) {
+	if lazyAdd.Cloned || !lazyAdd.Lazy || gitx.Exists(filepath.Join(root, "archive", "legacy")) {
 		t.Fatalf("expected archive/legacy to be added lazily without cloning, got %+v", lazyAdd)
 	}
 
 	// 4. Add on an already checked-out directory with matching origin adopts it cleanly.
-	mustGit(t, root, "clone", "-q", existingSrc, filepath.Join(root, "tools/existing"))
+	mustGit(t, root, "clone", "-q", existingSrc, filepath.Join(root, "tools", "existing"))
 	var adoptAdd ops.AddRepoReport
 	if err := json.Unmarshal([]byte(run(t, root, "add", "existing", "tools/existing", "--json")), &adoptAdd); err != nil {
 		t.Fatal(err)

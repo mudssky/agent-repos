@@ -68,6 +68,29 @@ func verifySafeToDrop(dir, rel string) error {
 	return nil
 }
 
+func replaceGitignoreRule(lines []string, oldRule, newRule string) []string {
+	var outLines []string
+	seenNew := false
+	for _, line := range lines {
+		trimmed := strings.TrimSuffix(line, "\r")
+		switch trimmed {
+		case oldRule:
+			if !seenNew {
+				outLines = append(outLines, newRule)
+				seenNew = true
+			}
+		case newRule:
+			if !seenNew {
+				outLines = append(outLines, line)
+				seenNew = true
+			}
+		default:
+			outLines = append(outLines, line)
+		}
+	}
+	return outLines
+}
+
 func rewriteGitignorePath(parentDir, oldRel, newRel string) ([]byte, bool, error) {
 	file := filepath.Join(parentDir, ".gitignore")
 	if info, err := os.Lstat(file); err == nil && !info.Mode().IsRegular() {
@@ -101,25 +124,7 @@ func rewriteGitignorePath(parentDir, oldRel, newRel string) ([]byte, bool, error
 
 	var outLines []string
 	if replaced {
-		seenNew := false
-		for _, line := range lines {
-			trimmed := strings.TrimSuffix(line, "\r")
-			if trimmed == oldRule {
-				if !seenNew {
-					outLines = append(outLines, newRule)
-					seenNew = true
-				}
-				continue
-			}
-			if trimmed == newRule {
-				if !seenNew {
-					outLines = append(outLines, line)
-					seenNew = true
-				}
-				continue
-			}
-			outLines = append(outLines, line)
-		}
+		outLines = replaceGitignoreRule(lines, oldRule, newRule)
 		trailingNL = true
 	} else {
 		outLines = append(outLines, lines...)
@@ -133,8 +138,158 @@ func rewriteGitignorePath(parentDir, oldRel, newRel string) ([]byte, bool, error
 	if trailingNL || len(outLines) > 0 {
 		out += "\n"
 	}
-	changed := out != raw
-	return []byte(out), changed, nil
+	return []byte(out), out != raw, nil
+}
+
+func validateMoveTargets(src, dst string, m manifest.Manifest, subs map[string]manifest.Child, manifestFile string) (manifest.Declaration, error) {
+	if _, isSub := subs[src]; isSub {
+		return manifest.Declaration{}, fmt.Errorf("%q is a Git submodule; mv only supports %s clone entries", src, manifest.ManifestName)
+	}
+	decl, ok := m.Repos[src]
+	if !ok {
+		return manifest.Declaration{}, fmt.Errorf("%q is not declared in %s", src, manifestFile)
+	}
+	if _, existsDst := m.Repos[dst]; existsDst {
+		return manifest.Declaration{}, fmt.Errorf("destination %q already exists in %s", dst, manifest.ManifestName)
+	}
+	if _, isSub := subs[dst]; isSub {
+		return manifest.Declaration{}, fmt.Errorf("destination %q already belongs to .gitmodules", dst)
+	}
+	for other := range m.Repos {
+		if other != src && (strings.HasPrefix(dst, other+"/") || strings.HasPrefix(other, dst+"/")) {
+			return manifest.Declaration{}, fmt.Errorf("destination %q conflicts with repository %q", dst, other)
+		}
+	}
+	for other := range subs {
+		if strings.HasPrefix(dst, other+"/") || strings.HasPrefix(other, dst+"/") {
+			return manifest.Declaration{}, fmt.Errorf("destination %q conflicts with submodule %q", dst, other)
+		}
+	}
+	return decl, nil
+}
+
+func rewriteManifestForMove(manifestFile, src, dst string, decl manifest.Declaration) ([]byte, string, []string, bool, error) {
+	rawYAML, err := os.ReadFile(manifestFile)
+	if err != nil {
+		return nil, "", nil, false, err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(rawYAML, &doc); err != nil {
+		return nil, "", nil, false, err
+	}
+	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, "", nil, false, fmt.Errorf("%s: unexpected YAML root", manifestFile)
+	}
+	rootMap := doc.Content[0]
+	preservedRepo, err := renameRepoNode(rootMap, manifestFile, src, dst, decl)
+	if err != nil {
+		return nil, "", nil, false, err
+	}
+	updatedGroups := rewriteGroupReferences(rootMap, src, dst)
+
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return nil, "", nil, false, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, "", nil, false, err
+	}
+	newYAML := buf.Bytes()
+
+	var checkManifest manifest.Manifest
+	dec := yaml.NewDecoder(bytes.NewReader(newYAML))
+	dec.KnownFields(true)
+	if err := dec.Decode(&checkManifest); err != nil {
+		return nil, "", nil, false, fmt.Errorf("rewritten %s failed validation: %w", manifest.ManifestName, err)
+	}
+	lazyAfter := checkManifest.IsLazyPath(dst)
+	if newDecl, ok := checkManifest.Repos[dst]; ok && newDecl.Lazy != nil {
+		lazyAfter = *newDecl.Lazy
+	}
+	return newYAML, preservedRepo, updatedGroups, lazyAfter, nil
+}
+
+func renameRepoNode(rootMap *yaml.Node, manifestFile, src, dst string, decl manifest.Declaration) (string, error) {
+	reposNode := manifest.FindMappingNode(rootMap, "repos")
+	if reposNode == nil || reposNode.Kind != yaml.MappingNode {
+		return "", fmt.Errorf("%s: missing repos mapping", manifestFile)
+	}
+	for i := 0; i < len(reposNode.Content); i += 2 {
+		kNode, vNode := reposNode.Content[i], reposNode.Content[i+1]
+		if kNode.Value != src {
+			continue
+		}
+		kNode.Value = dst
+		if decl.URL == "" && decl.Repo == "" && path.Base(src) != path.Base(dst) {
+			preservedRepo := path.Base(src)
+			if vNode.Kind != yaml.MappingNode {
+				vNode.Kind = yaml.MappingNode
+				vNode.Tag = yamlTagMap
+				vNode.Value = ""
+				vNode.Content = nil
+			}
+			manifest.MappingValue(vNode, "repo").SetString(preservedRepo)
+			return preservedRepo, nil
+		}
+		return "", nil
+	}
+	return "", fmt.Errorf("%q not found under repos in %s", src, manifestFile)
+}
+
+func rewriteGroupReferences(rootMap *yaml.Node, src, dst string) []string {
+	groupsNode := manifest.FindMappingNode(rootMap, "groups")
+	if groupsNode == nil || groupsNode.Kind != yaml.MappingNode {
+		return nil
+	}
+	var updatedGroups []string
+	for i := 0; i < len(groupsNode.Content); i += 2 {
+		gName := groupsNode.Content[i].Value
+		gSeq := groupsNode.Content[i+1]
+		if gSeq.Kind != yaml.SequenceNode {
+			continue
+		}
+		touched := false
+		for _, item := range gSeq.Content {
+			if item.Kind == yaml.ScalarNode && item.Value == src {
+				item.Value = dst
+				touched = true
+			}
+		}
+		if touched {
+			updatedGroups = append(updatedGroups, gName)
+		}
+	}
+	return updatedGroups
+}
+
+func applyMoveFiles(root, manifestFile, srcAbs, dstAbs string, rep MoveReport, newYAML, newGitignore []byte) error {
+	movedOnDisk := false
+	if rep.MovedDir {
+		if err := os.MkdirAll(filepath.Dir(dstAbs), 0o750); err != nil {
+			return err
+		}
+		if err := os.Rename(srcAbs, dstAbs); err != nil {
+			return err
+		}
+		movedOnDisk = true
+	}
+	if err := gitx.AtomicWriteFile(manifestFile, newYAML, 0o644); err != nil {
+		if movedOnDisk {
+			_ = os.Rename(dstAbs, srcAbs)
+		}
+		return err
+	}
+	if rep.GitignoreUpdated {
+		if err := gitx.AtomicWriteFile(filepath.Join(root, ".gitignore"), newGitignore, 0o644); err != nil {
+			return err
+		}
+	}
+	if rep.DroppedLocal {
+		return os.RemoveAll(srcAbs)
+	}
+	return nil
 }
 
 // RunMoveRepo moves a manifest-declared clone repository to a new relative path,
@@ -171,33 +326,9 @@ func RunMoveRepo(root, rawSrc, rawDst string, opts MoveOptions) (MoveReport, err
 	if err != nil {
 		return MoveReport{}, err
 	}
-	if _, isSub := subs[src]; isSub {
-		return MoveReport{}, fmt.Errorf("%q is a Git submodule; mv only supports %s clone entries", src, manifest.ManifestName)
-	}
-	decl, ok := m.Repos[src]
-	if !ok {
-		return MoveReport{}, fmt.Errorf("%q is not declared in %s", src, manifestFile)
-	}
-	if _, existsDst := m.Repos[dst]; existsDst {
-		return MoveReport{}, fmt.Errorf("destination %q already exists in %s", dst, manifest.ManifestName)
-	}
-	if _, isSub := subs[dst]; isSub {
-		return MoveReport{}, fmt.Errorf("destination %q already belongs to .gitmodules", dst)
-	}
-
-	// Ensure destination does not nest inside or wrap another declared repository.
-	for other := range m.Repos {
-		if other == src {
-			continue
-		}
-		if strings.HasPrefix(dst, other+"/") || strings.HasPrefix(other, dst+"/") {
-			return MoveReport{}, fmt.Errorf("destination %q conflicts with repository %q", dst, other)
-		}
-	}
-	for other := range subs {
-		if strings.HasPrefix(dst, other+"/") || strings.HasPrefix(other, dst+"/") {
-			return MoveReport{}, fmt.Errorf("destination %q conflicts with submodule %q", dst, other)
-		}
+	decl, err := validateMoveTargets(src, dst, m, subs, manifestFile)
+	if err != nil {
+		return MoveReport{}, err
 	}
 
 	srcAbs := filepath.Join(root, filepath.FromSlash(src))
@@ -206,102 +337,16 @@ func RunMoveRepo(root, rawSrc, rawDst string, opts MoveOptions) (MoveReport, err
 	if !opts.Drop && localExisted && gitx.Exists(dstAbs) {
 		return MoveReport{}, fmt.Errorf("destination directory %q already exists on disk", dst)
 	}
-
 	if opts.Drop && localExisted {
 		if err := verifySafeToDrop(srcAbs, src); err != nil {
 			return MoveReport{}, err
 		}
 	}
 
-	// Edit repos.yaml via yaml.Node to preserve user comments and key order.
-	rawYAML, err := os.ReadFile(manifestFile)
+	newYAML, preservedRepo, updatedGroups, lazyAfter, err := rewriteManifestForMove(manifestFile, src, dst, decl)
 	if err != nil {
 		return MoveReport{}, err
 	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(rawYAML, &doc); err != nil {
-		return MoveReport{}, err
-	}
-	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return MoveReport{}, fmt.Errorf("%s: unexpected YAML root", manifestFile)
-	}
-	rootMap := doc.Content[0]
-
-	preservedRepo := ""
-	reposNode := manifest.FindMappingNode(rootMap, "repos")
-	if reposNode == nil || reposNode.Kind != yaml.MappingNode {
-		return MoveReport{}, fmt.Errorf("%s: missing repos mapping", manifestFile)
-	}
-	foundKey := false
-	for i := 0; i < len(reposNode.Content); i += 2 {
-		kNode, vNode := reposNode.Content[i], reposNode.Content[i+1]
-		if kNode.Value != src {
-			continue
-		}
-		foundKey = true
-		kNode.Value = dst
-		// Preserve implicit remote repo name when the path basename changes.
-		if decl.URL == "" && decl.Repo == "" && path.Base(src) != path.Base(dst) {
-			preservedRepo = path.Base(src)
-			if vNode.Kind != yaml.MappingNode {
-				vNode.Kind = yaml.MappingNode
-				vNode.Tag = "!!map"
-				vNode.Value = ""
-				vNode.Content = nil
-			}
-			rn := manifest.MappingValue(vNode, "repo")
-			rn.SetString(preservedRepo)
-		}
-		break
-	}
-	if !foundKey {
-		return MoveReport{}, fmt.Errorf("%q not found under repos in %s", src, manifestFile)
-	}
-
-	var updatedGroups []string
-	if groupsNode := manifest.FindMappingNode(rootMap, "groups"); groupsNode != nil && groupsNode.Kind == yaml.MappingNode {
-		for i := 0; i < len(groupsNode.Content); i += 2 {
-			gName := groupsNode.Content[i].Value
-			gSeq := groupsNode.Content[i+1]
-			if gSeq.Kind != yaml.SequenceNode {
-				continue
-			}
-			touched := false
-			for _, item := range gSeq.Content {
-				if item.Kind == yaml.ScalarNode && item.Value == src {
-					item.Value = dst
-					touched = true
-				}
-			}
-			if touched {
-				updatedGroups = append(updatedGroups, gName)
-			}
-		}
-	}
-
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
-		return MoveReport{}, err
-	}
-	if err := enc.Close(); err != nil {
-		return MoveReport{}, err
-	}
-	newYAML := buf.Bytes()
-
-	// Validate rewritten manifest in memory before touching disk.
-	var checkManifest manifest.Manifest
-	dec := yaml.NewDecoder(bytes.NewReader(newYAML))
-	dec.KnownFields(true)
-	if err := dec.Decode(&checkManifest); err != nil {
-		return MoveReport{}, fmt.Errorf("rewritten %s failed validation: %w", manifest.ManifestName, err)
-	}
-	lazyAfter := checkManifest.IsLazyPath(dst)
-	if newDecl, ok := checkManifest.Repos[dst]; ok && newDecl.Lazy != nil {
-		lazyAfter = *newDecl.Lazy
-	}
-
 	newGitignore, gitignoreChanged, err := rewriteGitignorePath(root, src, dst)
 	if err != nil {
 		return MoveReport{}, err
@@ -319,38 +364,11 @@ func RunMoveRepo(root, rawSrc, rawDst string, opts MoveOptions) (MoveReport, err
 		GitignoreUpdated:  gitignoreChanged,
 		LazyAfterMove:     lazyAfter,
 	}
-
 	if opts.DryRun {
 		return rep, nil
 	}
-
-	// Perform filesystem move first so we can roll back cleanly if config write fails.
-	movedOnDisk := false
-	if rep.MovedDir {
-		if err := os.MkdirAll(filepath.Dir(dstAbs), 0o750); err != nil {
-			return MoveReport{}, err
-		}
-		if err := os.Rename(srcAbs, dstAbs); err != nil {
-			return MoveReport{}, err
-		}
-		movedOnDisk = true
-	}
-
-	if err := gitx.AtomicWriteFile(manifestFile, newYAML, 0o644); err != nil {
-		if movedOnDisk {
-			_ = os.Rename(dstAbs, srcAbs)
-		}
+	if err := applyMoveFiles(root, manifestFile, srcAbs, dstAbs, rep, newYAML, newGitignore); err != nil {
 		return MoveReport{}, err
-	}
-	if gitignoreChanged {
-		if err := gitx.AtomicWriteFile(filepath.Join(root, ".gitignore"), newGitignore, 0o644); err != nil {
-			return MoveReport{}, err
-		}
-	}
-	if rep.DroppedLocal {
-		if err := os.RemoveAll(srcAbs); err != nil {
-			return MoveReport{}, err
-		}
 	}
 	return rep, nil
 }
@@ -367,11 +385,12 @@ func RenderMoveReport(l i18n.Language, out io.Writer, rep MoveReport, asJSON boo
 	} else {
 		fmt.Fprintf(out, l.T("mv.done_header"), rep.Source, rep.Destination)
 	}
-	if rep.MovedDir {
+	switch {
+	case rep.MovedDir:
 		fmt.Fprintf(out, "  - %s\n", l.Tf("mv.step.move_dir", rep.Source, rep.Destination))
-	} else if rep.DroppedLocal {
+	case rep.DroppedLocal:
 		fmt.Fprintf(out, "  - %s\n", l.Tf("mv.step.drop_dir", rep.Source))
-	} else {
+	default:
 		fmt.Fprintf(out, "  - %s\n", l.T("mv.step.config_only"))
 	}
 	if rep.PreservedRepoName != "" {

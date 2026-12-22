@@ -125,6 +125,83 @@ func buildRipgrepArgs(opts SearchOptions, childExcludes []string) []string {
 	return args
 }
 
+func classifySearchErr(repoCtx, workerCtx context.Context, runErr error, timeout time.Duration, res *SearchResult) {
+	switch {
+	case errors.Is(repoCtx.Err(), context.DeadlineExceeded):
+		res.Status = "timed_out"
+		res.ExitCode = -1
+		res.Error = fmt.Sprintf("search timed out after %s", timeout)
+	case errors.Is(workerCtx.Err(), context.Canceled):
+		res.Status = searchStatusCanceled
+		res.ExitCode = -1
+		res.Error = searchStatusCanceled
+	default:
+		var exitErr *exec.ExitError
+		if errors.As(runErr, &exitErr) && exitErr.ExitCode() == 1 {
+			res.Status = "no_match"
+			res.ExitCode = 1
+			return
+		}
+		res.Status = "failed"
+		if errors.As(runErr, &exitErr) {
+			res.ExitCode = exitErr.ExitCode()
+		} else {
+			res.ExitCode = -1
+		}
+		res.Error = runErr.Error()
+	}
+}
+
+func searchSingleRepo(workerCtx context.Context, r workspace.Repository, allRepos []workspace.Repository, rgBin string, env []string, opts SearchOptions) SearchResult {
+	if r.IsLazyUncloned() {
+		return SearchResult{Path: r.Path, Status: hookStatusSkipped, Error: "lazy (not cloned)"}
+	}
+	if r.Missing {
+		return SearchResult{Path: r.Path, Status: hookStatusSkipped, Error: hookReasonMissing}
+	}
+	if workerCtx.Err() != nil {
+		return SearchResult{Path: r.Path, Status: searchStatusCanceled, ExitCode: -1, Error: workerCtx.Err().Error()}
+	}
+
+	repoCtx := workerCtx
+	if opts.Timeout > 0 {
+		var repoCancel context.CancelFunc
+		repoCtx, repoCancel = context.WithTimeout(workerCtx, opts.Timeout)
+		defer repoCancel()
+	}
+
+	rgArgs := buildRipgrepArgs(opts, directChildExcludes(r.Path, allRepos))
+	cmdStart := time.Now()
+	cmd := exec.CommandContext(repoCtx, rgBin, rgArgs...)
+	cmd.Dir = r.Dir
+	cmd.Env = env
+	cmd.WaitDelay = time.Second
+	stdout := &limitedBuffer{limit: MaxExecOutputBytes}
+	stderr := &limitedBuffer{limit: MaxExecOutputBytes}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+
+	runErr := cmd.Run()
+	outStr := stdout.buf.String()
+	res := SearchResult{
+		Path:       r.Path,
+		DurationMs: time.Since(cmdStart).Milliseconds(),
+		Stdout:     outStr,
+		Stderr:     stderr.buf.String(),
+		Truncated:  stdout.truncated || stderr.truncated,
+	}
+	if runErr == nil {
+		res.Status = "matched"
+		res.ExitCode = 0
+		if trimmed := strings.TrimSuffix(outStr, "\n"); trimmed != "" {
+			res.MatchLines = strings.Count(trimmed, "\n") + 1
+		}
+		return res
+	}
+	classifySearchErr(repoCtx, workerCtx, runErr, opts.Timeout, &res)
+	return res
+}
+
 // RunSearchInRepos runs ripgrep concurrently across selected repositories.
 // Unlike generic exec, ripgrep exit code 1 is classified as "no_match" rather than a failure.
 func RunSearchInRepos(parentCtx context.Context, repos []workspace.Repository, opts SearchOptions) (SearchReport, error) {
@@ -150,86 +227,12 @@ func RunSearchInRepos(parentCtx context.Context, repos []workspace.Repository, o
 
 	startedAt := time.Now()
 	env := gitx.CleanGitEnv()
-	emit := func(res SearchResult) SearchResult {
+	results, _ := gitx.RunBounded(parentCtx, len(repos), limit, func(workerCtx context.Context, idx int) (SearchResult, error) {
+		res := searchSingleRepo(workerCtx, repos[idx], allRepos, rgBin, env, opts)
 		if opts.OnResult != nil {
 			opts.OnResult(res)
 		}
-		return res
-	}
-	results, _ := gitx.RunBounded(parentCtx, len(repos), limit, func(workerCtx context.Context, idx int) (SearchResult, error) {
-		r := repos[idx]
-		if r.IsLazyUncloned() {
-			return emit(SearchResult{Path: r.Path, Status: hookStatusSkipped, Error: "lazy (not cloned)"}), nil
-		}
-		if r.Missing {
-			return emit(SearchResult{Path: r.Path, Status: hookStatusSkipped, Error: hookReasonMissing}), nil
-		}
-		if workerCtx.Err() != nil {
-			return emit(SearchResult{Path: r.Path, Status: searchStatusCanceled, ExitCode: -1, Error: workerCtx.Err().Error()}), nil
-		}
-
-		repoCtx := workerCtx
-		var repoCancel context.CancelFunc
-		if opts.Timeout > 0 {
-			repoCtx, repoCancel = context.WithTimeout(workerCtx, opts.Timeout)
-			defer repoCancel()
-		}
-
-		excludes := directChildExcludes(r.Path, allRepos)
-		rgArgs := buildRipgrepArgs(opts, excludes)
-		cmdStart := time.Now()
-		cmd := exec.CommandContext(repoCtx, rgBin, rgArgs...)
-		cmd.Dir = r.Dir
-		cmd.Env = env
-		cmd.WaitDelay = time.Second
-		stdout := &limitedBuffer{limit: MaxExecOutputBytes}
-		stderr := &limitedBuffer{limit: MaxExecOutputBytes}
-		cmd.Stdout = stdout
-		cmd.Stderr = stderr
-
-		runErr := cmd.Run()
-		dur := time.Since(cmdStart).Milliseconds()
-		outStr := stdout.buf.String()
-		res := SearchResult{
-			Path:       r.Path,
-			DurationMs: dur,
-			Stdout:     outStr,
-			Stderr:     stderr.buf.String(),
-			Truncated:  stdout.truncated || stderr.truncated,
-		}
-		if runErr == nil {
-			res.Status = "matched"
-			res.ExitCode = 0
-			if trimmed := strings.TrimSuffix(outStr, "\n"); trimmed != "" {
-				res.MatchLines = strings.Count(trimmed, "\n") + 1
-			}
-			return emit(res), nil
-		}
-		switch {
-		case errors.Is(repoCtx.Err(), context.DeadlineExceeded):
-			res.Status = "timed_out"
-			res.ExitCode = -1
-			res.Error = fmt.Sprintf("search timed out after %s", opts.Timeout)
-		case errors.Is(workerCtx.Err(), context.Canceled):
-			res.Status = searchStatusCanceled
-			res.ExitCode = -1
-			res.Error = searchStatusCanceled
-		default:
-			var exitErr *exec.ExitError
-			if errors.As(runErr, &exitErr) && exitErr.ExitCode() == 1 {
-				res.Status = "no_match"
-				res.ExitCode = 1
-				return emit(res), nil
-			}
-			res.Status = "failed"
-			if errors.As(runErr, &exitErr) {
-				res.ExitCode = exitErr.ExitCode()
-			} else {
-				res.ExitCode = -1
-			}
-			res.Error = runErr.Error()
-		}
-		return emit(res), nil
+		return res, nil
 	})
 
 	if results == nil {
@@ -277,7 +280,7 @@ func RenderSearchReport(l i18n.Language, out io.Writer, rep SearchReport, asJSON
 		if res.Status == "no_match" {
 			continue
 		}
-		if res.Status == "skipped" {
+		if res.Status == hookStatusSkipped {
 			if verbose {
 				fmt.Fprintf(out, "==> %s (%s: %s)\n", res.Path, l.T("common.skipped"), res.Error)
 			}
