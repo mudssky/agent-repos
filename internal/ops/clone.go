@@ -17,6 +17,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/manifest"
@@ -42,34 +43,38 @@ type ParsedCloneURL struct {
 
 // CloneOptions configures `agent-repos clone`.
 type CloneOptions struct {
-	URL      string
-	Mode     string // "ref" (default) or "fork"
-	Path     string // Optional custom workspace-relative destination path
-	Branch   string
-	Upstream string
-	Register bool
-	Desc     string
-	Tags     []string
-	DryRun   bool
+	URL         string
+	Mode        string // "ref" (default) or "fork"
+	Path        string // Optional custom workspace-relative destination path
+	Branch      string
+	Upstream    string
+	Register    bool
+	Desc        string
+	Tags        []string
+	Recursive   bool
+	NoRecursive bool
+	IncludeLazy bool
+	DryRun      bool
 }
 
 // CloneReport summarizes the outcome (or dry-run preview) of `agent-repos clone`.
 type CloneReport struct {
-	DryRun           bool     `json:"dryRun"`
-	Mode             string   `json:"mode"`
-	URL              string   `json:"url"`
-	Platform         string   `json:"platform"`
-	Owner            string   `json:"owner,omitempty"`
-	Repo             string   `json:"repo"`
-	Path             string   `json:"path"`
-	Branch           string   `json:"branch,omitempty"`
-	Upstream         string   `json:"upstream,omitempty"`
-	Cloned           bool     `json:"cloned"`
-	Registered       bool     `json:"registered"`
-	Discovered       bool     `json:"discovered"`
-	IgnoredByGit     bool     `json:"ignoredByGit"`
-	GitignoreUpdated bool     `json:"gitignoreUpdated,omitempty"`
-	Warnings         []string `json:"warnings,omitempty"`
+	DryRun           bool                          `json:"dryRun"`
+	Mode             string                        `json:"mode"`
+	URL              string                        `json:"url"`
+	Platform         string                        `json:"platform"`
+	Owner            string                        `json:"owner,omitempty"`
+	Repo             string                        `json:"repo"`
+	Path             string                        `json:"path"`
+	Branch           string                        `json:"branch,omitempty"`
+	Upstream         string                        `json:"upstream,omitempty"`
+	Cloned           bool                          `json:"cloned"`
+	Registered       bool                          `json:"registered"`
+	Discovered       bool                          `json:"discovered"`
+	IgnoredByGit     bool                          `json:"ignoredByGit"`
+	GitignoreUpdated bool                          `json:"gitignoreUpdated,omitempty"`
+	SkippedNested    []workspace.SkippedNestedInfo `json:"skippedNested,omitempty"`
+	Warnings         []string                      `json:"warnings,omitempty"`
 }
 
 // ParseCloneURL parses HTTPS, SSH, SCP-style, file://, and local filesystem Git URLs
@@ -251,6 +256,11 @@ func RunClone(ctx context.Context, root string, opts CloneOptions) (CloneReport,
 		rep.Warnings = buildCloneWarnings(rep.Path, opts.Register, rep.IgnoredByGit, rep.Discovered)
 		return rep, nil
 	}
+	pol, err := config.LoadCloneRecursivePolicyContext(ctx, root)
+	if err != nil {
+		return CloneReport{}, err
+	}
+	pol = pol.WithCLIOverride(opts.Recursive, opts.NoRecursive)
 	if err := executeCloneCheckout(ctx, root, rep); err != nil {
 		return CloneReport{}, err
 	}
@@ -260,6 +270,19 @@ func RunClone(ctx context.Context, root string, opts CloneOptions) (CloneReport,
 			return CloneReport{}, err
 		}
 	}
+	destAbs := filepath.Join(root, filepath.FromSlash(rep.Path))
+	remoteAlias := ""
+	if rootM, merr := manifest.Load(root); merr == nil {
+		remoteAlias = rootM.MatchRemoteAlias(rep.URL)
+	}
+	skipped, err := workspace.InitializeSubtree(ctx, destAbs, rep.Path, rep.URL, remoteAlias, workspace.InitOptions{
+		IncludeLazy:     opts.IncludeLazy,
+		RecursivePolicy: &pol,
+	})
+	if err != nil {
+		return CloneReport{}, err
+	}
+	rep.SkippedNested = skipped
 	rep.Warnings = buildCloneWarnings(rep.Path, rep.Registered, rep.IgnoredByGit, rep.Discovered)
 	return rep, nil
 }
@@ -317,7 +340,7 @@ func executeCloneCheckout(ctx context.Context, root string, rep CloneReport) err
 	if err := os.MkdirAll(filepath.Dir(destAbs), 0o750); err != nil {
 		return err
 	}
-	cloneArgs := []string{"clone"}
+	cloneArgs := []string{"clone", "--no-recurse-submodules"}
 	if rep.Branch != "" {
 		cloneArgs = append(cloneArgs, "--branch", rep.Branch)
 	}
@@ -519,5 +542,40 @@ func RenderCloneReport(l i18n.Language, out io.Writer, rep CloneReport, asJSON b
 	for _, w := range rep.Warnings {
 		fmt.Fprintf(out, "  ! %s\n", w)
 	}
+	RenderSkippedNestedHints(l, out, rep.SkippedNested, "  ! ")
 	return nil
+}
+
+// RenderSkippedNestedHints prints human-readable guidance for any checked-out repositories
+// whose nested manifest children or Git submodules were skipped due to recursive clone policy.
+func RenderSkippedNestedHints(l i18n.Language, out io.Writer, skipped []workspace.SkippedNestedInfo, prefix string) {
+	if len(skipped) == 0 {
+		return
+	}
+	showConfigTip := false
+	for _, info := range skipped {
+		if info.TotalSkipped() == 0 {
+			continue
+		}
+		reason := info.Reason
+		if reason == "" {
+			reason = "default"
+		}
+		if reason == "default" {
+			showConfigTip = true
+		}
+		var line string
+		switch {
+		case info.NestedRepos > 0 && info.Submodules > 0:
+			line = l.Tf("clone.skipped_nested_both", info.ParentPath, info.NestedRepos, info.Submodules, reason, info.ParentPath)
+		case info.NestedRepos > 0:
+			line = l.Tf("clone.skipped_nested_repos", info.ParentPath, info.NestedRepos, reason, info.ParentPath)
+		default:
+			line = l.Tf("clone.skipped_nested_submodules", info.ParentPath, info.Submodules, reason, info.ParentPath)
+		}
+		fmt.Fprintf(out, "%s%s\n", prefix, line)
+	}
+	if showConfigTip {
+		fmt.Fprintf(out, "%s%s\n", prefix, l.T("clone.skipped_nested_config_hint"))
+	}
 }

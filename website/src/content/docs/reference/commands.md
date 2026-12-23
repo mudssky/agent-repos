@@ -27,10 +27,10 @@ Both `agent-repos` and the short binary alias `repos` accept identical commands 
 | `agent-repos run <script>` | `r` | Run a named repo script (`package.json` / manifest) |
 | `agent-repos logs` | — | Inspect logs from recent `exec` / `run` batches |
 | `agent-repos stats` | — | Inspect local CLI telemetry, token volume, or open `--web` localhost dashboard |
-| `agent-repos init` | — | Scaffold a new workspace template or initialize missing repos |
-| `agent-repos get [path\|@group ...]` | — | Clone missing manifest-declared repositories on demand (`--include-lazy`) |
-| `agent-repos clone` | — | Clone a remote URL (`--ref`, `--fork`) or manifest-declared paths/`@group`s |
-| `agent-repos add <url> [path]` | — | Clone or register a single repository |
+| `agent-repos init` | — | Scaffold a new workspace template or initialize missing repos (non-recursive by default; `-r` / `--no-recursive`) |
+| `agent-repos get [path\|@group ...]` | — | Clone missing manifest-declared repositories on demand (non-recursive by default; `-r` / `--no-recursive`, `--include-lazy`) |
+| `agent-repos clone` | — | Clone a remote URL (`--ref`, `--fork`) or manifest paths/`@group`s (non-recursive by default; `-r` / `--no-recursive`) |
+| `agent-repos add <url> [path]` | — | Clone or register a single repository (`-r` / `--no-recursive`) |
 | `agent-repos adopt` | — | Discover and register existing nested Git repos |
 | `agent-repos relocate --from <dir>` | — | Relocate existing clones matching manifest origins (`--with-worktrees`, `--leave-symlink`) |
 | `agent-repos mv <src> <dst>` | — | Move or archive a repo and update manifest + `.gitignore` |

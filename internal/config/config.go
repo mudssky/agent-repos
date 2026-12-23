@@ -39,6 +39,7 @@ const (
 	keyScanCacheTTL     = "scan.cacheTTL"
 	keyTelemetryEnabled = "telemetry.enabled"
 	keyTelemetryDir     = "telemetry.dir"
+	keyCloneRecursive   = "clone.recursive"
 	keyMaxTokens        = "ui.maxTokens"
 	prefAuto            = "auto"
 	// DefaultScanTimeout is the default per-repository Git inspection timeout.
@@ -49,6 +50,8 @@ const (
 	EnvScanConcurrency = "AGENT_REPOS_SCAN_CONCURRENCY"
 	// EnvScanCacheTTL is the environment variable overriding scan.cacheTTL.
 	EnvScanCacheTTL = "AGENT_REPOS_SCAN_CACHE_TTL"
+	// EnvCloneRecursive is the environment variable overriding clone.recursive.
+	EnvCloneRecursive = "AGENT_REPOS_CLONE_RECURSIVE"
 )
 
 //go:embed agent-repos.local.example.yaml
@@ -57,7 +60,7 @@ var localTemplate []byte
 // Keys lists all supported configuration keys for config get/set/unset.
 var Keys = []string{
 	"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt",
-	"sync.fetchOnStart", "sync.mode", "sync.missing", "sync.push", keyScanTimeout, keyScanConcurrency, keyScanCacheTTL, keyConcurrency, keyLogsKeep, keyLogsMaxAge,
+	"sync.fetchOnStart", "sync.mode", "sync.missing", "sync.push", keyCloneRecursive, keyScanTimeout, keyScanConcurrency, keyScanCacheTTL, keyConcurrency, keyLogsKeep, keyLogsMaxAge,
 	"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns", "ui.showMissing", "ui.showClean", "ui.progress", keyMaxTokens,
 	keyTelemetryEnabled, keyTelemetryDir,
 	keyViewBase, keyViewMode, keyViewBranch,
@@ -492,7 +495,7 @@ func parseConfigMapping(file string, mapping *yaml.Node, requireUntracked bool) 
 	for i := 0; i < len(fields); i += 2 {
 		key, value := fields[i].Value, fields[i+1]
 		switch key {
-		case "sync", "scan", "exec", "logs", "telemetry", "ui", "view":
+		case "sync", "scan", "clone", "exec", "logs", "telemetry", "ui", "view":
 			if err := parseConfigSection(file, key, value, requireUntracked, sections, values); err != nil {
 				return nil, err
 			}
@@ -535,6 +538,12 @@ func parseConfigSection(file, key string, value *yaml.Node, requireUntracked boo
 			}
 			seenSpecial[subKey] = true
 			if _, err := parseExplicitPathListNode(file, fullKey, v); err != nil {
+				return err
+			}
+			continue
+		}
+		if key == "clone" && (subKey == "recursiveByPlatform" || subKey == "recursiveByPath") {
+			if err := validateClonePolicyMapEntry(file, subKey, v, requireUntracked, seenSpecial); err != nil {
 				return err
 			}
 			continue
@@ -733,7 +742,7 @@ func setConfigNodeValue(value *yaml.Node, key, text string) error {
 		return err
 	}
 	value.SetString(text)
-	if key == "sync.fetchOnStart" || key == "sync.push" {
+	if key == "sync.fetchOnStart" || key == "sync.push" || key == keyCloneRecursive {
 		value.Tag = "!!bool"
 		value.Style = 0
 	}

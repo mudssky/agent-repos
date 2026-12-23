@@ -61,6 +61,7 @@ var envKeys = map[string]string{
 	"sync.mode":         "AGENT_REPOS_SYNC_MODE",
 	"sync.missing":      "AGENT_REPOS_SYNC_MISSING",
 	"sync.push":         "AGENT_REPOS_SYNC_PUSH",
+	keyCloneRecursive:   EnvCloneRecursive,
 	keyTelemetryEnabled: "AGENT_REPOS_TELEMETRY",
 	keyTelemetryDir:     "AGENT_REPOS_TELEMETRY_DIR",
 }

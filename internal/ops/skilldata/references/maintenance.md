@@ -6,9 +6,9 @@ Read this reference for infrequent or structural workspace operations, hooks, ru
 
 ```bash
 agent-repos init --template workspace --git-init          # Scaffold a new workspace
-agent-repos get [path|@group ...] [--include-lazy]        # Clone missing manifest-declared repositories on demand
-agent-repos add <url|repo> <path> --desc "..." --tag a,b  # Register & clone a repo
-agent-repos clone <url|path|@group> [--ref | --fork]      # Clone remote URL into reference/ or forks/, or clone manifest paths/@groups
+agent-repos get [path|@group ...] [-r|--no-recursive]     # Clone missing manifest repos (non-recursive by default, like git clone; supports --include-lazy)
+agent-repos add <url|repo> <path> [-r|--no-recursive]     # Register & clone a repo (--desc "...", --tag a,b, --lazy)
+agent-repos clone <url|path|@group> [-r|--no-recursive]   # Clone remote URL (--ref/--fork) or manifest paths/@groups (cross-level @group/deep paths bootstrap required ancestors only)
 agent-repos mv <src> archive/<name> --drop                # Archive repo & drop clean checkout
 agent-repos relocate --from ../forgejo --json             # Preview moves; add --with-worktrees for submodules/worktrees, --leave-symlink for legacy paths, --apply after approval
 agent-repos adopt --dry-run                               # Discover & register unmanaged local repos
@@ -38,12 +38,17 @@ Child `desc` overrides parent; `tags` merge and deduplicate.
 
 Configure machine-local overrides in untracked `agent-repos.local.yaml` or `~/.config/agent-repos/config.yaml` (never commit):
 
+- **Clone recursion policy** (aligned with `git clone` not recursing submodules by default):
+  - `clone`, `get`, `init`, `add`, and `sync --init` all default to **non-recursive** (`clone.recursive: false`) unless overridden via `--recursive` (`-r`), `--no-recursive`, `AGENT_REPOS_CLONE_RECURSIVE`, or user config.
+  - Configure user-wide defaults in `~/.config/agent-repos/config.yaml` (e.g. `clone.recursive: true` + `clone.recursiveByPlatform: { github: false }`), and optional workspace-only path globs in `agent-repos.local.yaml` (`clone.recursiveByPath`). Tracked `agent-repos.yaml` manifests cannot escalate recursion defaults.
+  - Policy is evaluated per repository level (so a `gitea` hub can clone a direct `github` submodule without recursing inside that `github` submodule). Skipped nested repos/submodules are never silently dropped — check CLI hints or JSON `skippedNested` and re-run `agent-repos get --recursive <path>` to populate idempotently.
+  - Cross-level `@group` or deep nested paths (e.g. `agent-repos clone @vaults` or `clone hubs/ek/career`) automatically bootstrap only the required uncloned ancestors without pulling unselected siblings.
 - **Scan tuning**:
   - `scan.timeout` (default `15s`, `--scan-timeout`)
   - `scan.concurrency` (`auto` or `1–32`)
   - `scan.cacheTTL` (default `0` disabled; read-only views label `cached`, `--fresh` bypasses; write/plan commands always inspect live state)
-  - `scan.explicit` / shared `scanExplicit`: defers untouched reference repos unless explicitly targeted, `--all`, or `.git`/submodule pin changed
-  - `sync.explicit` / shared `syncExplicit` (or per-repo `sync: explicit` / `sync: default`): skips unscoped network `sync`/`pull`/`status --fetch` even with local edits unless explicitly targeted or `--all` is passed
+  - `scan.explicit` / shared `scanExplicit` (including nested manifests scoped to their own subtree): defers untouched reference repos unless explicitly targeted, `--all`, or `.git`/submodule pin changed
+  - `sync.explicit` / shared `syncExplicit` (including nested manifests scoped to their own subtree, or per-repo `sync: explicit` / `sync: default`): skips unscoped network `sync`/`pull`/`status --fetch` even with local edits unless explicitly targeted or `--all` is passed
 - **Output budget**: `ui.maxTokens` / `AGENT_REPOS_MAX_TOKENS` / `--max-tokens` (default `2000` in `--json`/non-TTY; `0` disables).
 - **Local telemetry**: `telemetry.enabled` (or `DO_NOT_TRACK=1` / `AGENT_REPOS_TELEMETRY=off` / `--no-telemetry`), `telemetry.dir` (`AGENT_REPOS_TELEMETRY_DIR`; custom dirs auto-register for `cli-telemetry serve`).
 

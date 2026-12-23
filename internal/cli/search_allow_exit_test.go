@@ -165,7 +165,7 @@ scripts:
 `, hubRemote))
 	mustGit(t, topRoot, "add", "agent-repos.yaml")
 	mustGit(t, topRoot, "commit", "-m", "add top manifest")
-	run(t, topRoot, "init")
+	run(t, topRoot, "init", "--recursive")
 
 	hubDir := filepath.Join(topRoot, "hubs", "my-hub")
 	leafDir := filepath.Join(hubDir, "configs", "leaf")

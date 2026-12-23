@@ -19,21 +19,23 @@ const (
 )
 
 type cliDiscoverRequest struct {
-	action          string
-	rootAction      string
-	selectors       []string
-	rf              workspace.Filter
-	doInit          bool
-	includeLazy     bool
-	includeDeferred bool
-	wakePaths       map[string]bool
-	cacheTTL        time.Duration
-	fresh           bool
-	locked          bool
-	localLimit      int
-	scanTimeout     time.Duration
-	observer        workspace.ScanObserver
-	initObserver    workspace.BatchObserver
+	action           string
+	rootAction       string
+	selectors        []string
+	rf               workspace.Filter
+	doInit           bool
+	includeLazy      bool
+	cloneRecursive   bool
+	cloneNoRecursive bool
+	includeDeferred  bool
+	wakePaths        map[string]bool
+	cacheTTL         time.Duration
+	fresh            bool
+	locked           bool
+	localLimit       int
+	scanTimeout      time.Duration
+	observer         workspace.ScanObserver
+	initObserver     workspace.BatchObserver
 }
 
 // resolveWakePathsFromDir returns workspace-relative paths owning dir (when dir is inside root)
@@ -181,24 +183,21 @@ func isDeferredInspectAction(req cliDiscoverRequest) bool {
 }
 
 func discoverForInit(ctx context.Context, root string, req cliDiscoverRequest) (*workspace.Workspace, error) {
+	pol, err := config.LoadCloneRecursivePolicyContext(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	pol = pol.WithCLIOverride(req.cloneRecursive, req.cloneNoRecursive)
+
 	initOpts := workspace.InitOptions{
-		IncludeLazy: req.includeLazy,
-		Observer:    req.initObserver,
+		IncludeLazy:     req.includeLazy,
+		RecursivePolicy: &pol,
+		Observer:        req.initObserver,
 	}
 	if (req.action == initAction || req.action == getAction || req.action == cloneAction) && len(req.selectors) > 0 {
-		pre, err := workspace.DiscoverManifestOnly(ctx, root, req.localLimit)
-		if err != nil {
+		if err := resolveScopedInitTargets(ctx, root, req, &initOpts); err != nil {
 			return nil, err
 		}
-		picked, err := pre.SelectReposWithExcludes(req.selectors, false)
-		if err != nil {
-			return nil, err
-		}
-		targets := map[string]bool{}
-		for _, r := range picked {
-			targets[r.Path] = true
-		}
-		initOpts.Targets = targets
 	}
 	includeDeferred := req.includeDeferred || workspace.HasExplicitTargetSelector(req.selectors, req.rf.Exact)
 	return workspace.DiscoverWithConfig(ctx, root, workspace.DiscoverConfig{

@@ -6,9 +6,9 @@
 
 ```bash
 agent-repos init --template workspace --git-init          # 用模板初始化新工作区
-agent-repos get [path|@group ...] [--include-lazy]        # 按清单拉取/检出本地缺失的仓库与子模块
-agent-repos add <url|repo> <path> --desc "..." --tag a,b  # 登记并克隆单个仓库
-agent-repos clone <url|path|@group> [--ref | --fork]      # 克隆远程 URL 到 reference/ 或 forks/，或按清单路径/@分组拉取
+agent-repos get [path|@group ...] [-r|--no-recursive]     # 按清单拉取缺失仓库（对标 git clone 默认不递归；支持 --include-lazy）
+agent-repos add <url|repo> <path> [-r|--no-recursive]     # 登记并克隆单个仓库（--desc "..."、--tag a,b、--lazy）
+agent-repos clone <url|path|@group> [-r|--no-recursive]   # 克隆远程 URL（--ref/--fork）或清单路径/@分组（跨层分组/深层路径自动按需仅拉必需祖先）
 agent-repos mv <src> archive/<name> --drop                # 移动/归档并安全清理干净检出
 agent-repos relocate --from ../forgejo --json             # 默认预演迁入；含子模块/worktree 加 --with-worktrees，需兼容旧路径加 --leave-symlink，确认后加 --apply
 agent-repos adopt --dry-run                               # 扫描并纳管未登记的本地仓库
@@ -38,12 +38,17 @@ agent-repos skill install --global --lang zh-CN           # 安装或更新本 S
 
 均写在未跟踪的 `agent-repos.local.yaml` 或 `~/.config/agent-repos/config.yaml`（绝不提交）：
 
+- **拉取递归策略（对标 `git clone` 默认不自动拉取 submodule）**：
+  - `clone`、`get`、`init`、`add`、`sync --init` 统一默认**不递归**（`clone.recursive: false`），仅拉取本次直接选中的目标层；需按次覆写时传 `--recursive`（`-r`）或 `--no-recursive`（也支持环境变量 `AGENT_REPOS_CLONE_RECURSIVE`）。
+  - 可在全局 `~/.config/agent-repos/config.yaml` 配默认与按平台/别名/host 覆写（如 `clone.recursive: true` 配合 `clone.recursiveByPlatform: { github: false }`），并在工作区 `agent-repos.local.yaml` 按路径 glob 细粒度覆写（`clone.recursiveByPath`）；共享跟踪的 `agent-repos.yaml` 不可反向提权开启递归。
+  - 策略按每一层仓库独立判定（例如 `gitea` 父仓可拉取直接挂接的 `github` 子模块，但不会继续钻进该 `github` 子模块内部）。因策略跳过的嵌套子仓/子模块不会静默吞掉，CLI 文本与 JSON `skippedNested` 均会给出数量、策略来源与补拉命令（如 `agent-repos get --recursive <path>`，对已检出父仓可幂等补齐）。
+  - 父仓尚未检出时，直接执行跨层 `@分组` 或深层路径（如 `agent-repos clone @vaults`、`clone hubs/ek/career`）会自动按需仅拉取必需的祖先父仓，不会顺带拉取未选中的兄弟仓。
 - **扫描调优**：
   - `scan.timeout`（默认 `15s`，`--scan-timeout` 覆盖）
   - `scan.concurrency`（`auto` 或 `1–32`）
   - `scan.cacheTTL`（默认 `0` 关闭；开启后只读视图标注 `cached`，`--fresh` 强刷，写/规划命令永不信缓存）
-  - `scan.explicit` / 共享 `scanExplicit`（参考大仓无参折叠跳过，显式指定、`--all` 或 `.git`/子模块指针变动时自动唤醒）
-  - `sync.explicit` / 共享 `syncExplicit`（或单仓 `sync: explicit` / `sync: default`：无范围 `sync`/`pull`/`status --fetch` 始终跳过网络同步，即使存在本地改动也不连网 fetch，显式指定路径/分组或 `--all` 才同步）
+  - `scan.explicit` / 共享 `scanExplicit`（支持嵌套清单声明并自动限定在其自身子树内；参考大仓无参折叠跳过，显式指定、`--all` 或 `.git`/子模块指针变动时自动唤醒）
+  - `sync.explicit` / 共享 `syncExplicit`（支持嵌套清单声明并自动限定在其自身子树内，或单仓 `sync: explicit` / `sync: default`：无范围 `sync`/`pull`/`status --fetch` 始终跳过网络同步，即使存在本地改动也不连网 fetch，显式指定路径/分组或 `--all` 才同步）
 - **输出预算护栏**：`ui.maxTokens` / `AGENT_REPOS_MAX_TOKENS` / `--max-tokens`（`--json` 与非 TTY 默认 `2000`，`0` 表示关闭）。
 - **本机遥测**：`telemetry.enabled`（或 `DO_NOT_TRACK=1` / `AGENT_REPOS_TELEMETRY=off` / `--no-telemetry`），`telemetry.dir`（`AGENT_REPOS_TELEMETRY_DIR`，自定义目录会自动登记给 `cli-telemetry serve`）。
 

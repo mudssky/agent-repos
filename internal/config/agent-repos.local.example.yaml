@@ -16,6 +16,14 @@ syncPrompt:
 #   push: true # true (default: sync pulls behind and pushes ahead commits) or false (pull-only sync)
 #   explicit: # skip network fetch/pull/sync for matching paths unless explicitly selected or --all is passed
 #     - "infra/self-hosted-compose/reference/**"
+# clone:
+#   recursive: false # false (default, aligned with git clone) or true (recursively clone nested manifests and submodules)
+#   recursiveByPlatform: # per-platform, remote alias, or host overrides (supported in global & workspace config)
+#     github: false
+#     gitea: true
+#   recursiveByPath: # workspace-only per-path glob overrides (most specific pattern wins)
+#     "reference/**": false
+#     "hubs/**": true
 # scan:
 #   timeout: 15s # per-repository Git scan timeout (e.g. 15s, 30s, or 0 to disable)
 #   concurrency: auto # auto or 1-32 (per-machine local scan workers; lower e.g. 2 on slow USB disks)

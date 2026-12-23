@@ -35,6 +35,7 @@ Child clone directories are anchored in the parent `.gitignore` (e.g. `/apps/foo
 | **Generic multi-repo commands** | `grep`/`diff` returning exit 1 looks like failure in `exec` | `agent-repos exec --allow-exit 1 <scope> -- <cmd>` or `agent-repos run -r <script>` |
 | **Single-repo Git / `gh`** | Bare `git` hits parent repo; `gh` infers remote from CWD | Use `git -C <repo> ...`; run `gh` inside the target repo or pass `-R owner/repo` |
 | **Build / test / lint** | Running `go test`/`pnpm`/`pytest` at workspace root | Run inside target repo, or `agent-repos exec` / `agent-repos run -r <script>` |
+| **Cloning hubs / submodules** | Assuming `clone`/`get`/`init`/`add` auto-recurses into nested repos/submodules | Aligned with `git clone`: recursion defaults to **off** (`clone.recursive: false`); pass `--recursive` (`-r`) or inspect `skippedNested` hints before assuming nested children exist |
 
 - **`.ignore` pattern**: Keep `.ignore` absent on large top-level workspaces (use `agent-repos search` or exact paths). Cohesive domain hubs (e.g. `hubs/agent-hub`) may add `!/<child>/` to `.ignore` so `rg`/`fd` traverse hub children while keeping each child's `.gitignore`.
 

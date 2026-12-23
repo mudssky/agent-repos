@@ -27,10 +27,10 @@ description: agent-repos（短命令 repos）全部常用子命令、短别名�
 | `agent-repos run <script>` | `r` | 执行仓库脚本（`package.json` / 清单自定义） |
 | `agent-repos logs` | — | 查看最近 `exec` / `run` 批量执行日志 |
 | `agent-repos stats` | — | 查看本地 CLI 操作遥测与 Token 统计（`--web` 打开本地可视化看板） |
-| `agent-repos init` | — | 初始化新工作区模板或克隆缺失的非懒加载仓库 |
-| `agent-repos get [path\|@group ...]` | — | 按清单拉取/检出缺失仓库与子模块（支持 `--include-lazy`） |
-| `agent-repos clone` | — | 多平台规范克隆远程 URL（`--ref` / `--fork`）或按清单路径/`@分组`拉取 |
-| `agent-repos add <url> [path]` | — | 增量克隆或纳管单个仓库 |
+| `agent-repos init` | — | 初始化新工作区模板或克隆缺失的非懒加载仓库（默认不递归，支持 `-r` / `--no-recursive`） |
+| `agent-repos get [path\|@group ...]` | — | 按清单拉取/检出缺失仓库（默认不递归，支持 `-r` / `--no-recursive`、`--include-lazy`） |
+| `agent-repos clone` | — | 多平台规范克隆远程 URL（`--ref` / `--fork`）或按清单路径/`@分组`拉取（默认不递归，支持 `-r` / `--no-recursive`） |
+| `agent-repos add <url> [path]` | — | 增量克隆或纳管单个仓库（支持 `-r` / `--no-recursive`） |
 | `agent-repos adopt` | — | 扫描并纳管目录中已有 Git 仓库 |
 | `agent-repos relocate --from <dir>` | — | 按清单 origin 无损迁入已有外部克隆（支持 `--with-worktrees`、`--leave-symlink`） |
 | `agent-repos mv <src> <dst>` | — | 移动或归档仓库，同步清单与 `.gitignore` |

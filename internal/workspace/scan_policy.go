@@ -101,14 +101,14 @@ func saveScanPolicyState(root string, st *scanPolicyStateFile) {
 	_ = gitx.AtomicWriteFile(p, append(data, '\n'), 0o600)
 }
 
-// applyExplicitScanPolicies marks repositories matching root manifest scanExplicit or
-// local agent-repos.local.yaml scan.explicit patterns with ScanPolicy="explicit".
+// applyExplicitScanPolicies marks repositories matching root or nested manifest scanExplicit,
+// or local agent-repos.local.yaml scan.explicit patterns with ScanPolicy="explicit".
 func (w *Workspace) applyExplicitScanPolicies(ctx context.Context, root string, rootManifest manifest.Manifest) error {
 	localPatterns, err := config.LoadLocalScanExplicitContext(ctx, root)
 	if err != nil {
 		return err
 	}
-	if len(rootManifest.ScanExplicit) == 0 && len(localPatterns) == 0 {
+	if len(rootManifest.ScanExplicit) == 0 && len(w.nestedScanExplicit) == 0 && len(localPatterns) == 0 {
 		return nil
 	}
 	for i := range w.Repos {
@@ -117,15 +117,15 @@ func (w *Workspace) applyExplicitScanPolicies(ctx context.Context, root string, 
 			continue
 		}
 		if manifest.MatchesPathPatterns(localPatterns, r.Path) ||
-			(!r.scanDefault && manifest.MatchesPathPatterns(rootManifest.ScanExplicit, r.Path)) {
+			(!r.scanDefault && (manifest.MatchesPathPatterns(rootManifest.ScanExplicit, r.Path) || matchesScopedPolicyRules(w.nestedScanExplicit, r.Path))) {
 			r.ScanPolicy = manifest.ScanPolicyExplicit
 		}
 	}
 	return nil
 }
 
-// applyExplicitSyncPolicies marks repositories matching root manifest syncExplicit or
-// local agent-repos.local.yaml sync.explicit patterns with SyncPolicy="explicit".
+// applyExplicitSyncPolicies marks repositories matching root or nested manifest syncExplicit,
+// or local agent-repos.local.yaml sync.explicit patterns with SyncPolicy="explicit".
 // Per-repository manifest `sync: default` opts out of shared syncExplicit patterns,
 // while machine-local sync.explicit overrides can still opt any repository out of default sync.
 func (w *Workspace) applyExplicitSyncPolicies(ctx context.Context, root string, rootManifest manifest.Manifest) error {
@@ -133,7 +133,7 @@ func (w *Workspace) applyExplicitSyncPolicies(ctx context.Context, root string, 
 	if err != nil {
 		return err
 	}
-	if len(rootManifest.SyncExplicit) == 0 && len(localPatterns) == 0 {
+	if len(rootManifest.SyncExplicit) == 0 && len(w.nestedSyncExplicit) == 0 && len(localPatterns) == 0 {
 		return nil
 	}
 	for i := range w.Repos {
@@ -142,7 +142,7 @@ func (w *Workspace) applyExplicitSyncPolicies(ctx context.Context, root string, 
 			continue
 		}
 		if manifest.MatchesPathPatterns(localPatterns, r.Path) ||
-			(!r.syncDefault && manifest.MatchesPathPatterns(rootManifest.SyncExplicit, r.Path)) {
+			(!r.syncDefault && (manifest.MatchesPathPatterns(rootManifest.SyncExplicit, r.Path) || matchesScopedPolicyRules(w.nestedSyncExplicit, r.Path))) {
 			r.SyncPolicy = manifest.SyncPolicyExplicit
 		}
 	}

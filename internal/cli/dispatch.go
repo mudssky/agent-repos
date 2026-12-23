@@ -73,7 +73,7 @@ func (s *cliState) dispatchEarlyAction(cmd *cobra.Command, l i18n.Language, root
 		return true, s.runAddAction(cmd, l, root, args)
 	case cloneAction:
 		if len(args) == 1 && looksLikeCloneURL(args[0]) {
-			return true, executeCloneCommand(cmdContext(cmd), l, cmd, root, args, s.cloneOpts, s.runDryRun, s.asJSON)
+			return true, executeCloneCommand(cmdContext(cmd), l, cmd, root, args, s.cloneOpts, s.runDryRun, s.includeLazy, s.cloneRecursive, s.cloneNoRecursive, s.asJSON)
 		}
 		if err := validateManifestCloneFlags(cmd); err != nil {
 			return true, err
@@ -159,9 +159,10 @@ func (s *cliState) runAddAction(cmd *cobra.Command, l i18n.Language, root string
 	if len(args) > 1 {
 		targetPath = args[1]
 	}
-	rep, err := ops.RunAddRepo(root, ops.AddRepoOptions{
+	rep, err := ops.RunAddRepoContext(cmdContext(cmd), root, ops.AddRepoOptions{
 		Target: args[0], Path: targetPath, Branch: s.addBranch, Remote: s.addRemote,
-		Desc: s.addDesc, Tags: s.addTags, Lazy: s.addLazy, DryRun: s.runDryRun,
+		Desc: s.addDesc, Tags: s.addTags, Lazy: s.addLazy,
+		Recursive: s.cloneRecursive, NoRecursive: s.cloneNoRecursive, DryRun: s.runDryRun,
 	})
 	if err != nil {
 		return err
@@ -540,6 +541,19 @@ func (s *cliState) renderFinalOutput(
 		}
 		return wrapReadOnlyScanError(repos, true)
 	}
+	return s.renderHumanOutput(l, out, root, action, w, repos, resolve, statusTruncated, totalStatusRepos, dispOpts)
+}
+
+func (s *cliState) renderHumanOutput(
+	l i18n.Language,
+	out io.Writer,
+	root, action string,
+	w *workspace.Workspace,
+	repos []workspace.Repository,
+	resolve, statusTruncated bool,
+	totalStatusRepos int,
+	dispOpts ui.DisplayOptions,
+) error {
 	if resolve {
 		fmt.Fprintln(out, l.T("display.resolutions_staged"))
 	}
@@ -552,6 +566,7 @@ func (s *cliState) renderFinalOutput(
 	if err := ui.DisplayWithOptions(l, out, repos, action == treeAction, s.verbose, dispOpts); err != nil {
 		return err
 	}
+	ops.RenderSkippedNestedHints(l, out, w.SkippedNested, "! ")
 	if statusTruncated {
 		fmt.Fprintf(out, "... showing %d of %d repos (use --limit 0, @group, or --tag to see more)\n", len(repos), totalStatusRepos)
 	}

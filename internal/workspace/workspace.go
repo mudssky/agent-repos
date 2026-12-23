@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/links"
 	"github.com/mudssky/agent-repos/internal/manifest"
@@ -20,44 +21,45 @@ import (
 //
 //nolint:recvcheck // Repository is a value snapshot passed in slices while Inspect mutates in place
 type Repository struct {
-	Operation          string    `json:"operation,omitempty"`
-	Path               string    `json:"path"`
-	Kind               string    `json:"kind"`
-	Remote             string    `json:"remote,omitempty"`
-	Desc               string    `json:"desc,omitempty"`
-	Tags               []string  `json:"tags,omitempty"`
-	Lazy               bool      `json:"lazy,omitempty"`
-	Missing            bool      `json:"missing,omitempty"`
-	LinkKind           string    `json:"linkKind,omitempty"`
-	LinkPolicy         string    `json:"linkPolicy,omitempty"`
-	LinkStatus         string    `json:"linkStatus,omitempty"`
-	LinkError          string    `json:"linkError,omitempty"`
-	LinkMounted        bool      `json:"linkMounted,omitempty"`
-	InspectStatus      string    `json:"inspectStatus,omitempty"`
-	InspectError       string    `json:"inspectError,omitempty"`
-	InspectStep        string    `json:"inspectStep,omitempty"`
-	InspectDurationMs  int64     `json:"inspectDurationMs,omitempty"`
-	ScanPolicy         string    `json:"scanPolicy,omitempty"`
-	SyncPolicy         string    `json:"syncPolicy,omitempty"`
-	ScanDeferred       bool      `json:"scanDeferred,omitempty"`
-	ScanCached         bool      `json:"scanCached,omitempty"`
-	ScanCachedAt       time.Time `json:"scanCachedAt,omitzero"`
-	Branch             string    `json:"branch,omitempty"`
-	Head               string    `json:"head,omitempty"`
-	Upstream           string    `json:"upstream,omitempty"`
-	Target             string    `json:"target,omitempty"`
-	Ahead              int       `json:"ahead"`
-	Behind             int       `json:"behind"`
-	Changes            int       `json:"changes"`
-	StagedFiles        []string  `json:"stagedFiles,omitempty"`
-	UnstagedFiles      []string  `json:"unstagedFiles,omitempty"`
-	UntrackedFiles     []string  `json:"untrackedFiles,omitempty"`
-	ConflictFiles      []string  `json:"conflictFiles,omitempty"`
-	Staged             bool      `json:"staged"`
-	Conflicts          int       `json:"conflicts"`
-	PointerChanged     bool      `json:"pointerChanged,omitempty"`
-	Dir                string    `json:"-"`
-	URL                string    `json:"-"`
+	Operation          string             `json:"operation,omitempty"`
+	Path               string             `json:"path"`
+	Kind               string             `json:"kind"`
+	Remote             string             `json:"remote,omitempty"`
+	Desc               string             `json:"desc,omitempty"`
+	Tags               []string           `json:"tags,omitempty"`
+	Lazy               bool               `json:"lazy,omitempty"`
+	Missing            bool               `json:"missing,omitempty"`
+	LinkKind           string             `json:"linkKind,omitempty"`
+	LinkPolicy         string             `json:"linkPolicy,omitempty"`
+	LinkStatus         string             `json:"linkStatus,omitempty"`
+	LinkError          string             `json:"linkError,omitempty"`
+	LinkMounted        bool               `json:"linkMounted,omitempty"`
+	InspectStatus      string             `json:"inspectStatus,omitempty"`
+	InspectError       string             `json:"inspectError,omitempty"`
+	InspectStep        string             `json:"inspectStep,omitempty"`
+	InspectDurationMs  int64              `json:"inspectDurationMs,omitempty"`
+	ScanPolicy         string             `json:"scanPolicy,omitempty"`
+	SyncPolicy         string             `json:"syncPolicy,omitempty"`
+	ScanDeferred       bool               `json:"scanDeferred,omitempty"`
+	ScanCached         bool               `json:"scanCached,omitempty"`
+	ScanCachedAt       time.Time          `json:"scanCachedAt,omitzero"`
+	Branch             string             `json:"branch,omitempty"`
+	Head               string             `json:"head,omitempty"`
+	Upstream           string             `json:"upstream,omitempty"`
+	Target             string             `json:"target,omitempty"`
+	Ahead              int                `json:"ahead"`
+	Behind             int                `json:"behind"`
+	Changes            int                `json:"changes"`
+	StagedFiles        []string           `json:"stagedFiles,omitempty"`
+	UnstagedFiles      []string           `json:"unstagedFiles,omitempty"`
+	UntrackedFiles     []string           `json:"untrackedFiles,omitempty"`
+	ConflictFiles      []string           `json:"conflictFiles,omitempty"`
+	Staged             bool               `json:"staged"`
+	Conflicts          int                `json:"conflicts"`
+	PointerChanged     bool               `json:"pointerChanged,omitempty"`
+	SkippedNested      *SkippedNestedInfo `json:"skippedNested,omitempty"`
+	Dir                string             `json:"-"`
+	URL                string             `json:"-"`
 	originURL          string
 	unstaged           []string
 	untracked          []string
@@ -157,18 +159,15 @@ func (r Repository) EffectiveURL() string {
 	return r.originURL
 }
 
-// InitOptions controls selective or lazy-inclusive initialization during discovery.
+// InitOptions controls selective, lazy-inclusive, and recursive initialization during discovery.
 type InitOptions struct {
-	IncludeLazy bool
-	Targets     map[string]bool
-	Observer    BatchObserver
-}
-
-func (o InitOptions) shouldInit(repoPath string, lazy bool) bool {
-	if len(o.Targets) > 0 {
-		return o.Targets[repoPath]
-	}
-	return !lazy || o.IncludeLazy
+	IncludeLazy     bool
+	HasTargets      bool
+	Targets         map[string]bool
+	ExcludePatterns []string
+	Exact           bool
+	RecursivePolicy *config.CloneRecursivePolicy
+	Observer        BatchObserver
 }
 
 // applyManifestMetadata merges child-level manifest, package.json, and pyproject.toml metadata onto r.
@@ -211,12 +210,15 @@ type DiscoverConfig struct {
 
 // Workspace holds the discovered repositories, resolved group patterns, and skipped submodule paths.
 type Workspace struct {
-	viewParent *Repository
-	Refreshed  bool
-	RootDesc   string
-	Repos      []Repository
-	Groups     map[string][]string
-	Skipped    []string
+	viewParent         *Repository
+	Refreshed          bool
+	RootDesc           string
+	Repos              []Repository
+	Groups             map[string][]string
+	Skipped            []string
+	SkippedNested      []SkippedNestedInfo
+	nestedScanExplicit []scopedPolicyRule
+	nestedSyncExplicit []scopedPolicyRule
 }
 
 // Names formats a list of file or repository names using Go quoting separated by Chinese enumeration commas.
@@ -595,7 +597,7 @@ func DiscoverWithConfig(ctx context.Context, root string, cfg DiscoverConfig) (*
 		return w, err
 	}
 	rootManifest, _ := manifest.Load(root)
-	if err := w.visit(ctx, Repository{Path: ".", Kind: "root", Dir: root}, cfg.Init, cfg.InitOpts, cfg.SkipInspect, 0); err != nil {
+	if err := w.visit(ctx, Repository{Path: ".", Kind: "root", Dir: root}, cfg.Init, cfg.InitOpts, cfg.SkipInspect, 0, false); err != nil {
 		return w, err
 	}
 	if err := w.attachLocalLinksPhase1(ctx, root, cfg.Concurrency, cfg.Timeout); err != nil {
@@ -637,15 +639,17 @@ type scanEntry struct {
 }
 
 type scanNode struct {
-	repo     Repository
-	pin      string
-	isSubmod bool
-	depth    int
-	groups   map[string][]string
-	entries  []scanEntry
+	repo         Repository
+	pin          string
+	isSubmod     bool
+	depth        int
+	groups       map[string][]string
+	scanExplicit []string
+	syncExplicit []string
+	entries      []scanEntry
 }
 
-func (w *Workspace) visit(ctx context.Context, r Repository, init bool, opts InitOptions, skipInspect bool, depth int) error {
+func (w *Workspace) visit(ctx context.Context, r Repository, init bool, opts InitOptions, skipInspect bool, depth int, inheritedRecursive bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -663,17 +667,23 @@ func (w *Workspace) visit(ctx context.Context, r Repository, init bool, opts Ini
 	}
 	index := len(w.Repos)
 	w.Repos = append(w.Repos, r)
-	if err := w.visitChildren(ctx, r, children, init, opts, skipInspect, depth); err != nil {
+
+	childInheritedRecursive, skippedInfo := w.evaluateNodeRecursion(r, children, init, opts, depth, inheritedRecursive)
+
+	if err := w.visitChildren(ctx, r, children, init, opts, skipInspect, depth, childInheritedRecursive); err != nil {
 		return err
 	}
-	if init {
+	if init && !skipInspect {
 		// Initializing children can change this repository's ignore file.
 		current := Repository{Dir: r.Dir, Path: r.Path, Kind: r.Kind, Remote: r.Remote, Desc: r.Desc, Tags: r.Tags, Lazy: r.Lazy, Target: r.Target, URL: r.URL, parent: r.parent, rel: r.rel, parentDir: r.parentDir}
 		if err := current.InspectContext(ctx); err != nil {
 			return err
 		}
 		applyManifestMetadata(&current, m)
+		current.SkippedNested = skippedInfo
 		w.Repos[index] = current
+	} else if skippedInfo != nil {
+		w.Repos[index].SkippedNested = skippedInfo
 	}
 	return nil
 }
@@ -692,6 +702,14 @@ func (w *Workspace) loadVisitNode(ctx context.Context, r *Repository, skipInspec
 			}
 		}
 	}
+	if r.Path != "." {
+		if len(m.ScanExplicit) > 0 {
+			w.nestedScanExplicit = append(w.nestedScanExplicit, scopedPolicyRule{parentPath: r.Path, patterns: m.ScanExplicit})
+		}
+		if len(m.SyncExplicit) > 0 {
+			w.nestedSyncExplicit = append(w.nestedSyncExplicit, scopedPolicyRule{parentPath: r.Path, patterns: m.SyncExplicit})
+		}
+	}
 	children, err := m.ChildrenContext(ctx, r.Dir)
 	if err != nil {
 		return manifest.Manifest{}, nil, fmt.Errorf("%s: %w", r.Path, err)
@@ -706,7 +724,7 @@ func (w *Workspace) loadVisitNode(ctx context.Context, r *Repository, skipInspec
 	return m, children, nil
 }
 
-func (w *Workspace) visitChildren(ctx context.Context, r Repository, children []manifest.Child, init bool, opts InitOptions, skipInspect bool, depth int) error {
+func (w *Workspace) visitChildren(ctx context.Context, r Repository, children []manifest.Child, init bool, opts InitOptions, skipInspect bool, depth int, inheritedRecursive bool) error {
 	var pins map[string]indexPinEntry
 	var err error
 	if !skipInspect && len(children) > 0 {
@@ -716,14 +734,14 @@ func (w *Workspace) visitChildren(ctx context.Context, r Repository, children []
 		}
 	}
 	for _, c := range children {
-		if err := w.visitChild(ctx, r, c, pins, init, opts, skipInspect, depth); err != nil {
+		if err := w.visitChild(ctx, r, c, pins, init, opts, skipInspect, depth, inheritedRecursive); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (w *Workspace) visitChild(ctx context.Context, r Repository, c manifest.Child, pins map[string]indexPinEntry, init bool, opts InitOptions, skipInspect bool, depth int) error {
+func (w *Workspace) visitChild(ctx context.Context, r Repository, c manifest.Child, pins map[string]indexPinEntry, init bool, opts InitOptions, skipInspect bool, depth int, inheritedRecursive bool) error {
 	sub := buildChildRepository(r, c)
 	if c.Skip {
 		w.Skipped = append(w.Skipped, sub.Path)
@@ -744,7 +762,7 @@ func (w *Workspace) visitChild(ctx context.Context, r Repository, c manifest.Chi
 			sub.Target = r.Branch
 		}
 	}
-	if init && !c.Discovered && opts.shouldInit(sub.Path, c.Lazy) {
+	if init && !c.Discovered && opts.shouldInitChild(sub.Path, c.Lazy, depth, inheritedRecursive) {
 		needsClone := !gitx.Exists(filepath.Join(sub.Dir, ".git"))
 		started := time.Now()
 		if needsClone {
@@ -774,7 +792,7 @@ func (w *Workspace) visitChild(ctx context.Context, r Repository, c manifest.Chi
 		return nil
 	}
 	at := len(w.Repos)
-	if err := w.visit(ctx, sub, init, opts, skipInspect, depth+1); err != nil {
+	if err := w.visit(ctx, sub, init, opts, skipInspect, depth+1, inheritedRecursive); err != nil {
 		return err
 	}
 	if c.Module != "" && !skipInspect {

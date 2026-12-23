@@ -131,6 +131,8 @@ type cliState struct {
 	addDesc               string
 	addTags               []string
 	addLazy               bool
+	cloneRecursive        bool
+	cloneNoRecursive      bool
 	cloneOpts             cloneFlags
 	catalogWrite          string
 	catalogCompact        bool
@@ -389,7 +391,8 @@ func (s *cliState) discoverWorkspaceForAction(
 	}
 	w, err := discoverForCLI(ctx, root, cliDiscoverRequest{
 		action: action, rootAction: s.rootCmd.Name(), selectors: selectors, rf: s.rf, doInit: doInit,
-		includeLazy: s.includeLazy, includeDeferred: s.showAll, wakePaths: wakePaths,
+		includeLazy: s.includeLazy, cloneRecursive: s.cloneRecursive, cloneNoRecursive: s.cloneNoRecursive,
+		includeDeferred: s.showAll, wakePaths: wakePaths,
 		cacheTTL: readOnlyCacheTTL, fresh: s.freshScan, locked: s.locked, localLimit: localLimit,
 		scanTimeout: scanSettings.timeout, observer: scanProg.Observer(), initObserver: initProg.Observer(),
 	})
@@ -461,6 +464,7 @@ func (s *cliState) renderPostWriteReport(l i18n.Language, out io.Writer, action 
 	if err := workspace.RenderExecutionReportWithOptions(l, out, *execReport, false, pol.listOpts); err != nil {
 		return true, err
 	}
+	ops.RenderSkippedNestedHints(l, out, execReport.SkippedNested, "! ")
 	return (pol.isPullOrSync || action == pushAction) && pol.bestEffortSync, nil
 }
 
@@ -553,17 +557,7 @@ func (s *cliState) executePostDiscoverAction(
 	var execReport *workspace.ExecutionReport
 	if action == autoAction || action == commitAction || action == pushAction || (pol.isPullOrSync && !s.locked) {
 		var runErr error
-		var streamed bool
-		execReport, w, repos, streamed, runErr = runWriteActionCLI(ctx, l, out, cmd.ErrOrStderr(), writeActionRequest{
-			root: root, action: action, w: w, repos: repos, selectors: parsed.selectors, rf: s.rf, delivery: s.d,
-			resolve: resolve, localLimit: localLimit, netLimit: netLimit, scanTimeout: scanSettings.timeout,
-			includeDeferred: s.showAll, wakePaths: wakePaths, bestEffortSync: pol.bestEffortSync, behindOnly: s.behindOnly,
-			failOnMissing: pol.failOnMissingSync, syncPushEnabled: pol.syncPushEnabled, showFiles: s.showFiles, asJSON: s.asJSON,
-			progressEnabled: progressEnabled, progressMode: effProgressMode, listOpts: pol.listOpts,
-		})
-		if streamed {
-			pol.listOpts.StreamedResults = true
-		}
+		execReport, w, repos, runErr = s.runPostDiscoverWriteStep(ctx, cmd, l, out, root, action, parsed, w, repos, resolve, localLimit, netLimit, scanSettings, wakePaths, progressEnabled, effProgressMode, &pol)
 		if runErr != nil {
 			return postDiscoverOutcome{}, runErr
 		}
@@ -577,6 +571,43 @@ func (s *cliState) executePostDiscoverAction(
 		return postDiscoverOutcome{done: true}, err
 	}
 	return postDiscoverOutcome{w: w, repos: repos, resolve: resolve}, nil
+}
+
+func (s *cliState) runPostDiscoverWriteStep(
+	ctx context.Context,
+	cmd *cobra.Command,
+	l i18n.Language,
+	out io.Writer,
+	root, action string,
+	parsed parsedActionArgs,
+	w *workspace.Workspace,
+	repos []workspace.Repository,
+	resolve bool,
+	localLimit, netLimit int,
+	scanSettings effectiveScanSettings,
+	wakePaths map[string]bool,
+	progressEnabled bool,
+	effProgressMode string,
+	pol *syncPolicyFlags,
+) (*workspace.ExecutionReport, *workspace.Workspace, []workspace.Repository, error) {
+	initSkippedNested := w.SkippedNested
+	execReport, nextW, nextRepos, streamed, runErr := runWriteActionCLI(ctx, l, out, cmd.ErrOrStderr(), writeActionRequest{
+		root: root, action: action, w: w, repos: repos, selectors: parsed.selectors, rf: s.rf, delivery: s.d,
+		resolve: resolve, localLimit: localLimit, netLimit: netLimit, scanTimeout: scanSettings.timeout,
+		includeDeferred: s.showAll, wakePaths: wakePaths, bestEffortSync: pol.bestEffortSync, behindOnly: s.behindOnly,
+		failOnMissing: pol.failOnMissingSync, syncPushEnabled: pol.syncPushEnabled, showFiles: s.showFiles, asJSON: s.asJSON,
+		progressEnabled: progressEnabled, progressMode: effProgressMode, listOpts: pol.listOpts,
+	})
+	if streamed {
+		pol.listOpts.StreamedResults = true
+	}
+	if execReport != nil && len(initSkippedNested) > 0 {
+		execReport.SkippedNested = initSkippedNested
+	}
+	if nextW != nil && len(nextW.SkippedNested) == 0 && len(initSkippedNested) > 0 {
+		nextW.SkippedNested = initSkippedNested
+	}
+	return execReport, nextW, nextRepos, runErr
 }
 
 func (s *cliState) runScriptSubcommand(

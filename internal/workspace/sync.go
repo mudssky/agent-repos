@@ -514,7 +514,8 @@ func restoreSubmodulePin(dir string, c manifest.Child, childDir, pin string) err
 	return err
 }
 
-// RestorePins recursively restores direct submodule gitlinks from parent index without pulling branches.
+// RestorePins recursively restores submodule gitlinks from parent index without pulling branches,
+// descending through both submodules and already-checked-out manifest clone parents.
 func RestorePins(dir string, depth int) error {
 	if depth > 16 {
 		return errors.New("submodule recursion limit reached")
@@ -522,19 +523,32 @@ func RestorePins(dir string, depth int) error {
 	if err := gitx.Checkout(dir); err != nil {
 		return err
 	}
-	children, err := (manifest.Manifest{}).Children(dir)
+	m, err := manifest.Load(dir)
+	if err != nil {
+		return err
+	}
+	children, err := m.Children(dir)
 	if err != nil {
 		return err
 	}
 	for _, c := range children {
-		if c.Skip {
+		if c.Skip || c.Discovered {
+			continue
+		}
+		childDir := filepath.Join(dir, c.Path)
+		if c.Module == "" {
+			if !gitx.Exists(filepath.Join(childDir, ".git")) {
+				continue
+			}
+			if err := RestorePins(childDir, depth+1); err != nil {
+				return err
+			}
 			continue
 		}
 		pin, err := indexPinContext(context.Background(), dir, c)
 		if err != nil {
 			return err
 		}
-		childDir := filepath.Join(dir, c.Path)
 		if err := restoreSubmodulePin(dir, c, childDir, pin); err != nil {
 			return err
 		}

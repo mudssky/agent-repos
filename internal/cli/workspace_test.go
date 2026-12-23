@@ -94,8 +94,15 @@ func TestPureSubmodulesAndNestedManifest(t *testing.T) {
 		t.Fatal(out)
 	}
 	original := mustGit(t, root, "write-tree")
-	run(t, root, "init")
+	initOut := run(t, root, "init")
 	shared := filepath.Join(root, "libs", "shared")
+	if gitx.Exists(filepath.Join(shared, "leaf", ".git")) {
+		t.Fatal("default init without --recursive must not clone nested manifest child")
+	}
+	if !strings.Contains(initOut, "agent-repos get --recursive libs/shared") {
+		t.Fatalf("expected default init to print recursive skip hint, got:\n%s", initOut)
+	}
+	run(t, root, "init", "--recursive")
 	if !gitx.Exists(filepath.Join(shared, "leaf", ".git")) {
 		t.Fatal("missing nested manifest clone")
 	}

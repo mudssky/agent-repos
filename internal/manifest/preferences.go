@@ -36,6 +36,7 @@ var Preferences = map[string][]string{
 	"sync.mode":         {"best-effort", "strict"},
 	"sync.missing":      {"skip", "fail"},
 	"sync.push":         {"true", "false"},
+	"clone.recursive":   {"false", "true"},
 }
 
 // ValidateSharedPreference limits tracked files to non-executable preferences.

@@ -81,16 +81,17 @@ type SyncSummary struct {
 
 // ExecutionReport is the structured per-repo receipt for sync, commit, and push commands.
 type ExecutionReport struct {
-	Action       string          `json:"action"`
-	DryRun       bool            `json:"dryRun,omitempty"`
-	Success      bool            `json:"success"`
-	Error        string          `json:"error,omitempty"`
-	Drift        []StateDrift    `json:"drift,omitempty"`
-	Summary      *SyncSummary    `json:"summary,omitempty"`
-	Results      []RepoResult    `json:"results"`
-	Attention    []AttentionItem `json:"attention,omitempty"`
-	NextSteps    []string        `json:"nextSteps,omitempty"`
-	Repositories []Repository    `json:"repositories,omitempty"`
+	Action        string              `json:"action"`
+	DryRun        bool                `json:"dryRun,omitempty"`
+	Success       bool                `json:"success"`
+	Error         string              `json:"error,omitempty"`
+	Drift         []StateDrift        `json:"drift,omitempty"`
+	Summary       *SyncSummary        `json:"summary,omitempty"`
+	Results       []RepoResult        `json:"results"`
+	Attention     []AttentionItem     `json:"attention,omitempty"`
+	NextSteps     []string            `json:"nextSteps,omitempty"`
+	SkippedNested []SkippedNestedInfo `json:"skippedNested,omitempty"`
+	Repositories  []Repository        `json:"repositories,omitempty"`
 }
 
 // ReportedError marks an error whose structured JSON report has already been written to stdout.

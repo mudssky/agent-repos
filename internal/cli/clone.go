@@ -25,10 +25,11 @@ type cloneFlags struct {
 	tags     []string
 }
 
-func bindCloneFlags(sub *cobra.Command, f *cloneFlags, dryRun *bool) {
+func bindCloneFlags(sub *cobra.Command, f *cloneFlags, dryRun, includeLazy, recursive, noRecursive *bool) {
 	sub.Use = "clone <url | path|@group ...>"
 	sub.Example = "  agent-repos clone apps/api\n" +
 		"  agent-repos clone @tools\n" +
+		"  agent-repos clone hubs/eternity-kingdom --recursive\n" +
 		"  agent-repos clone https://github.com/kenn-io/agentsview.git\n" +
 		"  agent-repos clone https://codeberg.org/org/tool.git --ref --register --desc \"Reference tool\"\n" +
 		"  agent-repos clone git@github.com:me/tool.git --fork --upstream https://github.com/org/tool.git --register"
@@ -42,6 +43,8 @@ func bindCloneFlags(sub *cobra.Command, f *cloneFlags, dryRun *bool) {
 	sub.Flags().BoolVar(&f.register, "register", false, "register the cloned repository in agent-repos.yaml and update .gitignore")
 	sub.Flags().StringVar(&f.desc, "desc", "", "short repository description recorded in agent-repos.yaml (used with --register)")
 	sub.Flags().StringSliceVar(&f.tags, "tag", nil, "tags attached to the repository in agent-repos.yaml (used with --register)")
+	sub.Flags().BoolVar(includeLazy, "include-lazy", false, "also clone lazy nested repositories when recursing")
+	bindRecursiveCloneFlags(sub, recursive, noRecursive)
 	sub.Flags().BoolVar(dryRun, "dry-run", false, "preview target path and clone actions without modifying files")
 	sub.MarkFlagsMutuallyExclusive("ref", "fork")
 }
@@ -71,7 +74,7 @@ func validateManifestCloneFlags(cmd *cobra.Command) error {
 	return nil
 }
 
-func executeCloneCommand(ctx context.Context, l i18n.Language, cmd *cobra.Command, root string, args []string, f cloneFlags, dryRun, asJSON bool) error {
+func executeCloneCommand(ctx context.Context, l i18n.Language, cmd *cobra.Command, root string, args []string, f cloneFlags, dryRun, includeLazy, recursive, noRecursive, asJSON bool) error {
 	if len(args) != 1 {
 		return errors.New("clone expects exactly one repository URL")
 	}
@@ -80,15 +83,18 @@ func executeCloneCommand(ctx context.Context, l i18n.Language, cmd *cobra.Comman
 		mode = ops.CloneModeFork
 	}
 	rep, err := ops.RunClone(ctx, root, ops.CloneOptions{
-		URL:      args[0],
-		Mode:     mode,
-		Path:     f.path,
-		Branch:   f.branch,
-		Upstream: f.upstream,
-		Register: f.register,
-		Desc:     f.desc,
-		Tags:     f.tags,
-		DryRun:   dryRun,
+		URL:         args[0],
+		Mode:        mode,
+		Path:        f.path,
+		Branch:      f.branch,
+		Upstream:    f.upstream,
+		Register:    f.register,
+		Desc:        f.desc,
+		Tags:        f.tags,
+		Recursive:   recursive,
+		NoRecursive: noRecursive,
+		IncludeLazy: includeLazy,
+		DryRun:      dryRun,
 	})
 	if err != nil {
 		return err

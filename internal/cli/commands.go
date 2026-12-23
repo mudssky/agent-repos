@@ -174,9 +174,10 @@ func (s *cliState) bindWorkspaceManageSubcommand(sub *cobra.Command, name string
 		sub.Flags().StringVar(&s.addDesc, "desc", "", "short repository description recorded in agent-repos.yaml")
 		sub.Flags().StringSliceVar(&s.addTags, "tag", nil, "tags attached to the repository in agent-repos.yaml (repeatable or comma-separated)")
 		sub.Flags().BoolVar(&s.addLazy, "lazy", false, "mark the added repository as lazy (do not clone now)")
+		bindRecursiveCloneFlags(sub, &s.cloneRecursive, &s.cloneNoRecursive)
 		sub.Flags().BoolVar(&s.runDryRun, "dry-run", false, "preview manifest and clone changes without modifying files")
 	case cloneAction:
-		bindCloneFlags(sub, &s.cloneOpts, &s.runDryRun)
+		bindCloneFlags(sub, &s.cloneOpts, &s.runDryRun, &s.includeLazy, &s.cloneRecursive, &s.cloneNoRecursive)
 	case catalogAction:
 		sub.Example = "  agent-repos catalog\n  agent-repos catalog --write README.md\n  agent-repos catalog --json --compact\n  agent-repos catalog --sort recent --limit 20 --json\n  agent-repos catalog --tag go --json"
 		sub.Flags().StringVar(&s.catalogWrite, "write", "", "update or append the generated catalog block in a Markdown file (e.g. README.md)")
@@ -203,13 +204,20 @@ func (s *cliState) bindWorkspaceManageSubcommand(sub *cobra.Command, name string
 	}
 }
 
+func bindRecursiveCloneFlags(sub *cobra.Command, recursive, noRecursive *bool) {
+	sub.Flags().BoolVarP(recursive, "recursive", "r", false, "recursively initialize nested manifest repositories and Git submodules")
+	sub.Flags().BoolVar(noRecursive, "no-recursive", false, "do not recursively initialize nested repositories or submodules (overrides config)")
+	sub.MarkFlagsMutuallyExclusive("recursive", "no-recursive")
+}
+
 func (s *cliState) bindInitOrGetSubcommand(sub *cobra.Command, name string) {
 	sub.Use = name + " [path|@group ...]"
 	sub.Args = cobra.ArbitraryArgs
 	sub.ValidArgsFunction = completeSelectors
 	sub.Flags().BoolVar(&s.includeLazy, "include-lazy", false, "also clone lazy/archive repositories when no selector is given")
+	bindRecursiveCloneFlags(sub, &s.cloneRecursive, &s.cloneNoRecursive)
 	if name == getAction {
-		sub.Example = "  agent-repos get apps/api\n  agent-repos get @tools\n  agent-repos get\n  agent-repos get --include-lazy"
+		sub.Example = "  agent-repos get apps/api\n  agent-repos get @tools\n  agent-repos get hubs/eternity-kingdom --recursive\n  agent-repos get\n  agent-repos get --include-lazy"
 		return
 	}
 	sub.Flags().StringVar(&s.initTemplate, "template", "", "scaffold template for a new agent-repos.yaml: minimal, workspace, hybrid-submodules, monorepo-hub")
@@ -258,6 +266,7 @@ func (s *cliState) bindSyncFlags(sub *cobra.Command, name string) {
 	sub.Flags().BoolVar(&s.showAll, "all", false, "include lazy, deferred scan:explicit, and sync:explicit repositories")
 	sub.Flags().BoolVar(&s.initMissing, "init", false, "initialize missing checkouts before syncing")
 	sub.Flags().BoolVar(&s.includeLazy, "include-lazy", false, "also clone lazy/archive repositories when used with --init")
+	bindRecursiveCloneFlags(sub, &s.cloneRecursive, &s.cloneNoRecursive)
 	sub.Flags().BoolVar(&s.locked, "locked", false, "restore submodules to indexed commits, without pulling branches")
 	sub.Flags().BoolVar(&s.behindOnly, "behind", false, "fast-forward only clean tracking branches that are already behind")
 	sub.Flags().BoolVar(&s.strictSync, "strict", false, "fail fast without mutating any repository if any checked-out repository is blocked")

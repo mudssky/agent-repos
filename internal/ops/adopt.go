@@ -16,6 +16,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/manifest"
@@ -513,30 +514,33 @@ func RenderAdoptReport(l i18n.Language, out io.Writer, rep AdoptReport, asJSON b
 
 // AddRepoOptions configures `agent-repos add`.
 type AddRepoOptions struct {
-	Target string // URL or short repo name when --remote / defaults.remote applies
-	Path   string // Optional relative checkout path
-	Branch string
-	Remote string
-	Desc   string
-	Tags   []string
-	Lazy   bool
-	DryRun bool
+	Target      string // URL or short repo name when --remote / defaults.remote applies
+	Path        string // Optional relative checkout path
+	Branch      string
+	Remote      string
+	Desc        string
+	Tags        []string
+	Lazy        bool
+	Recursive   bool
+	NoRecursive bool
+	DryRun      bool
 }
 
 // AddRepoReport summarizes the result of `agent-repos add`.
 type AddRepoReport struct {
-	DryRun           bool     `json:"dryRun"`
-	Path             string   `json:"path"`
-	URL              string   `json:"url"`
-	Remote           string   `json:"remote,omitempty"`
-	Repo             string   `json:"repo,omitempty"`
-	Branch           string   `json:"branch,omitempty"`
-	Desc             string   `json:"desc,omitempty"`
-	Tags             []string `json:"tags,omitempty"`
-	Lazy             bool     `json:"lazy,omitempty"`
-	Cloned           bool     `json:"cloned"`
-	AdoptedExisting  bool     `json:"adoptedExisting,omitempty"`
-	GitignoreUpdated bool     `json:"gitignoreUpdated"`
+	DryRun           bool                          `json:"dryRun"`
+	Path             string                        `json:"path"`
+	URL              string                        `json:"url"`
+	Remote           string                        `json:"remote,omitempty"`
+	Repo             string                        `json:"repo,omitempty"`
+	Branch           string                        `json:"branch,omitempty"`
+	Desc             string                        `json:"desc,omitempty"`
+	Tags             []string                      `json:"tags,omitempty"`
+	Lazy             bool                          `json:"lazy,omitempty"`
+	Cloned           bool                          `json:"cloned"`
+	AdoptedExisting  bool                          `json:"adoptedExisting,omitempty"`
+	GitignoreUpdated bool                          `json:"gitignoreUpdated"`
+	SkippedNested    []workspace.SkippedNestedInfo `json:"skippedNested,omitempty"`
 }
 
 func resolveAddRepoTarget(m manifest.Manifest, rawTarget, remoteOpt string) (resolvedURL, remoteAlias, repoName string, err error) {
@@ -572,7 +576,7 @@ func resolveAddRepoTarget(m manifest.Manifest, rawTarget, remoteOpt string) (res
 	return base + "/" + name + ".git", alias, name, nil
 }
 
-func validateAddRepoPath(root, rel string, m manifest.Manifest, subs map[string]manifest.Child) error {
+func validateAddRepoPath(ctx context.Context, root, rel string, m manifest.Manifest, subs map[string]manifest.Child) error {
 	if err := manifest.CheckPath(root, rel); err != nil {
 		return err
 	}
@@ -592,7 +596,7 @@ func validateAddRepoPath(root, rel string, m manifest.Manifest, subs map[string]
 			return fmt.Errorf("path %q conflicts with submodule %q", rel, other)
 		}
 	}
-	if tracked, err := gitx.Git(root, "ls-files", "--stage", "-z", "--", rel); err == nil && tracked != "" {
+	if tracked, err := gitx.GitReadContext(ctx, root, "ls-files", "--stage", "-z", "--", rel); err == nil && tracked != "" {
 		return fmt.Errorf("%s: path already tracked by parent", rel)
 	}
 	return nil
@@ -649,10 +653,10 @@ func populateAddRepoNode(entryNode *yaml.Node, m manifest.Manifest, rel, resolve
 	return writtenRepo
 }
 
-func checkAddRepoCheckout(destAbs, rel, resolvedURL string) (bool, error) {
+func checkAddRepoCheckout(ctx context.Context, destAbs, rel, resolvedURL string) (bool, error) {
 	alreadyCloned := gitx.Exists(filepath.Join(destAbs, ".git"))
 	if alreadyCloned {
-		return true, gitx.CheckOrigin(destAbs, resolvedURL)
+		return true, gitx.CheckOriginContext(ctx, destAbs, resolvedURL)
 	}
 	if gitx.Exists(destAbs) {
 		if contents, err := os.ReadDir(destAbs); err != nil || len(contents) != 0 {
@@ -672,12 +676,12 @@ func resolveAddRepoRelPath(rawPath, repoName, resolvedURL string) string {
 	return strings.TrimSuffix(path.Base(strings.TrimRight(resolvedURL, "/")), ".git")
 }
 
-func validateAddRepoBranch(root, rawBranch string) (string, error) {
+func validateAddRepoBranch(ctx context.Context, root, rawBranch string) (string, error) {
 	branch := strings.TrimSpace(rawBranch)
 	if branch == "" {
 		return "", nil
 	}
-	if validated, err := gitx.Git(root, "check-ref-format", "--branch", branch); err != nil || validated != branch {
+	if validated, err := gitx.GitReadContext(ctx, root, "check-ref-format", "--branch", branch); err != nil || validated != branch {
 		return "", fmt.Errorf("invalid branch %q", branch)
 	}
 	return branch, nil
@@ -686,7 +690,12 @@ func validateAddRepoBranch(root, rawBranch string) (string, error) {
 // RunAddRepo incrementally adds a single clone repository to agent-repos.yaml, cloning it
 // (unless lazy or already checked out with matching origin) and updating .gitignore.
 func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
-	if err := gitx.Checkout(root); err != nil {
+	return RunAddRepoContext(context.Background(), root, opts)
+}
+
+// RunAddRepoContext is the context-aware variant of RunAddRepo.
+func RunAddRepoContext(ctx context.Context, root string, opts AddRepoOptions) (AddRepoReport, error) {
+	if _, err := gitx.InspectWorktreeContext(ctx, root); err != nil {
 		return AddRepoReport{}, err
 	}
 	rawTarget := strings.TrimSpace(opts.Target)
@@ -699,7 +708,7 @@ func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 	if err != nil {
 		return AddRepoReport{}, err
 	}
-	subs, err := manifest.Submodules(root)
+	subs, err := manifest.SubmodulesContext(ctx, root)
 	if err != nil {
 		return AddRepoReport{}, err
 	}
@@ -708,18 +717,17 @@ func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 	if err != nil {
 		return AddRepoReport{}, err
 	}
-
 	rel := resolveAddRepoRelPath(opts.Path, repoName, resolvedURL)
-	if err := validateAddRepoPath(root, rel, m, subs); err != nil {
+	if err := validateAddRepoPath(ctx, root, rel, m, subs); err != nil {
 		return AddRepoReport{}, err
 	}
-	branch, err := validateAddRepoBranch(root, opts.Branch)
+	branch, err := validateAddRepoBranch(ctx, root, opts.Branch)
 	if err != nil {
 		return AddRepoReport{}, err
 	}
 
 	destAbs := filepath.Join(root, filepath.FromSlash(rel))
-	alreadyCloned, err := checkAddRepoCheckout(destAbs, rel, resolvedURL)
+	alreadyCloned, err := checkAddRepoCheckout(ctx, destAbs, rel, resolvedURL)
 	if err != nil {
 		return AddRepoReport{}, err
 	}
@@ -727,29 +735,44 @@ func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 	effectiveLazy := opts.Lazy || m.IsLazyPath(rel)
 	willClone := !alreadyCloned && !effectiveLazy
 
-	doc, rootMap, err := loadOrInitManifestDoc(manifestFile, !gitx.Exists(manifestFile))
+	rep, newYAML, err := buildAddRepoPlan(root, manifestFile, m, rel, resolvedURL, remoteAlias, repoName, branch, effectiveLazy, willClone, alreadyCloned, opts)
 	if err != nil {
 		return AddRepoReport{}, err
+	}
+	if opts.DryRun {
+		return rep, nil
+	}
+	return finalizeAddRepoDiskAndSubtree(ctx, root, manifestFile, destAbs, m.Defaults.Branch, newYAML, opts, rep)
+}
+
+func buildAddRepoPlan(
+	root, manifestFile string,
+	m manifest.Manifest,
+	rel, resolvedURL, remoteAlias, repoName, branch string,
+	effectiveLazy, willClone, alreadyCloned bool,
+	opts AddRepoOptions,
+) (AddRepoReport, []byte, error) {
+	doc, rootMap, err := loadOrInitManifestDoc(manifestFile, !gitx.Exists(manifestFile))
+	if err != nil {
+		return AddRepoReport{}, nil, err
 	}
 	reposNode := manifest.MappingValue(rootMap, "repos")
 	ensureMappingNode(reposNode)
 	desc := strings.TrimSpace(opts.Desc)
 	cleanTags, err := normalizeAddRepoTags(opts.Tags)
 	if err != nil {
-		return AddRepoReport{}, err
+		return AddRepoReport{}, nil, err
 	}
 	writtenRepo := populateAddRepoNode(manifest.MappingValue(reposNode, rel), m, rel, resolvedURL, remoteAlias, repoName, branch, desc, opts, cleanTags)
 	newYAML, err := encodeAndValidateManifest(&doc, "updated")
 	if err != nil {
-		return AddRepoReport{}, err
+		return AddRepoReport{}, nil, err
 	}
-
 	hasIgnore, err := workspace.HasAnchoredIgnoreLine(root, rel)
 	if err != nil {
-		return AddRepoReport{}, err
+		return AddRepoReport{}, nil, err
 	}
-
-	rep := AddRepoReport{
+	return AddRepoReport{
 		DryRun:           opts.DryRun,
 		Path:             rel,
 		URL:              resolvedURL,
@@ -762,24 +785,44 @@ func RunAddRepo(root string, opts AddRepoOptions) (AddRepoReport, error) {
 		Cloned:           willClone,
 		AdoptedExisting:  alreadyCloned,
 		GitignoreUpdated: !hasIgnore && (willClone || alreadyCloned),
-	}
-	if opts.DryRun {
-		return rep, nil
-	}
-	if err := applyAddRepoDiskChanges(root, manifestFile, rel, resolvedURL, branch, m.Defaults.Branch, willClone, alreadyCloned, newYAML); err != nil {
+	}, newYAML, nil
+}
+
+func finalizeAddRepoDiskAndSubtree(
+	ctx context.Context,
+	root, manifestFile, destAbs, defaultBranch string,
+	newYAML []byte,
+	opts AddRepoOptions,
+	rep AddRepoReport,
+) (AddRepoReport, error) {
+	pol, err := config.LoadCloneRecursivePolicyContext(ctx, root)
+	if err != nil {
 		return AddRepoReport{}, err
+	}
+	pol = pol.WithCLIOverride(opts.Recursive, opts.NoRecursive)
+	if err := applyAddRepoDiskChanges(ctx, root, manifestFile, rep.Path, rep.URL, rep.Branch, defaultBranch, rep.Cloned, rep.AdoptedExisting, newYAML); err != nil {
+		return AddRepoReport{}, err
+	}
+	if rep.Cloned || rep.AdoptedExisting {
+		skipped, err := workspace.InitializeSubtree(ctx, destAbs, rep.Path, rep.URL, rep.Remote, workspace.InitOptions{
+			RecursivePolicy: &pol,
+		})
+		if err != nil {
+			return AddRepoReport{}, err
+		}
+		rep.SkippedNested = skipped
 	}
 	return rep, nil
 }
 
-func applyAddRepoDiskChanges(root, manifestFile, rel, resolvedURL, branch, defaultBranch string, willClone, alreadyCloned bool, newYAML []byte) error {
+func applyAddRepoDiskChanges(ctx context.Context, root, manifestFile, rel, resolvedURL, branch, defaultBranch string, willClone, alreadyCloned bool, newYAML []byte) error {
 	if willClone {
 		cloneBranch := branch
 		if cloneBranch == "" {
 			cloneBranch = defaultBranch
 		}
 		c := manifest.Child{Path: rel, URL: resolvedURL, Branch: cloneBranch}
-		if err := workspace.Initialize(root, c); err != nil {
+		if err := workspace.InitializeContext(ctx, root, c); err != nil {
 			return fmt.Errorf("%s: %w", rel, err)
 		}
 	} else if alreadyCloned {
@@ -813,5 +856,6 @@ func RenderAddReport(l i18n.Language, out io.Writer, rep AddRepoReport, asJSON b
 	if rep.GitignoreUpdated {
 		fmt.Fprintf(out, "  - %s\n", l.Tf("add.step.gitignore", rep.Path))
 	}
+	RenderSkippedNestedHints(l, out, rep.SkippedNested, "  ! ")
 	return nil
 }

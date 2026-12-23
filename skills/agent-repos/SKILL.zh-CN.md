@@ -35,6 +35,7 @@ agent-repos status --dirty --json           # 仅查脏仓（或限定 <scope> /
 | **跨仓通用命令** | `grep` / `diff` 退出码 `1` 被 `exec` 判失败 | `agent-repos exec --allow-exit 1 <范围> -- <命令>` 或 `agent-repos run -r <脚本>` |
 | **单仓 Git / `gh`** | 根目录裸跑 `git` 只看父仓；`gh` 依 CWD 推 remote | 用 `git -C <仓库路径> ...`；切入目标仓执行 `gh` 或显式传 `-R owner/repo` |
 | **构建 / 测试 / Lint** | 在多仓根目录直接跑 `go test` / `pnpm` / `pytest` | 在目标子仓执行，或用 `agent-repos exec` / `agent-repos run -r <脚本>` |
+| **拉取聚合父仓 / 子模块** | 误以为 `clone`/`get`/`init`/`add` 默认会递归拉齐嵌套仓和子模块 | 对标 `git clone`：**默认不递归**（`clone.recursive: false`）；需递归时传 `--recursive`（`-r`），或关注输出的 `skippedNested` 提示再按需补拉 |
 
 - **`.ignore` 约定**：大型顶层总工作区不加 `.ignore`（统一走 `agent-repos search` 或精确路径）；高内聚领域父仓（如 `hubs/agent-hub`）可在 `.ignore` 写 `!/<子仓>/` 放开检索且保留各子仓 `.gitignore`。
 

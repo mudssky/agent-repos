@@ -373,6 +373,14 @@ func (w *Workspace) flattenScanTree(node *scanNode, rootManifest manifest.Manife
 	for k, v := range node.groups {
 		w.Groups[k] = append(w.Groups[k], v...)
 	}
+	if node.repo.Path != "." {
+		if len(node.scanExplicit) > 0 {
+			w.nestedScanExplicit = append(w.nestedScanExplicit, scopedPolicyRule{parentPath: node.repo.Path, patterns: node.scanExplicit})
+		}
+		if len(node.syncExplicit) > 0 {
+			w.nestedSyncExplicit = append(w.nestedSyncExplicit, scopedPolicyRule{parentPath: node.repo.Path, patterns: node.syncExplicit})
+		}
+	}
 	if node.repo.Remote == "" && node.repo.URL != "" {
 		node.repo.Remote = rootManifest.MatchRemoteAlias(node.repo.URL)
 	}
@@ -406,6 +414,10 @@ func expandTopologyNode(ctx context.Context, node *scanNode, skipInspect bool) e
 		return err
 	}
 	node.groups = groups
+	if node.repo.Path != "." {
+		node.scanExplicit = m.ScanExplicit
+		node.syncExplicit = m.SyncExplicit
+	}
 
 	var pins map[string]indexPinEntry
 	if !skipInspect && len(children) > 0 {
