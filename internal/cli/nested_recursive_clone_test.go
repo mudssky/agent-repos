@@ -498,3 +498,114 @@ repos:
 		t.Fatalf("expected explicit sync hubs/ek/refs/slow to update to %s, got %s", slowNext, got)
 	}
 }
+
+func TestRootManifestSharedClonePolicyTemplatesAndNoChildEscalation(t *testing.T) {
+	base := setup(t)
+	t.Setenv(config.EnvCloneRecursive, "")
+
+	remotes := filepath.Join(base, "remotes")
+	giteaRemotes := filepath.Join(remotes, "gitea")
+	githubRemotes := filepath.Join(remotes, "github")
+	if err := os.MkdirAll(giteaRemotes, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(githubRemotes, 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	leafRemote := seed(t, giteaRemotes, "leaf.git")
+	// Child manifest attempts to set clone.recursive: true on its own.
+	childWithClone := seed(t, giteaRemotes, "child-hub.git")
+	write(t, childWithClone, "agent-repos.yaml", fmt.Sprintf(`version: 1
+clone:
+  recursive: true
+repos:
+  leaf:
+    url: %q
+`, leafRemote))
+	mustGit(t, childWithClone, "add", "agent-repos.yaml")
+	mustGit(t, childWithClone, "commit", "-qm", "child manifest with clone.recursive=true")
+
+	// 1. Security guardrail: root has no clone policy (built-in default false);
+	//    child manifest's `clone.recursive: true` MUST NOT escalate recursion.
+	strictRoot := seed(t, base, "strict-ws")
+	write(t, strictRoot, "agent-repos.yaml", fmt.Sprintf(`version: 1
+repos:
+  hubs/child:
+    url: %q
+`, childWithClone))
+	mustGit(t, strictRoot, "add", "agent-repos.yaml")
+	mustGit(t, strictRoot, "commit", "-qm", "strict root")
+
+	run(t, strictRoot, "clone", "hubs/child")
+	if gitx.Exists(filepath.Join(strictRoot, "hubs", "child", "leaf", ".git")) {
+		t.Fatal("child manifest clone.recursive=true must NOT escalate outer non-recursive default")
+	}
+
+	// 2. Root workspace agent-repos.yaml shared `clone:` policy applies to gitea hub
+	//    while blocking github and reference/**.
+	ghSubRemote := seed(t, githubRemotes, "gh-sub.git")
+	ghRepoRemote := seed(t, githubRemotes, "gh-repo.git")
+	mustGit(t, ghRepoRemote, "submodule", "add", "-b", "main", ghSubRemote, "sub")
+	mustGit(t, ghRepoRemote, "commit", "-qm", "add github submodule")
+
+	sharedRoot := seed(t, base, "shared-ws")
+	write(t, sharedRoot, "agent-repos.yaml", fmt.Sprintf(`version: 1
+remotes:
+  gitea: %q
+  github: %q
+clone:
+  recursive: true
+  recursiveByPlatform:
+    github: false
+  recursiveByPath:
+    "reference/**": false
+repos:
+  hubs/child:
+    remote: gitea
+    repo: child-hub
+  forks/gh-repo:
+    remote: github
+    repo: gh-repo
+  reference/gitea/child:
+    remote: gitea
+    repo: child-hub
+`, giteaRemotes, githubRemotes))
+	mustGit(t, sharedRoot, "add", "agent-repos.yaml")
+	mustGit(t, sharedRoot, "commit", "-qm", "shared clone policy")
+
+	if got := run(t, sharedRoot, "config", "explain", "clone.recursive"); !strings.Contains(got, "project") || !strings.Contains(got, "true") {
+		t.Fatalf("expected config explain clone.recursive to show project=true, got:\n%s", got)
+	}
+
+	run(t, sharedRoot, "clone", "hubs/child")
+	if !gitx.Exists(filepath.Join(sharedRoot, "hubs", "child", "leaf", ".git")) {
+		t.Fatal("expected root shared clone.recursive=true to clone hubs/child/leaf")
+	}
+
+	run(t, sharedRoot, "clone", "forks/gh-repo")
+	if gitx.Exists(filepath.Join(sharedRoot, "forks", "gh-repo", "sub", ".git")) {
+		t.Fatal("expected root shared recursiveByPlatform.github=false to block forks/gh-repo/sub")
+	}
+
+	run(t, sharedRoot, "clone", "reference/gitea/child")
+	if gitx.Exists(filepath.Join(sharedRoot, "reference", "gitea", "child", "leaf", ".git")) {
+		t.Fatal("expected root shared recursiveByPath reference/**=false to block reference/gitea/child/leaf")
+	}
+
+	// 3. Verify init templates (workspace, monorepo-hub, hybrid-submodules) ship valid clone policy defaults.
+	for _, tmpl := range []string{"workspace", "monorepo-hub", "hybrid-submodules"} {
+		dir := filepath.Join(base, "tmpl-"+tmpl)
+		run(t, dir, "init", "--git-init", "--template", tmpl)
+		pol, err := config.LoadCloneRecursivePolicy(dir)
+		if err != nil {
+			t.Fatalf("template %q failed LoadCloneRecursivePolicy: %v", tmpl, err)
+		}
+		if enabled, _ := pol.Resolve(config.CloneRecursiveTarget{Path: "hubs/demo", Remote: "gitea", URL: "ssh://git@git.internal:32222/u/demo.git"}); !enabled {
+			t.Fatalf("template %q: expected gitea repo to default recursive=true", tmpl)
+		}
+		if enabled, _ := pol.Resolve(config.CloneRecursiveTarget{Path: "forks/demo", URL: "https://github.com/u/demo.git"}); enabled {
+			t.Fatalf("template %q: expected github repo to default recursive=false", tmpl)
+		}
+	}
+}

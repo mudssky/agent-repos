@@ -7,6 +7,11 @@ defaults:
 
 remotes: {}
 
+clone:
+  recursive: true
+  recursiveByPlatform:
+    github: false
+
 repos: {}
 
 groups: {}

@@ -39,8 +39,8 @@ Child `desc` overrides parent; `tags` merge and deduplicate.
 Configure machine-local overrides in untracked `agent-repos.local.yaml` or `~/.config/agent-repos/config.yaml` (never commit):
 
 - **Clone recursion policy** (aligned with `git clone` not recursing submodules by default):
-  - `clone`, `get`, `init`, `add`, and `sync --init` all default to **non-recursive** (`clone.recursive: false`) unless overridden via `--recursive` (`-r`), `--no-recursive`, `AGENT_REPOS_CLONE_RECURSIVE`, or user config.
-  - Configure user-wide defaults in `~/.config/agent-repos/config.yaml` (e.g. `clone.recursive: true` + `clone.recursiveByPlatform: { github: false }`), and optional workspace-only path globs in `agent-repos.local.yaml` (`clone.recursiveByPath`). Tracked `agent-repos.yaml` manifests cannot escalate recursion defaults.
+  - `clone`, `get`, `init`, `add`, and `sync --init` all default to **non-recursive** (`clone.recursive: false`) unless overridden via `--recursive` (`-r`), `--no-recursive`, `AGENT_REPOS_CLONE_RECURSIVE`, root workspace `agent-repos.yaml`, `agent-repos.local.yaml`, or global `~/.config/agent-repos/config.yaml`.
+  - Root workspace `agent-repos.yaml` (and scaffold templates `workspace` / `monorepo-hub` / `hybrid-submodules`) can declare shared `clone:` defaults (`recursive: true`, `recursiveByPlatform: { github: false }`, `recursiveByPath: { "reference/**": false }`); nested or external cloned child manifests never participate and cannot escalate recursion.
   - Policy is evaluated per repository level (so a `gitea` hub can clone a direct `github` submodule without recursing inside that `github` submodule). Skipped nested repos/submodules are never silently dropped — check CLI hints or JSON `skippedNested` and re-run `agent-repos get --recursive <path>` to populate idempotently.
   - Cross-level `@group` or deep nested paths (e.g. `agent-repos clone @vaults` or `clone hubs/ek/career`) automatically bootstrap only the required uncloned ancestors without pulling unselected siblings.
 - **Scan tuning**:

@@ -150,6 +150,9 @@ func (r *Resolved) loadFilesContext(ctx context.Context, root string) error {
 		}
 	}
 	shared := m.SharedPreferences()
+	if m.Clone.Recursive != nil {
+		shared[keyCloneRecursive] = strconv.FormatBool(*m.Clone.Recursive)
+	}
 	var gitReposCfg map[string]string
 	if root != "" && gitx.Exists(filepath.Join(root, ".git")) {
 		gitReposCfg, err = loadLocalGitReposConfigContext(ctx, root)

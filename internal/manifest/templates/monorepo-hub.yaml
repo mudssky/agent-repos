@@ -17,6 +17,11 @@ scanExplicit:
 syncExplicit:
   - "archive/**"
 
+clone:
+  recursive: true
+  recursiveByPlatform:
+    github: false
+
 repos: {}
 
 groups:

@@ -38,9 +38,12 @@ type CloneRecursiveTarget struct {
 //  3. Workspace agent-repos.local.yaml clone.recursiveByPlatform (host > remote alias > platform)
 //  4. AGENT_REPOS_CLONE_RECURSIVE environment variable
 //  5. Workspace agent-repos.local.yaml clone.recursive
-//  6. Global config.yaml clone.recursiveByPlatform (host > remote alias > platform)
-//  7. Global config.yaml clone.recursive
-//  8. Built-in default: false (aligned with `git clone` not recursing submodules by default)
+//  6. Root workspace agent-repos.yaml clone.recursiveByPath (most specific pattern wins)
+//  7. Root workspace agent-repos.yaml clone.recursiveByPlatform (host > remote alias > platform)
+//  8. Root workspace agent-repos.yaml clone.recursive
+//  9. Global config.yaml clone.recursiveByPlatform (host > remote alias > platform)
+//  10. Global config.yaml clone.recursive
+//  11. Built-in default: false (aligned with `git clone` not recursing submodules by default)
 type CloneRecursivePolicy struct {
 	CLIOverride      *bool
 	CLISource        string
@@ -48,6 +51,9 @@ type CloneRecursivePolicy struct {
 	LocalByPath      map[string]bool
 	LocalByPlatform  map[string]bool
 	LocalDefault     *bool
+	SharedByPath     map[string]bool
+	SharedByPlatform map[string]bool
+	SharedDefault    *bool
 	GlobalByPlatform map[string]bool
 	GlobalDefault    *bool
 }
@@ -87,6 +93,15 @@ func (p CloneRecursivePolicy) Resolve(target CloneRecursiveTarget) (enabled bool
 	if p.LocalDefault != nil {
 		return *p.LocalDefault, "local.default"
 	}
+	if v, pat, ok := matchClonePathRule(p.SharedByPath, target.Path); ok {
+		return v, "project.path:" + pat
+	}
+	if v, key, ok := matchClonePlatformRule(p.SharedByPlatform, target.Remote, target.URL); ok {
+		return v, "project.platform:" + key
+	}
+	if p.SharedDefault != nil {
+		return *p.SharedDefault, "project.default"
+	}
 	if v, key, ok := matchClonePlatformRule(p.GlobalByPlatform, target.Remote, target.URL); ok {
 		return v, "global.platform:" + key
 	}
@@ -102,11 +117,14 @@ func LoadCloneRecursivePolicy(root string) (CloneRecursivePolicy, error) {
 }
 
 // LoadCloneRecursivePolicyContext loads the layered clone recursive policy for root honoring ctx.
-// Shared tracked manifests (agent-repos.yaml) intentionally do not participate so untrusted
-// repositories cannot escalate recursion defaults.
+// Only the active workspace root manifest participates in the project layer; nested or external
+// cloned child manifests never participate so untrusted repositories cannot escalate recursion.
 func LoadCloneRecursivePolicyContext(ctx context.Context, root string) (CloneRecursivePolicy, error) {
 	var pol CloneRecursivePolicy
 	if err := loadGlobalClonePolicy(ctx, &pol); err != nil {
+		return pol, err
+	}
+	if err := loadSharedClonePolicy(root, &pol); err != nil {
 		return pol, err
 	}
 	if err := loadLocalClonePolicy(ctx, root, &pol); err != nil {
@@ -116,6 +134,27 @@ func LoadCloneRecursivePolicyContext(ctx context.Context, root string) (CloneRec
 		return pol, err
 	}
 	return pol, nil
+}
+
+func loadSharedClonePolicy(root string, pol *CloneRecursivePolicy) error {
+	if strings.TrimSpace(root) == "" {
+		return nil
+	}
+	m, err := manifest.Load(root)
+	if err != nil {
+		return err
+	}
+	if m.Clone.Recursive != nil {
+		b := *m.Clone.Recursive
+		pol.SharedDefault = &b
+	}
+	if len(m.Clone.RecursiveByPlatform) > 0 {
+		pol.SharedByPlatform = m.Clone.RecursiveByPlatform
+	}
+	if len(m.Clone.RecursiveByPath) > 0 {
+		pol.SharedByPath = m.Clone.RecursiveByPath
+	}
+	return nil
 }
 
 func loadGlobalClonePolicy(ctx context.Context, pol *CloneRecursivePolicy) error {

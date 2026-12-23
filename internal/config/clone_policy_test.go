@@ -121,3 +121,62 @@ func TestCloneRecursivePolicyValidationRejectsGlobalPathRules(t *testing.T) {
 		t.Fatalf("expected global clone.recursiveByPath to be rejected, got err=%v", err)
 	}
 }
+
+func TestCloneRecursivePolicySharedRootManifestLayer(t *testing.T) {
+	tmp := t.TempDir()
+	globalCfg := filepath.Join(tmp, "global-config.yaml")
+	t.Setenv("AGENT_REPOS_CONFIG", globalCfg)
+	t.Setenv(EnvCloneRecursive, "")
+
+	wsRoot := filepath.Join(tmp, "ws")
+	if err := os.MkdirAll(wsRoot, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitx.Git(wsRoot, "init", "-q"); err != nil {
+		t.Fatalf("git init: %v", err)
+	}
+
+	// Global defaults to false, while workspace root agent-repos.yaml enables recursion
+	// except for github and reference/**.
+	if err := os.WriteFile(globalCfg, []byte("clone:\n  recursive: false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sharedManifest := `version: 1
+clone:
+  recursive: true
+  recursiveByPlatform:
+    github: false
+  recursiveByPath:
+    "reference/**": false
+repos: {}
+`
+	if err := os.WriteFile(filepath.Join(wsRoot, "agent-repos.yaml"), []byte(sharedManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pol, err := LoadCloneRecursivePolicyContext(context.Background(), wsRoot)
+	if err != nil {
+		t.Fatalf("LoadCloneRecursivePolicyContext shared: %v", err)
+	}
+	if enabled, src := pol.Resolve(CloneRecursiveTarget{Path: "hubs/ek", Remote: "gitea", URL: "ssh://git@git.internal:32222/u/ek.git"}); !enabled || src != "project.default" {
+		t.Fatalf("expected gitea -> true/project.default, got (%v, %q)", enabled, src)
+	}
+	if enabled, src := pol.Resolve(CloneRecursiveTarget{Path: "forks/tool", URL: "https://github.com/u/tool.git"}); enabled || src != "project.platform:github" {
+		t.Fatalf("expected github -> false/project.platform:github, got (%v, %q)", enabled, src)
+	}
+	if enabled, src := pol.Resolve(CloneRecursiveTarget{Path: "reference/gitea/org/lib", URL: "ssh://git@git.internal:32222/org/lib.git"}); enabled || src != "project.path:reference/**" {
+		t.Fatalf("expected reference/** -> false/project.path:reference/**, got (%v, %q)", enabled, src)
+	}
+
+	// Local override beats root shared manifest.
+	if err := os.WriteFile(filepath.Join(wsRoot, LocalName), []byte("clone:\n  recursive: false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pol, err = LoadCloneRecursivePolicyContext(context.Background(), wsRoot)
+	if err != nil {
+		t.Fatalf("LoadCloneRecursivePolicyContext local override: %v", err)
+	}
+	if enabled, src := pol.Resolve(CloneRecursiveTarget{Path: "hubs/ek", Remote: "gitea", URL: "ssh://git@git.internal:32222/u/ek.git"}); enabled || src != "local.default" {
+		t.Fatalf("expected local.default false to override project.default, got (%v, %q)", enabled, src)
+	}
+}

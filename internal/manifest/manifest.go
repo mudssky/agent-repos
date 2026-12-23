@@ -382,6 +382,15 @@ func (s *ScriptSpec) UnmarshalYAML(value *yaml.Node) error {
 	}
 }
 
+// ClonePolicy declares workspace-shared clone recursion defaults in root agent-repos.yaml.
+// Only the active workspace root manifest participates in recursion policy resolution;
+// nested or external cloned child manifests never escalate recursion defaults.
+type ClonePolicy struct {
+	Recursive           *bool           `yaml:"recursive,omitempty"`
+	RecursiveByPlatform map[string]bool `yaml:"recursiveByPlatform,omitempty"`
+	RecursiveByPath     map[string]bool `yaml:"recursiveByPath,omitempty"`
+}
+
 // Manifest represents a parsed agent-repos.yaml or .agent-repos.yaml file.
 type Manifest struct {
 	View          map[string]string       `yaml:"view,omitempty"`
@@ -396,6 +405,7 @@ type Manifest struct {
 	Lazy          []string                `yaml:"lazy"`
 	ScanExplicit  []string                `yaml:"scanExplicit,omitempty"`
 	SyncExplicit  []string                `yaml:"syncExplicit,omitempty"`
+	Clone         ClonePolicy             `yaml:"clone,omitempty"`
 	Discover      []string                `yaml:"discover,omitempty"`
 	Repos         map[string]Declaration  `yaml:"repos"`
 	LinkTemplates map[string]LinkTemplate `yaml:"linkTemplates,omitempty"`
@@ -725,10 +735,45 @@ func Load(dir string) (Manifest, error) {
 	if err := validateManifestPatterns(file, &m); err != nil {
 		return m, err
 	}
+	if err := validateManifestClonePolicy(file, &m.Clone); err != nil {
+		return m, err
+	}
 	if err := validateManifestReposAndHooks(file, m); err != nil {
 		return m, err
 	}
 	return m, nil
+}
+
+func validateManifestClonePolicy(file string, pol *ClonePolicy) error {
+	if len(pol.RecursiveByPlatform) > 0 {
+		norm := make(map[string]bool, len(pol.RecursiveByPlatform))
+		for rawKey, val := range pol.RecursiveByPlatform {
+			k := strings.ToLower(strings.TrimSpace(rawKey))
+			if k == "" || strings.IndexFunc(k, unicode.IsSpace) >= 0 || strings.IndexFunc(k, unicode.IsControl) >= 0 {
+				return fmt.Errorf("%s: clone.recursiveByPlatform contains invalid platform/host key %q", file, rawKey)
+			}
+			if _, dup := norm[k]; dup {
+				return fmt.Errorf("%s: duplicate key %q in clone.recursiveByPlatform", file, k)
+			}
+			norm[k] = val
+		}
+		pol.RecursiveByPlatform = norm
+	}
+	if len(pol.RecursiveByPath) > 0 {
+		norm := make(map[string]bool, len(pol.RecursiveByPath))
+		for rawPat, val := range pol.RecursiveByPath {
+			p := strings.TrimSpace(rawPat)
+			if err := ValidateLazyPattern(p); err != nil {
+				return fmt.Errorf("%s: clone.recursiveByPath: %w", file, err)
+			}
+			if _, dup := norm[p]; dup {
+				return fmt.Errorf("%s: duplicate key %q in clone.recursiveByPath", file, p)
+			}
+			norm[p] = val
+		}
+		pol.RecursiveByPath = norm
+	}
+	return nil
 }
 
 func validateHookPolicies(policies []HookPolicy) error {

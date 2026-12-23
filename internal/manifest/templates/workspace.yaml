@@ -25,6 +25,15 @@ syncExplicit:
   - "archive/**"
   - "reference/**"
 
+# Workspace-level clone recursion policy (only the active root manifest applies;
+# nested/external repos cannot escalate this policy):
+clone:
+  recursive: true
+  recursiveByPlatform:
+    github: false
+  recursiveByPath:
+    "reference/**": false
+
 # Auto-discover read-only third-party reference repos (`clone --ref`) and personal forks (`clone --fork`):
 discover:
   - "reference/*/*/*"
