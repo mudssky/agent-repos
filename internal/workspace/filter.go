@@ -16,19 +16,20 @@ import (
 
 // Filter holds dynamic repository selection flags shared across commands.
 type Filter struct {
-	Exact           bool   `json:"exact,omitempty"`
-	Since           string `json:"since,omitempty"`
-	Dirty           bool   `json:"dirty,omitempty"`
-	Clean           bool   `json:"clean,omitempty"`
-	Missing         bool   `json:"missing,omitempty"`
-	Staged          bool   `json:"staged,omitempty"`
-	Behind          bool   `json:"behind,omitempty"`
-	Ahead           bool   `json:"ahead,omitempty"`
-	Branch          string `json:"branch,omitempty"`
-	Kind            string `json:"kind,omitempty"`
-	Remote          string `json:"remote,omitempty"`
-	Tag             string `json:"tag,omitempty"`
-	IncludeExplicit bool   `json:"-"`
+	Exact               bool   `json:"exact,omitempty"`
+	Since               string `json:"since,omitempty"`
+	Dirty               bool   `json:"dirty,omitempty"`
+	Clean               bool   `json:"clean,omitempty"`
+	Missing             bool   `json:"missing,omitempty"`
+	Staged              bool   `json:"staged,omitempty"`
+	Behind              bool   `json:"behind,omitempty"`
+	Ahead               bool   `json:"ahead,omitempty"`
+	Branch              string `json:"branch,omitempty"`
+	Kind                string `json:"kind,omitempty"`
+	Remote              string `json:"remote,omitempty"`
+	Tag                 string `json:"tag,omitempty"`
+	IncludeExplicit     bool   `json:"-"`
+	ExcludeSyncExplicit bool   `json:"-"`
 }
 
 // HasDynamic reports whether any dynamic filter flag is set.
@@ -184,6 +185,9 @@ func (w *Workspace) PreFilterStatic(selectors []string, rf Filter) ([]Repository
 	}
 	var out []Repository
 	for _, r := range repos {
+		if rf.ExcludeSyncExplicit && r.IsSyncExplicit() {
+			continue
+		}
 		if rf.Kind != "" && r.Kind != rf.Kind {
 			continue
 		}
@@ -310,6 +314,21 @@ func (w *Workspace) resolveIncludedPaths(includes []string, exact, includeExplic
 	return selected, nil
 }
 
+// HasExplicitTargetSelector reports whether selectors explicitly target one or more
+// specific paths or groups rather than an unscoped, non-exact root ("."), or exclude-only selection.
+func HasExplicitTargetSelector(selectors []string, exact bool) bool {
+	for _, raw := range selectors {
+		if strings.HasPrefix(raw, "!") {
+			continue
+		}
+		if NormalizeSelector(raw) == "." && !exact {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 // SelectRepos resolves include/exclude selectors on w.
 func (w *Workspace) SelectRepos(filters []string, exact bool) ([]Repository, error) {
 	return w.SelectReposWithExcludes(filters, exact)
@@ -324,6 +343,16 @@ func (w *Workspace) SelectAndFilter(ctx context.Context, selectors []string, rf 
 	repos, err := w.SelectReposWithPolicy(selectors, rf.Exact, includeExplicit)
 	if err != nil {
 		return nil, err
+	}
+	if rf.ExcludeSyncExplicit {
+		filtered := make([]Repository, 0, len(repos))
+		for _, r := range repos {
+			if r.IsSyncExplicit() {
+				continue
+			}
+			filtered = append(filtered, r)
+		}
+		repos = filtered
 	}
 	if !rf.HasDynamic() {
 		return repos, nil

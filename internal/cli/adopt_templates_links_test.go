@@ -34,6 +34,7 @@ func TestInitTemplatesAndGitInit(t *testing.T) {
 		"remotes:",
 		"lazy:",
 		"scanExplicit:",
+		"syncExplicit:",
 		"archive/**",
 		"reference/**",
 		"discover:",

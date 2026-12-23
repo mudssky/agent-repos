@@ -119,10 +119,11 @@ func PushReposWithOptions(ctx context.Context, repos []Repository, opts PushOpti
 	report.Results = append(report.Results, skippedResults...)
 	sortAttentionItems(attention)
 	report.Attention = attention
-	excludedRuntime, excludedDeferred := countUnselectedScope(opts.AllRepos, repos)
-	report.Summary.ExcludedRuntime = excludedRuntime
-	report.Summary.ExcludedDeferred = excludedDeferred
-	report.NextSteps = buildSyncNextSteps(attention, excludedRuntime, excludedDeferred)
+	unselected := countUnselectedScope(opts.AllRepos, repos)
+	report.Summary.ExcludedRuntime = unselected.runtime
+	report.Summary.ExcludedDeferred = unselected.deferred
+	report.Summary.ExcludedSyncExplicit = unselected.syncExplicit
+	report.NextSteps = buildSyncNextSteps(attention, unselected)
 	if err := errors.Join(execErrs...); err != nil {
 		report.Success = false
 		report.Error = err.Error()
@@ -275,10 +276,11 @@ func finalizePushDryRun(
 	report.Results = append(report.Results, skipped...)
 	sortAttentionItems(attention)
 	report.Attention = attention
-	excludedRuntime, excludedDeferred := countUnselectedScope(opts.AllRepos, repos)
-	report.Summary.ExcludedRuntime = excludedRuntime
-	report.Summary.ExcludedDeferred = excludedDeferred
-	report.NextSteps = buildSyncNextSteps(attention, excludedRuntime, excludedDeferred)
+	unselected := countUnselectedScope(opts.AllRepos, repos)
+	report.Summary.ExcludedRuntime = unselected.runtime
+	report.Summary.ExcludedDeferred = unselected.deferred
+	report.Summary.ExcludedSyncExplicit = unselected.syncExplicit
+	report.NextSteps = buildSyncNextSteps(attention, unselected)
 	return report
 }
 
@@ -354,10 +356,11 @@ func finalizeStrictPushFailure(
 	report.Results = append(report.Results, skippedResults...)
 	sortAttentionItems(attention)
 	report.Attention = attention
-	excludedRuntime, excludedDeferred := countUnselectedScope(opts.AllRepos, repos)
-	report.Summary.ExcludedRuntime = excludedRuntime
-	report.Summary.ExcludedDeferred = excludedDeferred
-	report.NextSteps = buildSyncNextSteps(attention, excludedRuntime, excludedDeferred)
+	unselected := countUnselectedScope(opts.AllRepos, repos)
+	report.Summary.ExcludedRuntime = unselected.runtime
+	report.Summary.ExcludedDeferred = unselected.deferred
+	report.Summary.ExcludedSyncExplicit = unselected.syncExplicit
+	report.NextSteps = buildSyncNextSteps(attention, unselected)
 	err := errors.Join(errs...)
 	report.Success = false
 	report.Error = err.Error()

@@ -21,6 +21,10 @@ scanExplicit:
   - "archive/**"
   - "reference/**"
 
+syncExplicit:
+  - "archive/**"
+  - "reference/**"
+
 # Auto-discover read-only third-party reference repos (`clone --ref`) and personal forks (`clone --fork`):
 discover:
   - "reference/*/*/*"

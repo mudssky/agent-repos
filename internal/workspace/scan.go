@@ -67,10 +67,13 @@ type InspectOptions struct {
 	Concurrency     int
 	Timeout         time.Duration
 	IncludeDeferred bool
-	WakePaths       map[string]bool
-	CacheTTL        time.Duration
-	Fresh           bool
-	Observer        ScanObserver
+	// AllowDefer enables scan: explicit deferral even when targetPaths is non-nil
+	// (e.g. static pre-filtering from exclude-only selectors or --tag/--kind filters).
+	AllowDefer bool
+	WakePaths  map[string]bool
+	CacheTTL   time.Duration
+	Fresh      bool
+	Observer   ScanObserver
 }
 
 // HasInspectProblem reports whether r failed to complete Git inspection (e.g. timed out)
@@ -290,6 +293,9 @@ func (w *Workspace) discoverTwoPhase(ctx context.Context, root string, cfg Disco
 	if err := w.applyExplicitScanPolicies(ctx, root, rootManifest); err != nil {
 		return err
 	}
+	if err := w.applyExplicitSyncPolicies(ctx, root, rootManifest); err != nil {
+		return err
+	}
 	if len(w.Repos) > 0 && w.Repos[0].Path == "." {
 		w.RootDesc = w.Repos[0].Desc
 	}
@@ -462,20 +468,27 @@ func buildChildRepository(parent Repository, c manifest.Child) Repository {
 		kind = "discovered"
 	}
 	scanPolicy := ""
-	if c.ScanExplicit || parent.IsScanExplicit() {
+	if !c.ScanDefault && (c.ScanExplicit || parent.IsScanExplicit()) {
 		scanPolicy = manifest.ScanPolicyExplicit
 	}
+	syncPolicy := ""
+	if !c.SyncDefault && (c.SyncExplicit || parent.IsSyncExplicit()) {
+		syncPolicy = manifest.SyncPolicyExplicit
+	}
 	return Repository{
-		Path:       path.Join(parent.Path, c.Path),
-		Dir:        filepath.Join(parent.Dir, c.Path),
-		Kind:       kind,
-		Remote:     c.Remote,
-		Desc:       c.Desc,
-		Tags:       manifest.MergeTags(c.Tags),
-		Lazy:       c.Lazy,
-		ScanPolicy: scanPolicy,
-		Target:     c.Branch,
-		URL:        c.URL,
+		Path:        path.Join(parent.Path, c.Path),
+		Dir:         filepath.Join(parent.Dir, c.Path),
+		Kind:        kind,
+		Remote:      c.Remote,
+		Desc:        c.Desc,
+		Tags:        manifest.MergeTags(c.Tags),
+		Lazy:        c.Lazy,
+		ScanPolicy:  scanPolicy,
+		SyncPolicy:  syncPolicy,
+		scanDefault: c.ScanDefault,
+		syncDefault: c.SyncDefault,
+		Target:      c.Branch,
+		URL:         c.URL,
 	}
 }
 
@@ -677,7 +690,7 @@ func (w *Workspace) selectInspectIndices(root string, targetPaths map[string]boo
 	var policyState *scanPolicyStateFile
 	policyDirty := false
 	now := time.Now().UTC()
-	allowDefer := targetPaths == nil && !opts.IncludeDeferred
+	allowDefer := (targetPaths == nil || opts.AllowDefer) && !opts.IncludeDeferred
 
 	var indices []int
 	for i := range w.Repos {

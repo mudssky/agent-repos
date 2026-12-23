@@ -72,7 +72,13 @@ func (s *cliState) dispatchEarlyAction(cmd *cobra.Command, l i18n.Language, root
 	case addAction:
 		return true, s.runAddAction(cmd, l, root, args)
 	case cloneAction:
-		return true, executeCloneCommand(cmdContext(cmd), l, cmd, root, args, s.cloneOpts, s.runDryRun, s.asJSON)
+		if len(args) == 1 && looksLikeCloneURL(args[0]) {
+			return true, executeCloneCommand(cmdContext(cmd), l, cmd, root, args, s.cloneOpts, s.runDryRun, s.asJSON)
+		}
+		if err := validateManifestCloneFlags(cmd); err != nil {
+			return true, err
+		}
+		return false, nil
 	case doctorAction:
 		return true, s.runDoctorAction(cmd, l, root)
 	default:
@@ -417,10 +423,20 @@ func (s *cliState) refreshBeforeAction(
 	progressEnabled bool,
 	effProgressMode string,
 ) (*workspace.Workspace, []workspace.Repository, error) {
+	refreshTargets := repos
+	if !s.showAll && !workspace.HasExplicitTargetSelector(selectors, s.rf.Exact) {
+		refreshTargets = make([]workspace.Repository, 0, len(repos))
+		for _, r := range repos {
+			if r.IsSyncExplicit() {
+				continue
+			}
+			refreshTargets = append(refreshTargets, r)
+		}
+	}
 	refreshProg := ui.NewBatchProgress(ui.BatchProgressOptions{
 		Enabled: progressEnabled, Mode: effProgressMode, Language: l, Writer: cmd.ErrOrStderr(),
 	})
-	refreshErr := workspace.RefreshWithObserver(ctx, repos, netLimit, refreshProg.Observer())
+	refreshErr := workspace.RefreshWithObserver(ctx, refreshTargets, netLimit, refreshProg.Observer())
 	refreshProg.Finish()
 	if refreshErr != nil {
 		return nil, nil, refreshErr

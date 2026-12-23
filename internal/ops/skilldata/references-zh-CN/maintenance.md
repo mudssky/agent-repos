@@ -6,8 +6,9 @@
 
 ```bash
 agent-repos init --template workspace --git-init          # 用模板初始化新工作区
+agent-repos get [path|@group ...] [--include-lazy]        # 按清单拉取/检出本地缺失的仓库与子模块
 agent-repos add <url|repo> <path> --desc "..." --tag a,b  # 登记并克隆单个仓库
-agent-repos clone <url> [--ref | --fork]                  # 克隆只读第三方参考仓（reference/...，默认 --ref）或个人 Fork（forks/...）
+agent-repos clone <url|path|@group> [--ref | --fork]      # 克隆远程 URL 到 reference/ 或 forks/，或按清单路径/@分组拉取
 agent-repos mv <src> archive/<name> --drop                # 移动/归档并安全清理干净检出
 agent-repos relocate --from ../forgejo --json             # 默认预演迁入；含子模块/worktree 加 --with-worktrees，需兼容旧路径加 --leave-symlink，确认后加 --apply
 agent-repos adopt --dry-run                               # 扫描并纳管未登记的本地仓库
@@ -42,6 +43,7 @@ agent-repos skill install --global --lang zh-CN           # 安装或更新本 S
   - `scan.concurrency`（`auto` 或 `1–32`）
   - `scan.cacheTTL`（默认 `0` 关闭；开启后只读视图标注 `cached`，`--fresh` 强刷，写/规划命令永不信缓存）
   - `scan.explicit` / 共享 `scanExplicit`（参考大仓无参折叠跳过，显式指定、`--all` 或 `.git`/子模块指针变动时自动唤醒）
+  - `sync.explicit` / 共享 `syncExplicit`（或单仓 `sync: explicit` / `sync: default`：无范围 `sync`/`pull`/`status --fetch` 始终跳过网络同步，即使存在本地改动也不连网 fetch，显式指定路径/分组或 `--all` 才同步）
 - **输出预算护栏**：`ui.maxTokens` / `AGENT_REPOS_MAX_TOKENS` / `--max-tokens`（`--json` 与非 TTY 默认 `2000`，`0` 表示关闭）。
 - **本机遥测**：`telemetry.enabled`（或 `DO_NOT_TRACK=1` / `AGENT_REPOS_TELEMETRY=off` / `--no-telemetry`），`telemetry.dir`（`AGENT_REPOS_TELEMETRY_DIR`，自定义目录会自动登记给 `cli-telemetry serve`）。
 

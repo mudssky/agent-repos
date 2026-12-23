@@ -28,7 +28,8 @@ description: agent-repos（短命令 repos）全部常用子命令、短别名�
 | `agent-repos logs` | — | 查看最近 `exec` / `run` 批量执行日志 |
 | `agent-repos stats` | — | 查看本地 CLI 操作遥测与 Token 统计（`--web` 打开本地可视化看板） |
 | `agent-repos init` | — | 初始化新工作区模板或克隆缺失的非懒加载仓库 |
-| `agent-repos clone` | — | 多平台规范克隆（`--ref` / `--fork`） |
+| `agent-repos get [path\|@group ...]` | — | 按清单拉取/检出缺失仓库与子模块（支持 `--include-lazy`） |
+| `agent-repos clone` | — | 多平台规范克隆远程 URL（`--ref` / `--fork`）或按清单路径/`@分组`拉取 |
 | `agent-repos add <url> [path]` | — | 增量克隆或纳管单个仓库 |
 | `agent-repos adopt` | — | 扫描并纳管目录中已有 Git 仓库 |
 | `agent-repos relocate --from <dir>` | — | 按清单 origin 无损迁入已有外部克隆（支持 `--with-worktrees`、`--leave-symlink`） |
@@ -49,7 +50,7 @@ description: agent-repos（短命令 repos）全部常用子命令、短别名�
 | --- | --- |
 | `-C, --directory <path>` | 指定工作区根目录（默认 `.`） |
 | `--json` | 输出机器可读的 JSON 结构 |
-| `--all` | 包含 `lazy` 与 `scanExplicit` 延迟仓库 |
+| `--all` | 包含 `lazy`、`scanExplicit` 延迟仓与 `syncExplicit` 按需同步仓 |
 | `--fresh` | 跳过只读扫描缓存，实时检测 Git 状态 |
 | `--exact` | 精确匹配传入路径（例如 `--exact . apps/api`） |
 | `-j, --concurrency <n>` | 覆盖并发 worker 上限（`1–32`） |

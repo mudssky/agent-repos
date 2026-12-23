@@ -318,7 +318,7 @@ func appendWorkspaceSkipped(p *ActionPlan, w *Workspace) {
 	}
 }
 
-func planSyncAction(p *ActionPlan, w *Workspace, scopeArgs []string) {
+func planSyncAction(p *ActionPlan, w *Workspace, scopeArgs []string, skipSyncExplicit bool) {
 	p.CLISupported = true
 	p.CLI = append([]string{cliBinaryName, actionSyncName}, scopeArgs...)
 	p.SideEffects = PlanSideEffects{Network: true, WritesWorktree: true, WritesRefs: true}
@@ -333,6 +333,8 @@ func planSyncAction(p *ActionPlan, w *Workspace, scopeArgs []string) {
 			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "lazy (not cloned)"})
 		case r.IsDirLink():
 			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: dirLinkSkipReason})
+		case skipSyncExplicit && r.IsSyncExplicit():
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "sync: explicit"})
 		case r.Missing && r.Kind != kindLinked:
 			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "missing checkout"})
 		case r.Blocker() != "":
@@ -365,7 +367,7 @@ func planSyncAction(p *ActionPlan, w *Workspace, scopeArgs []string) {
 	p.Notes = []string{LocalSourceNote, noImplicitStageMsg}
 }
 
-func planBehindAction(p *ActionPlan, w *Workspace, scopeArgs []string) {
+func planBehindAction(p *ActionPlan, w *Workspace, scopeArgs []string, skipSyncExplicit bool) {
 	p.CLISupported = true
 	p.CLI = appendUniqueArgs([]string{cliBinaryName, actionSyncName, "--behind"}, scopeArgs)
 	p.SideEffects = PlanSideEffects{Network: true, WritesWorktree: true, WritesRefs: true}
@@ -374,6 +376,10 @@ func planBehindAction(p *ActionPlan, w *Workspace, scopeArgs []string) {
 	moving := map[string]bool{}
 	order := 0
 	for _, r := range slices.Backward(w.Repos) {
+		if skipSyncExplicit && r.IsSyncExplicit() {
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "sync: explicit"})
+			continue
+		}
 		if r.Behind > 0 && (r.Kind != kindSubmodule || r.Target != "") {
 			if why := r.Blocker(); why != "" {
 				p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: why})
@@ -412,7 +418,7 @@ func planBehindAction(p *ActionPlan, w *Workspace, scopeArgs []string) {
 	p.Notes = []string{LocalSourceNote, noImplicitStageMsg}
 }
 
-func planRefreshAction(p *ActionPlan, w *Workspace, scopeArgs []string) {
+func planRefreshAction(p *ActionPlan, w *Workspace, scopeArgs []string, skipSyncExplicit bool) {
 	p.CLISupported = true
 	p.CLI = append([]string{cliBinaryName, "status", "--fetch"}, scopeArgs...)
 	p.SideEffects = PlanSideEffects{Network: true, WritesRefs: true}
@@ -420,6 +426,10 @@ func planRefreshAction(p *ActionPlan, w *Workspace, scopeArgs []string) {
 	p.OrderReason = "remote-tracking refs are fetched independently without touching worktrees"
 	order := 0
 	for _, r := range w.Repos {
+		if skipSyncExplicit && r.IsSyncExplicit() {
+			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "sync: explicit"})
+			continue
+		}
 		if CanRefresh(r) {
 			order++
 			p.Targets = append(p.Targets, PlanTarget{
@@ -681,14 +691,15 @@ func BuildActionPlan(action string, w *Workspace, scope PlanScope, recommended b
 		Recommended: recommended,
 	}
 	scopeArgs := scopeCLIArgs(scope)
+	skipSyncExplicit := !HasExplicitTargetSelector(scope.Selectors, scope.Exact)
 
 	switch action {
 	case actionSyncName:
-		planSyncAction(&p, w, scopeArgs)
+		planSyncAction(&p, w, scopeArgs, skipSyncExplicit)
 	case "behind":
-		planBehindAction(&p, w, scopeArgs)
+		planBehindAction(&p, w, scopeArgs, skipSyncExplicit)
 	case "refresh":
-		planRefreshAction(&p, w, scopeArgs)
+		planRefreshAction(&p, w, scopeArgs, skipSyncExplicit)
 	case PhaseInit, "init-sync":
 		planInitAction(&p, action, w)
 	case "locked":
@@ -723,10 +734,14 @@ func BuildPlanDocument(w *Workspace, choices []Choice, scope PlanScope) PlanDocu
 	if len(ids) > 0 {
 		recommended = ids[0]
 	}
+	skipSyncExplicit := !HasExplicitTargetSelector(scope.Selectors, scope.Exact)
 	blocked := map[string]string{}
 	hasTracked := false
 	for _, r := range w.Repos {
 		if r.Missing && r.Kind != kindLinked {
+			continue
+		}
+		if skipSyncExplicit && r.IsSyncExplicit() {
 			continue
 		}
 		if why := r.Blocker(); why != "" {

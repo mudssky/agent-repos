@@ -185,7 +185,7 @@ func discoverForInit(ctx context.Context, root string, req cliDiscoverRequest) (
 		IncludeLazy: req.includeLazy,
 		Observer:    req.initObserver,
 	}
-	if req.action == initAction && len(req.selectors) > 0 {
+	if (req.action == initAction || req.action == getAction || req.action == cloneAction) && len(req.selectors) > 0 {
 		pre, err := workspace.DiscoverManifestOnly(ctx, root, req.localLimit)
 		if err != nil {
 			return nil, err
@@ -200,12 +200,15 @@ func discoverForInit(ctx context.Context, root string, req cliDiscoverRequest) (
 		}
 		initOpts.Targets = targets
 	}
+	includeDeferred := req.includeDeferred || workspace.HasExplicitTargetSelector(req.selectors, req.rf.Exact)
 	return workspace.DiscoverWithConfig(ctx, root, workspace.DiscoverConfig{
-		Init:        true,
-		InitOpts:    initOpts,
-		Concurrency: req.localLimit,
-		Timeout:     req.scanTimeout,
-		Observer:    req.observer,
+		Init:            true,
+		InitOpts:        initOpts,
+		IncludeDeferred: includeDeferred,
+		WakePaths:       req.wakePaths,
+		Concurrency:     req.localLimit,
+		Timeout:         req.scanTimeout,
+		Observer:        req.observer,
 	})
 }
 
@@ -235,10 +238,12 @@ func inspectFilteredCandidates(ctx context.Context, root string, w *workspace.Wo
 	for _, r := range cand {
 		targets[r.Path] = true
 	}
+	includeDeferred := req.includeDeferred || workspace.HasExplicitTargetSelector(req.selectors, req.rf.Exact)
 	return w.InspectPathsWithOptions(ctx, root, targets, workspace.InspectOptions{
 		Concurrency:     req.localLimit,
 		Timeout:         req.scanTimeout,
-		IncludeDeferred: true,
+		IncludeDeferred: includeDeferred,
+		AllowDefer:      !includeDeferred,
 		WakePaths:       req.wakePaths,
 		CacheTTL:        req.cacheTTL,
 		Fresh:           req.fresh,

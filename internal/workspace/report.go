@@ -65,17 +65,18 @@ type AttentionItem struct {
 
 // SyncSummary summarizes counts for pull or sync execution or preview.
 type SyncSummary struct {
-	Updated          int `json:"updated"`
-	Pushed           int `json:"pushed,omitempty"`
-	Planned          int `json:"planned,omitempty"`
-	PlannedPush      int `json:"plannedPush,omitempty"`
-	UpToDate         int `json:"upToDate"`
-	Blocked          int `json:"blocked"`
-	Missing          int `json:"missing"`
-	Failed           int `json:"failed"`
-	Skipped          int `json:"skipped"`
-	ExcludedRuntime  int `json:"excludedRuntime,omitempty"`
-	ExcludedDeferred int `json:"excludedDeferred,omitempty"`
+	Updated              int `json:"updated"`
+	Pushed               int `json:"pushed,omitempty"`
+	Planned              int `json:"planned,omitempty"`
+	PlannedPush          int `json:"plannedPush,omitempty"`
+	UpToDate             int `json:"upToDate"`
+	Blocked              int `json:"blocked"`
+	Missing              int `json:"missing"`
+	Failed               int `json:"failed"`
+	Skipped              int `json:"skipped"`
+	ExcludedRuntime      int `json:"excludedRuntime,omitempty"`
+	ExcludedDeferred     int `json:"excludedDeferred,omitempty"`
+	ExcludedSyncExplicit int `json:"excludedSyncExplicit,omitempty"`
 }
 
 // ExecutionReport is the structured per-repo receipt for sync, commit, and push commands.
@@ -419,7 +420,7 @@ func renderActionableAttention(l i18n.Language, out io.Writer, actionable []Atte
 
 func renderFoldedSyncFooters(l i18n.Language, out io.Writer, summary *SyncSummary, missingPaths []string, hasActionable bool, opts ListRenderOptions) {
 	hasMissing := len(missingPaths) > 0 && !opts.ShouldHideMissing()
-	hasExcluded := summary != nil && (summary.ExcludedRuntime > 0 || summary.ExcludedDeferred > 0)
+	hasExcluded := summary != nil && (summary.ExcludedRuntime > 0 || summary.ExcludedDeferred > 0 || summary.ExcludedSyncExplicit > 0)
 	if (hasMissing || hasExcluded) && hasActionable {
 		fmt.Fprintln(out)
 	}
@@ -432,6 +433,9 @@ func renderFoldedSyncFooters(l i18n.Language, out io.Writer, summary *SyncSummar
 	}
 	if summary.ExcludedDeferred > 0 {
 		fmt.Fprintf(out, l.T("list.folded_deferred"), summary.ExcludedDeferred)
+	}
+	if summary.ExcludedSyncExplicit > 0 {
+		fmt.Fprintf(out, l.T("list.folded_sync_explicit"), summary.ExcludedSyncExplicit)
 	}
 }
 

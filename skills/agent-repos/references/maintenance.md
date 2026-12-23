@@ -6,8 +6,9 @@ Read this reference for infrequent or structural workspace operations, hooks, ru
 
 ```bash
 agent-repos init --template workspace --git-init          # Scaffold a new workspace
+agent-repos get [path|@group ...] [--include-lazy]        # Clone missing manifest-declared repositories on demand
 agent-repos add <url|repo> <path> --desc "..." --tag a,b  # Register & clone a repo
-agent-repos clone <url> [--ref | --fork]                  # Clone read-only reference (reference/..., default --ref) or personal fork (forks/...)
+agent-repos clone <url|path|@group> [--ref | --fork]      # Clone remote URL into reference/ or forks/, or clone manifest paths/@groups
 agent-repos mv <src> archive/<name> --drop                # Archive repo & drop clean checkout
 agent-repos relocate --from ../forgejo --json             # Preview moves; add --with-worktrees for submodules/worktrees, --leave-symlink for legacy paths, --apply after approval
 agent-repos adopt --dry-run                               # Discover & register unmanaged local repos
@@ -42,6 +43,7 @@ Configure machine-local overrides in untracked `agent-repos.local.yaml` or `~/.c
   - `scan.concurrency` (`auto` or `1–32`)
   - `scan.cacheTTL` (default `0` disabled; read-only views label `cached`, `--fresh` bypasses; write/plan commands always inspect live state)
   - `scan.explicit` / shared `scanExplicit`: defers untouched reference repos unless explicitly targeted, `--all`, or `.git`/submodule pin changed
+  - `sync.explicit` / shared `syncExplicit` (or per-repo `sync: explicit` / `sync: default`): skips unscoped network `sync`/`pull`/`status --fetch` even with local edits unless explicitly targeted or `--all` is passed
 - **Output budget**: `ui.maxTokens` / `AGENT_REPOS_MAX_TOKENS` / `--max-tokens` (default `2000` in `--json`/non-TTY; `0` disables).
 - **Local telemetry**: `telemetry.enabled` (or `DO_NOT_TRACK=1` / `AGENT_REPOS_TELEMETRY=off` / `--no-telemetry`), `telemetry.dir` (`AGENT_REPOS_TELEMETRY_DIR`; custom dirs auto-register for `cli-telemetry serve`).
 

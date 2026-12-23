@@ -280,10 +280,11 @@ repos links rm live/example-config  # 安全解绑并清理验证过的入口，
 | 精确选中根仓或多个路径 | `agent-repos status --exact . apps/api` |
 | 排除与动态筛选（如近 30 天活跃仓） | `agent-repos status --since 30d '!@docs' --dirty` |
 | 刷新远端跟踪引用，不移动工作区 | `agent-repos status --fetch` |
-| 初始化受信任的工作区（支持模板、按需路径与扫描） | `agent-repos init` / `init --template workspace --git-init` / `init archive/old` |
+| 初始化受信任的工作区（支持模板与扫描） | `agent-repos init --template workspace --git-init` / `agent-repos init` |
+| 按清单拉取/检出本地缺失的仓库（支持路径、`@分组`、`--include-lazy`） | `agent-repos get apps/api` / `agent-repos get @tools` / `agent-repos get` |
 | 扫描纳管已有本地仓库（支持 `--dry-run`） | `agent-repos adopt --dry-run` / `agent-repos init --scan` |
 | 增量克隆或纳管单个仓库 | `agent-repos add <url\|repo> [path] [--remote alias] [--desc "..."] [--tag a,b] [--lazy]` |
-| 多平台快捷克隆参考仓或个人 Fork（支持 `--register` / `--dry-run`） | `agent-repos clone <url> [--ref\|--fork] [--upstream <url>] [--register]` |
+| 多平台快捷克隆远程参考仓/Fork，或按清单路径/`@分组`拉取 | `agent-repos clone <url> [--ref\|--fork] [--upstream <url>] [--register]` / `agent-repos clone apps/api` |
 | 按现有清单迁入外部克隆（默认预演） | `agent-repos relocate --from ../forgejo --json` |
 | 移动或归档受管仓库（同步清单与 `.gitignore`） | `agent-repos mv apps/old archive/old [--drop]` |
 | 从清单自动生成 Markdown/JSON 目录文档（支持 `--compact` / `--sort recent` / `--limit` / `--write`） | `agent-repos catalog --json --compact` / `agent-repos catalog --write README.md` |
@@ -344,6 +345,7 @@ defaults: {remote: team, branch: main}
 remotes: {team: https://github.com/example}
 lazy: ["archive/*"]
 scanExplicit: ["archive/**", "reference/**"]
+syncExplicit: ["archive/**", "reference/**"]
 discover: ["labs/*", "!labs/scratch"]
 repos:
   apps/api: {repo: backend, desc: 核心后端 API, tags: [go, core]}
@@ -354,7 +356,7 @@ groups:
   archive: ["archive/*"]
 ```
 
-键是相对检出路径，也可通过 `url` 指定完整地址。已由 `.gitmodules` 管理的路径无需重复声明；也支持通过 `discover` 通配模式（类似 `pnpm-workspace.yaml`，支持 `!` 排除）自动纳管本地已有 Git 仓库（`kind: "discovered"`）。子仓自身也可放 `agent-repos.yaml` 或隐藏文件 `.agent-repos.yaml` 声明 `desc` 与 `tags`（子仓 `desc` 覆盖父仓，`tags` 父子合并去重）。初始化会核对已有 clone 的 origin，并为独立子仓写入直接父仓的忽略规则。通过顶层 `lazy` 路径模式或单仓 `lazy: true` 声明的归档/低频仓默认不被 `init`/`sync` 拉取，也不在 `status`/`doctor` 中报 `missing`（可用 `status --all` 查看、`init <path>` 或 `init --include-lazy` 按需拉取）。通过 `scanExplicit` 模式（或单仓 `scanExplicit: true`）声明的归档/参考仓默认跳过常规 `git status` 以显著加速大型工作区启动，显式选中（`status <path>`、`status --all`、`tui --all`）或其 `.git` 状态戳发生变化时会自动唤醒。未克隆的非懒加载仓默认折叠为底栏汇总（`ui.showMissing: summary`，传入 `--missing` 或 `--all` 展开）。跨父目录的本机外部仓库可在未跟踪的 `agent-repos.local.yaml` 中通过 `links` 外挂（`kind: "linked"`），不写入共享 `agent-repos.yaml` 或 `.gitignore`。按目录、标签或分组选取仓库，例如 `agent-repos status apps`、`agent-repos status @product`、`agent-repos list --tag go`。
+键是相对检出路径，也可通过 `url` 指定完整地址。已由 `.gitmodules` 管理的路径无需重复声明；也支持通过 `discover` 通配模式（类似 `pnpm-workspace.yaml`，支持 `!` 排除）自动纳管本地已有 Git 仓库（`kind: "discovered"`）。子仓自身也可放 `agent-repos.yaml` 或隐藏文件 `.agent-repos.yaml` 声明 `desc` 与 `tags`（子仓 `desc` 覆盖父仓，`tags` 父子合并去重）。初始化会核对已有 clone 的 origin，并为独立子仓写入直接父仓的忽略规则。通过顶层 `lazy` 路径模式或单仓 `lazy: true` 声明的归档/低频仓默认不被 `init`/`get`/`sync` 拉取，也不在 `status`/`doctor` 中报 `missing`（可用 `status --all` 查看、`get <path>`、`clone <path>` 或 `get --include-lazy` 按需拉取）。通过 `scanExplicit` 模式（或单仓 `scan: explicit`）声明的归档/参考仓默认跳过常规 `git status` 以显著加速大型工作区启动，显式选中（`status <path>`、`status --all`、`tui --all`）或其 `.git` 状态戳发生变化时会自动唤醒。通过 `syncExplicit` 模式（或单仓 `sync: explicit`，或本机 `agent-repos.local.yaml` 中的 `sync.explicit`）声明的仓库在无范围 `sync`/`pull`/`status --fetch` 及 TUI 全量拉取时**始终跳过网络同步**（即使存在本地改动也不连网 fetch），仅在显式指定路径/分组（`sync <path|@group>`）或传入 `--all` 时同步（单仓可设 `sync: default` 显式回退为参与默认同步）。未克隆的非懒加载仓默认折叠为底栏汇总（`ui.showMissing: summary`，传入 `--missing` 或 `--all` 展开）。跨父目录的本机外部仓库可在未跟踪的 `agent-repos.local.yaml` 中通过 `links` 外挂（`kind: "linked"`），不写入共享 `agent-repos.yaml` 或 `.gitignore`。按目录、标签或分组选取仓库，例如 `agent-repos status apps`、`agent-repos status @product`、`agent-repos list --tag go`。
 
 ## 提交与可选外部 Agent CLI 辅助
 

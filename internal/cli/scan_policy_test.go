@@ -178,3 +178,110 @@ repos:
 		t.Fatalf("running inside apps/big should wake it automatically, got:\n%s", buf.String())
 	}
 }
+
+func TestExplicitScanPolicyStaysDeferredOnExcludeAndStaticFilters(t *testing.T) {
+	base := setup(t)
+	remotes := filepath.Join(base, "remotes")
+	if err := os.MkdirAll(remotes, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	activeRemote := seed(t, remotes, "active")
+	archiveRemote := seed(t, remotes, "old")
+	refRemote := seed(t, remotes, "langfuse")
+
+	root := seed(t, base, "ws")
+	manifestYAML := fmt.Sprintf(`version: 1
+defaults:
+  remote: local
+  branch: main
+remotes:
+  local: %s
+scanExplicit:
+  - "archive/**"
+  - "reference/**"
+groups:
+  archive: ["archive"]
+  reference: ["reference"]
+repos:
+  apps/active:
+    url: %s
+    tags: [app, oss]
+  archive/old:
+    url: %s
+    tags: [archive]
+  reference/github/langfuse:
+    url: %s
+    tags: [reference, oss]
+`, remotes, activeRemote, archiveRemote, refRemote)
+	write(t, root, "agent-repos.yaml", manifestYAML)
+	mustGit(t, root, "add", "agent-repos.yaml")
+	mustGit(t, root, "commit", "-qm", "add manifest")
+	run(t, root, "init")
+	mustGit(t, root, "add", ".gitignore")
+	mustGit(t, root, "commit", "-qm", "ignore clones")
+
+	// Advance both active and reference remotes so any unintended fetch/sync is immediately observable.
+	activeHeadBefore := mustGit(t, filepath.Join(root, "apps", "active"), "rev-parse", "HEAD")
+	refHeadBefore := mustGit(t, filepath.Join(root, "reference", "github", "langfuse"), "rev-parse", "HEAD")
+	activeRemoteHead := advance(t, activeRemote, "active-upstream-1")
+	refRemoteHead := advance(t, refRemote, "ref-upstream-1")
+	if activeHeadBefore == activeRemoteHead || refHeadBefore == refRemoteHead {
+		t.Fatal("expected upstream remotes to advance past local clones")
+	}
+
+	// 1. Exclude-only selector (!@archive) must keep untouched scanExplicit reference repo deferred.
+	statusJSON := run(t, root, "status", "!@archive", "--json")
+	var statusRepos []workspace.Repository
+	if err := json.Unmarshal([]byte(statusJSON), &statusRepos); err != nil {
+		t.Fatalf("parse status !@archive --json: %v\n%s", err, statusJSON)
+	}
+	foundRef := false
+	for _, r := range statusRepos {
+		if r.Path == "reference/github/langfuse" {
+			foundRef = true
+			if !r.ScanDeferred {
+				t.Fatalf("status !@archive must keep reference/github/langfuse deferred, got %+v", r)
+			}
+		}
+	}
+	if !foundRef {
+		t.Fatalf("expected status !@archive to list deferred reference/github/langfuse, got %+v", statusRepos)
+	}
+
+	// 2. plan !@archive must exclude deferred reference repo.
+	planOut := run(t, root, "plan", "!@archive", "--json")
+	if strings.Contains(planOut, `"reference/github/langfuse"`) {
+		t.Fatalf("plan !@archive must exclude deferred reference/github/langfuse, got:\n%s", planOut)
+	}
+
+	// 3. sync !@archive must sync active repo without fetching/fast-forwarding deferred reference repo.
+	syncOut := run(t, root, "sync", "!@archive", "--json")
+	if strings.Contains(syncOut, `"reference/github/langfuse"`) {
+		t.Fatalf("sync !@archive must skip deferred reference/github/langfuse, got:\n%s", syncOut)
+	}
+	if got := mustGit(t, filepath.Join(root, "apps", "active"), "rev-parse", "HEAD"); got != activeRemoteHead {
+		t.Fatalf("expected apps/active to fast-forward to %s, got %s", activeRemoteHead, got)
+	}
+	if got := mustGit(t, filepath.Join(root, "reference", "github", "langfuse"), "rev-parse", "HEAD"); got != refHeadBefore {
+		t.Fatalf("expected deferred reference/github/langfuse HEAD to remain %s, got %s", refHeadBefore, got)
+	}
+
+	// 4. Static filter (--tag oss) without explicit path/group or --all must also keep reference deferred.
+	activeRemoteHead2 := advance(t, activeRemote, "active-upstream-2")
+	tagSyncOut := run(t, root, "sync", "--tag", "oss", "--json")
+	if strings.Contains(tagSyncOut, `"reference/github/langfuse"`) {
+		t.Fatalf("sync --tag oss must skip deferred reference/github/langfuse, got:\n%s", tagSyncOut)
+	}
+	if got := mustGit(t, filepath.Join(root, "apps", "active"), "rev-parse", "HEAD"); got != activeRemoteHead2 {
+		t.Fatalf("expected apps/active to fast-forward to %s, got %s", activeRemoteHead2, got)
+	}
+	if got := mustGit(t, filepath.Join(root, "reference", "github", "langfuse"), "rev-parse", "HEAD"); got != refHeadBefore {
+		t.Fatalf("expected deferred reference/github/langfuse HEAD to remain %s after --tag sync, got %s", refHeadBefore, got)
+	}
+
+	// 5. Explicit group/path selector or --all must wake and sync reference/github/langfuse.
+	_ = run(t, root, "sync", "@reference", "--json")
+	if got := mustGit(t, filepath.Join(root, "reference", "github", "langfuse"), "rev-parse", "HEAD"); got != refRemoteHead {
+		t.Fatalf("expected explicit sync @reference to fast-forward reference/github/langfuse to %s, got %s", refRemoteHead, got)
+	}
+}

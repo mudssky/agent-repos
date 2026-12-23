@@ -123,7 +123,7 @@ func (m *Dashboard) promptFetchAllConfirm() {
 	var targets []workspace.Repository
 	skipped := 0
 	for _, r := range all {
-		if r.IsExplicitOnly() || r.IsScanDeferred() || r.IsLazyUncloned() || r.Missing || !workspace.CanRefresh(r) {
+		if r.IsExplicitOnly() || r.IsScanDeferred() || r.IsSyncExplicit() || r.IsLazyUncloned() || r.Missing || !workspace.CanRefresh(r) {
 			skipped++
 			continue
 		}
@@ -147,7 +147,7 @@ func (m *Dashboard) promptSyncAllConfirm() tea.Cmd {
 		return nil
 	}
 	all := m.browserSourceRepos()
-	opRepos := workspace.FilterOperationalRepos(all)
+	opRepos := workspace.FilterSyncRepos(all)
 	if len(opRepos) == 0 {
 		return nil
 	}

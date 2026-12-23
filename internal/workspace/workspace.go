@@ -38,6 +38,7 @@ type Repository struct {
 	InspectStep        string    `json:"inspectStep,omitempty"`
 	InspectDurationMs  int64     `json:"inspectDurationMs,omitempty"`
 	ScanPolicy         string    `json:"scanPolicy,omitempty"`
+	SyncPolicy         string    `json:"syncPolicy,omitempty"`
 	ScanDeferred       bool      `json:"scanDeferred,omitempty"`
 	ScanCached         bool      `json:"scanCached,omitempty"`
 	ScanCachedAt       time.Time `json:"scanCachedAt,omitzero"`
@@ -66,6 +67,8 @@ type Repository struct {
 	targetSHA          string
 	preverifiedGitDir  string
 	legacyLink         bool
+	scanDefault        bool
+	syncDefault        bool
 	inspectDuration    time.Duration
 	inspected          bool
 }
@@ -114,12 +117,31 @@ func CheckOperationalLinkHealth(repos []Repository) error {
 	return nil
 }
 
+// IsSyncExplicit reports whether r uses the explicit/on-demand sync policy
+// (skipped by unscoped sync/pull/fetch runs unless explicitly selected or --all is passed).
+func (r Repository) IsSyncExplicit() bool {
+	return r.SyncPolicy == manifest.SyncPolicyExplicit
+}
+
 // FilterOperationalRepos returns a shallow copy of repos excluding explicit-only runtime links
 // and unscoped deferred explicit-scan repositories.
 func FilterOperationalRepos(repos []Repository) []Repository {
 	out := make([]Repository, 0, len(repos))
 	for _, r := range repos {
 		if r.IsExplicitOnly() || r.IsScanDeferred() {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// FilterSyncRepos returns a shallow copy of repos excluding explicit-only runtime links,
+// deferred explicit-scan repositories, and sync: explicit repositories.
+func FilterSyncRepos(repos []Repository) []Repository {
+	out := make([]Repository, 0, len(repos))
+	for _, r := range repos {
+		if r.IsExplicitOnly() || r.IsScanDeferred() || r.IsSyncExplicit() {
 			continue
 		}
 		out = append(out, r)
@@ -572,17 +594,26 @@ func DiscoverWithConfig(ctx context.Context, root string, cfg DiscoverConfig) (*
 	if err := ctx.Err(); err != nil {
 		return w, err
 	}
+	rootManifest, _ := manifest.Load(root)
 	if err := w.visit(ctx, Repository{Path: ".", Kind: "root", Dir: root}, cfg.Init, cfg.InitOpts, cfg.SkipInspect, 0); err != nil {
 		return w, err
 	}
 	if err := w.attachLocalLinksPhase1(ctx, root, cfg.Concurrency, cfg.Timeout); err != nil {
 		return w, err
 	}
+	if err := w.applyExplicitScanPolicies(ctx, root, rootManifest); err != nil {
+		return w, err
+	}
+	if err := w.applyExplicitSyncPolicies(ctx, root, rootManifest); err != nil {
+		return w, err
+	}
 	if !cfg.SkipInspect {
 		if err := w.InspectPathsWithOptions(ctx, root, nil, InspectOptions{
-			Concurrency: cfg.Concurrency,
-			Timeout:     cfg.Timeout,
-			Observer:    cfg.Observer,
+			Concurrency:     cfg.Concurrency,
+			Timeout:         cfg.Timeout,
+			IncludeDeferred: cfg.IncludeDeferred,
+			WakePaths:       cfg.WakePaths,
+			Observer:        cfg.Observer,
 		}); err != nil {
 			return w, err
 		}

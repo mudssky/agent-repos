@@ -328,7 +328,7 @@ func syncSingleRepoCmd(r workspace.Repository) tea.Cmd {
 func syncWorkspaceSkipBlockedCmd(allRepos []workspace.Repository) tea.Cmd {
 	return func() tea.Msg {
 		ctx := context.Background()
-		opRepos := workspace.FilterOperationalRepos(allRepos)
+		opRepos := workspace.FilterSyncRepos(allRepos)
 		rep, err := workspace.SyncSkipBlockedWithOptions(ctx, opRepos, workspace.SyncSkipBlockedOptions{
 			AllRepos: allRepos,
 		})

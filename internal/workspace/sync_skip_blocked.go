@@ -82,10 +82,11 @@ func SyncSkipBlockedWithOptions(ctx context.Context, repos []Repository, opts Sy
 	report.Results = append(report.Results, skippedResults...)
 	sortAttentionItems(attention)
 	report.Attention = attention
-	excludedRuntime, excludedDeferred := countUnselectedScope(opts.AllRepos, repos)
-	report.Summary.ExcludedRuntime = excludedRuntime
-	report.Summary.ExcludedDeferred = excludedDeferred
-	report.NextSteps = buildSyncNextSteps(attention, excludedRuntime, excludedDeferred)
+	unselected := countUnselectedScope(opts.AllRepos, repos)
+	report.Summary.ExcludedRuntime = unselected.runtime
+	report.Summary.ExcludedDeferred = unselected.deferred
+	report.Summary.ExcludedSyncExplicit = unselected.syncExplicit
+	report.NextSteps = buildSyncNextSteps(attention, unselected)
 	if err := errors.Join(execErrs...); err != nil {
 		report.Success = false
 		report.Error = err.Error()
@@ -341,10 +342,11 @@ func finalizeSkipBlockedDryRun(
 	report.Results = append(report.Results, skipped...)
 	sortAttentionItems(attention)
 	report.Attention = attention
-	excludedRuntime, excludedDeferred := countUnselectedScope(opts.AllRepos, repos)
-	report.Summary.ExcludedRuntime = excludedRuntime
-	report.Summary.ExcludedDeferred = excludedDeferred
-	report.NextSteps = buildSyncNextSteps(attention, excludedRuntime, excludedDeferred)
+	unselected := countUnselectedScope(opts.AllRepos, repos)
+	report.Summary.ExcludedRuntime = unselected.runtime
+	report.Summary.ExcludedDeferred = unselected.deferred
+	report.Summary.ExcludedSyncExplicit = unselected.syncExplicit
+	report.NextSteps = buildSyncNextSteps(attention, unselected)
 	return report
 }
 
@@ -661,25 +663,35 @@ func sortAttentionItems(items []AttentionItem) {
 	})
 }
 
-func countUnselectedScope(allRepos, selectedRepos []Repository) (unselectedRuntime, unselectedDeferred int) {
+type unselectedScopeCounts struct {
+	runtime      int
+	deferred     int
+	syncExplicit int
+}
+
+func countUnselectedScope(allRepos, selectedRepos []Repository) unselectedScopeCounts {
 	selectedSet := make(map[string]bool, len(selectedRepos))
 	for _, r := range selectedRepos {
 		selectedSet[r.Path] = true
 	}
+	var counts unselectedScopeCounts
 	for _, r := range allRepos {
 		if selectedSet[r.Path] {
 			continue
 		}
-		if r.IsExplicitOnly() {
-			unselectedRuntime++
-		} else if r.IsScanDeferred() {
-			unselectedDeferred++
+		switch {
+		case r.IsExplicitOnly():
+			counts.runtime++
+		case r.IsScanDeferred():
+			counts.deferred++
+		case r.IsSyncExplicit():
+			counts.syncExplicit++
 		}
 	}
-	return unselectedRuntime, unselectedDeferred
+	return counts
 }
 
-func buildSyncNextSteps(attention []AttentionItem, unselectedRuntime, unselectedDeferred int) []string {
+func buildSyncNextSteps(attention []AttentionItem, unselected unselectedScopeCounts) []string {
 	var steps []string
 	askCount := 0
 	missingCount := 0
@@ -695,13 +707,16 @@ func buildSyncNextSteps(attention []AttentionItem, unselectedRuntime, unselected
 		steps = append(steps, fmt.Sprintf("Present options and recommended actions to the user for the %d repository(ies) needing manual decision (do not auto-stash, rebase, merge, or switch branches).", askCount))
 	}
 	if missingCount > 0 {
-		steps = append(steps, fmt.Sprintf("Leave %d uncloned repository(ies) untouched unless the user explicitly asks to run 'agent-repos init <path>'.", missingCount))
+		steps = append(steps, fmt.Sprintf("Leave %d uncloned repository(ies) untouched unless the user explicitly asks to run 'agent-repos get <path>'.", missingCount))
 	}
-	if unselectedRuntime > 0 {
-		steps = append(steps, fmt.Sprintf("%d explicit runtime link repository(ies) were excluded by default; if the user also wants to inspect/sync them, run 'agent-repos status @runtime --json', classify runtime noise (.gitignore) vs real config edits, never read credentials, and ask before syncing.", unselectedRuntime))
+	if unselected.runtime > 0 {
+		steps = append(steps, fmt.Sprintf("%d explicit runtime link repository(ies) were excluded by default; if the user also wants to inspect/sync them, run 'agent-repos status @runtime --json', classify runtime noise (.gitignore) vs real config edits, never read credentials, and ask before syncing.", unselected.runtime))
 	}
-	if unselectedDeferred > 0 {
-		steps = append(steps, fmt.Sprintf("%d deferred scan:explicit repository(ies) were skipped; pass '--all' or a specific path only if the user wants to inspect or sync them.", unselectedDeferred))
+	if unselected.deferred > 0 {
+		steps = append(steps, fmt.Sprintf("%d deferred scan:explicit repository(ies) were skipped; pass '--all' or a specific path only if the user wants to inspect or sync them.", unselected.deferred))
+	}
+	if unselected.syncExplicit > 0 {
+		steps = append(steps, fmt.Sprintf("%d sync:explicit repository(ies) were skipped; pass '--all' or a specific path/group only if the user wants to fetch or sync them.", unselected.syncExplicit))
 	}
 	return steps
 }

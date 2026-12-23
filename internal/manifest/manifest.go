@@ -64,6 +64,10 @@ type Defaults struct {
 const (
 	ScanPolicyDefault  = "default"
 	ScanPolicyExplicit = "explicit"
+	// SyncPolicyDefault includes the repository in normal unscoped sync/pull/fetch runs.
+	SyncPolicyDefault = "default"
+	// SyncPolicyExplicit skips the repository in unscoped sync/pull/fetch runs unless explicitly selected or --all is passed.
+	SyncPolicyExplicit = "explicit"
 )
 
 // Declaration declares a single direct child clone repository under repos.
@@ -73,6 +77,7 @@ type Declaration struct {
 	URL      string   `yaml:"url"`
 	Lazy     *bool    `yaml:"lazy,omitempty"`
 	Scan     string   `yaml:"scan,omitempty"`
+	Sync     string   `yaml:"sync,omitempty"`
 	Desc     string   `yaml:"desc,omitempty"`
 	Tags     []string `yaml:"tags,omitempty"`
 }
@@ -84,6 +89,16 @@ func ValidateScanPolicy(policy string) error {
 		return nil
 	default:
 		return fmt.Errorf("invalid scan policy %q (expected default or explicit)", policy)
+	}
+}
+
+// ValidateSyncPolicy checks that a repository sync policy is empty, "default", or "explicit".
+func ValidateSyncPolicy(policy string) error {
+	switch strings.TrimSpace(policy) {
+	case "", SyncPolicyDefault, SyncPolicyExplicit:
+		return nil
+	default:
+		return fmt.Errorf("invalid sync policy %q (expected default or explicit)", policy)
 	}
 }
 
@@ -380,6 +395,7 @@ type Manifest struct {
 	Remotes       map[string]string       `yaml:"remotes"`
 	Lazy          []string                `yaml:"lazy"`
 	ScanExplicit  []string                `yaml:"scanExplicit,omitempty"`
+	SyncExplicit  []string                `yaml:"syncExplicit,omitempty"`
 	Discover      []string                `yaml:"discover,omitempty"`
 	Repos         map[string]Declaration  `yaml:"repos"`
 	LinkTemplates map[string]LinkTemplate `yaml:"linkTemplates,omitempty"`
@@ -401,6 +417,9 @@ type Child struct {
 	Skip         bool
 	Lazy         bool
 	ScanExplicit bool
+	ScanDefault  bool
+	SyncExplicit bool
+	SyncDefault  bool
 	Discovered   bool
 }
 
@@ -618,6 +637,11 @@ func validateManifestPatterns(file string, m *Manifest) error {
 			return fmt.Errorf("%s: scanExplicit: %w", file, err)
 		}
 	}
+	for _, pattern := range m.SyncExplicit {
+		if err := ValidateLazyPattern(pattern); err != nil {
+			return fmt.Errorf("%s: syncExplicit: %w", file, err)
+		}
+	}
 	for _, pattern := range m.Discover {
 		if err := ValidateDiscoverPattern(pattern); err != nil {
 			return fmt.Errorf("%s: %w", file, err)
@@ -629,6 +653,9 @@ func validateManifestPatterns(file string, m *Manifest) error {
 func validateManifestReposAndHooks(file string, m Manifest) error {
 	for rel, decl := range m.Repos {
 		if err := ValidateScanPolicy(decl.Scan); err != nil {
+			return fmt.Errorf("%s: %s: %w", file, rel, err)
+		}
+		if err := ValidateSyncPolicy(decl.Sync); err != nil {
 			return fmt.Errorf("%s: %s: %w", file, rel, err)
 		}
 		for _, tag := range decl.Tags {
@@ -946,8 +973,11 @@ func (m Manifest) ChildrenContext(ctx context.Context, dir string) ([]Child, err
 	for rel, sub := range subs {
 		if m.IsScanExplicitPath(rel) {
 			sub.ScanExplicit = true
-			subs[rel] = sub
 		}
+		if m.IsSyncExplicitPath(rel) {
+			sub.SyncExplicit = true
+		}
+		subs[rel] = sub
 	}
 	for rel, decl := range m.Repos {
 		if _, ok := subs[rel]; ok {
@@ -971,6 +1001,9 @@ func (m Manifest) ChildrenContext(ctx context.Context, dir string) ([]Child, err
 		for _, c := range discovered {
 			if m.IsScanExplicitPath(c.Path) {
 				c.ScanExplicit = true
+			}
+			if m.IsSyncExplicitPath(c.Path) {
+				c.SyncExplicit = true
 			}
 			subs[c.Path] = c
 		}
@@ -1014,11 +1047,22 @@ func (m Manifest) resolveDeclaredChild(rel string, decl Declaration) (Child, err
 		isLazy = *decl.Lazy
 	}
 	scanExplicit := m.IsScanExplicitPath(rel)
+	scanDefault := false
 	switch strings.TrimSpace(decl.Scan) {
 	case ScanPolicyExplicit:
 		scanExplicit = true
 	case ScanPolicyDefault:
 		scanExplicit = false
+		scanDefault = true
+	}
+	syncExplicit := m.IsSyncExplicitPath(rel)
+	syncDefault := false
+	switch strings.TrimSpace(decl.Sync) {
+	case SyncPolicyExplicit:
+		syncExplicit = true
+	case SyncPolicyDefault:
+		syncExplicit = false
+		syncDefault = true
 	}
 	return Child{
 		Path:         rel,
@@ -1029,12 +1073,20 @@ func (m Manifest) resolveDeclaredChild(rel string, decl Declaration) (Child, err
 		Tags:         MergeTags(decl.Tags),
 		Lazy:         isLazy,
 		ScanExplicit: scanExplicit,
+		ScanDefault:  scanDefault,
+		SyncExplicit: syncExplicit,
+		SyncDefault:  syncDefault,
 	}, nil
 }
 
 // IsScanExplicitPath reports whether rel matches any declared scanExplicit pattern.
 func (m Manifest) IsScanExplicitPath(rel string) bool {
 	return MatchesPathPatterns(m.ScanExplicit, rel)
+}
+
+// IsSyncExplicitPath reports whether rel matches any declared syncExplicit pattern.
+func (m Manifest) IsSyncExplicitPath(rel string) bool {
+	return MatchesPathPatterns(m.SyncExplicit, rel)
 }
 
 // MatchesPathPatterns reports whether rel (or any of its ancestor prefixes) matches any

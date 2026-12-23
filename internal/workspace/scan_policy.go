@@ -116,9 +116,34 @@ func (w *Workspace) applyExplicitScanPolicies(ctx context.Context, root string, 
 		if r.Path == "." || r.ScanPolicy != "" {
 			continue
 		}
-		if manifest.MatchesPathPatterns(rootManifest.ScanExplicit, r.Path) ||
-			manifest.MatchesPathPatterns(localPatterns, r.Path) {
+		if manifest.MatchesPathPatterns(localPatterns, r.Path) ||
+			(!r.scanDefault && manifest.MatchesPathPatterns(rootManifest.ScanExplicit, r.Path)) {
 			r.ScanPolicy = manifest.ScanPolicyExplicit
+		}
+	}
+	return nil
+}
+
+// applyExplicitSyncPolicies marks repositories matching root manifest syncExplicit or
+// local agent-repos.local.yaml sync.explicit patterns with SyncPolicy="explicit".
+// Per-repository manifest `sync: default` opts out of shared syncExplicit patterns,
+// while machine-local sync.explicit overrides can still opt any repository out of default sync.
+func (w *Workspace) applyExplicitSyncPolicies(ctx context.Context, root string, rootManifest manifest.Manifest) error {
+	localPatterns, err := config.LoadLocalSyncExplicitContext(ctx, root)
+	if err != nil {
+		return err
+	}
+	if len(rootManifest.SyncExplicit) == 0 && len(localPatterns) == 0 {
+		return nil
+	}
+	for i := range w.Repos {
+		r := &w.Repos[i]
+		if r.Path == "." || r.SyncPolicy != "" {
+			continue
+		}
+		if manifest.MatchesPathPatterns(localPatterns, r.Path) ||
+			(!r.syncDefault && manifest.MatchesPathPatterns(rootManifest.SyncExplicit, r.Path)) {
+			r.SyncPolicy = manifest.SyncPolicyExplicit
 		}
 	}
 	return nil

@@ -525,15 +525,16 @@ func parseConfigSection(file, key string, value *yaml.Node, requireUntracked boo
 	seenSpecial := map[string]bool{}
 	for j := 0; j < len(value.Content); j += 2 {
 		subKey, v := value.Content[j].Value, value.Content[j+1]
-		if key == "scan" && subKey == "explicit" {
+		if (key == "scan" || key == "sync") && subKey == "explicit" {
+			fullKey := key + ".explicit"
 			if !requireUntracked {
-				return fmt.Errorf("%s: scan.explicit is only supported in workspace %s", file, LocalName)
+				return fmt.Errorf("%s: %s is only supported in workspace %s", file, fullKey, LocalName)
 			}
 			if seenSpecial[subKey] {
-				return fmt.Errorf("%s: duplicate preference \"scan.explicit\"", file)
+				return fmt.Errorf("%s: duplicate preference %q", file, fullKey)
 			}
 			seenSpecial[subKey] = true
-			if _, err := parseScanExplicitNode(file, v); err != nil {
+			if _, err := parseExplicitPathListNode(file, fullKey, v); err != nil {
 				return err
 			}
 			continue
@@ -554,30 +555,28 @@ func parseConfigSection(file, key string, value *yaml.Node, requireUntracked boo
 	return nil
 }
 
-func parseScanExplicitNode(file string, node *yaml.Node) ([]string, error) {
+func parseExplicitPathListNode(file, fieldName string, node *yaml.Node) ([]string, error) {
 	if node.Kind == yaml.ScalarNode && node.Tag == yamlTagNull {
 		return nil, nil
 	}
 	if node.Kind != yaml.SequenceNode {
-		return nil, fmt.Errorf("%s: scan.explicit must be a string list", file)
+		return nil, fmt.Errorf("%s: %s must be a string list", file, fieldName)
 	}
 	patterns := make([]string, 0, len(node.Content))
 	for _, item := range node.Content {
 		if item.Kind != yaml.ScalarNode || item.Tag != yamlTagStr {
-			return nil, fmt.Errorf("%s: scan.explicit entries must be strings", file)
+			return nil, fmt.Errorf("%s: %s entries must be strings", file, fieldName)
 		}
 		p := strings.TrimSpace(item.Value)
 		if err := manifest.ValidateLazyPattern(p); err != nil {
-			return nil, fmt.Errorf("%s: scan.explicit: %w", file, err)
+			return nil, fmt.Errorf("%s: %s: %w", file, fieldName, err)
 		}
 		patterns = append(patterns, p)
 	}
 	return patterns, nil
 }
 
-// LoadLocalScanExplicitContext reads machine-local scan.explicit path patterns from
-// untracked agent-repos.local.yaml. Returns nil when absent.
-func LoadLocalScanExplicitContext(ctx context.Context, root string) ([]string, error) {
+func loadLocalExplicitPatternsContext(ctx context.Context, root, section string) ([]string, error) {
 	file := filepath.Join(root, LocalName)
 	if !gitx.Exists(file) {
 		return nil, nil
@@ -586,15 +585,27 @@ func LoadLocalScanExplicitContext(ctx context.Context, root string) ([]string, e
 	if err != nil {
 		return nil, err
 	}
-	scanNode := manifest.FindMappingNode(doc.Content[0], "scan")
-	if scanNode == nil {
+	sectionNode := manifest.FindMappingNode(doc.Content[0], section)
+	if sectionNode == nil {
 		return nil, nil
 	}
-	explicitNode := manifest.FindMappingNode(scanNode, "explicit")
+	explicitNode := manifest.FindMappingNode(sectionNode, "explicit")
 	if explicitNode == nil {
 		return nil, nil
 	}
-	return parseScanExplicitNode(file, explicitNode)
+	return parseExplicitPathListNode(file, section+".explicit", explicitNode)
+}
+
+// LoadLocalScanExplicitContext reads machine-local scan.explicit path patterns from
+// untracked agent-repos.local.yaml. Returns nil when absent.
+func LoadLocalScanExplicitContext(ctx context.Context, root string) ([]string, error) {
+	return loadLocalExplicitPatternsContext(ctx, root, "scan")
+}
+
+// LoadLocalSyncExplicitContext reads machine-local sync.explicit path patterns from
+// untracked agent-repos.local.yaml. Returns nil when absent.
+func LoadLocalSyncExplicitContext(ctx context.Context, root string) ([]string, error) {
+	return loadLocalExplicitPatternsContext(ctx, root, "sync")
 }
 
 func parseConfigTopLevelKey(file, key string, value *yaml.Node, values map[string]string) error {

@@ -31,11 +31,12 @@ var subcommandDefs = []subcommandDef{
 	{tuiAction, "Open the Neovim-style interactive two-pane control tower TUI"},
 	{menuAction, "Open the interactive quick-action menu for sync, commit, push, and conflicts"},
 	{treeAction, "Show nested repository paths and branches"},
-	{initAction, "Clone missing repositories and initialize submodules from trusted manifests"},
+	{initAction, "Initialize a workspace manifest or clone missing repositories from trusted manifests"},
+	{getAction, "Clone missing manifest-declared repositories and initialize submodules"},
 	{relocateAction, "Preview or move external checkouts into declared manifest paths"},
 	{adoptAction, "Scan unmanaged local Git repositories and add them to agent-repos.yaml and .gitignore"},
 	{addAction, "Clone or adopt a single repository and record it in agent-repos.yaml and .gitignore"},
-	{cloneAction, "Clone a multi-platform repository into reference/<platform>/<owner>/<repo> or forks/<repo>"},
+	{cloneAction, "Clone a remote URL into reference/ or forks/, or clone manifest-declared paths/@groups"},
 	{mvAction, "Move or archive a manifest-declared repository and update agent-repos.yaml and .gitignore"},
 	{catalogAction, "Generate a Markdown or JSON workspace repository catalog from manifests"},
 	{pullAction, "Fetch and fast-forward clean tracking branches (pull only, never pushes)"},
@@ -113,7 +114,7 @@ func (s *cliState) bindPrimarySubcommandFlags(sub *cobra.Command, name string) {
 		sub.Flags().BoolVar(&s.runDryRun, "dry-run", false, "preview hook installation, export, or step execution without writing/running")
 		sub.Flags().BoolVar(&s.hooksWrite, "write", false, "write exported standalone lefthook.yml into the repository root")
 		sub.Flags().DurationVar(&s.execTimeout, "timeout", ops.DefaultExecTimeout, "per-step hook timeout (0 disables timeout)")
-	case adoptAction, addAction, cloneAction, catalogAction, relocateAction, mvAction, initAction:
+	case adoptAction, addAction, cloneAction, catalogAction, relocateAction, mvAction, initAction, getAction:
 		s.bindWorkspaceManageSubcommand(sub, name)
 	case tuiAction, menuAction, doctorAction, rootAction:
 		sub.Use = name
@@ -197,21 +198,29 @@ func (s *cliState) bindWorkspaceManageSubcommand(sub *cobra.Command, name string
 		sub.ValidArgsFunction = completeMoveArgs
 		sub.Flags().BoolVar(&s.runDryRun, "dry-run", false, "preview directory, manifest, and .gitignore changes without modifying files")
 		sub.Flags().BoolVar(&s.mvDrop, "drop", false, "remove the local checkout after verifying it is clean and pushed")
-	case initAction:
-		sub.Use = "init [path|@group ...]"
-		sub.Args = cobra.ArbitraryArgs
-		sub.ValidArgsFunction = completeSelectors
-		sub.Flags().BoolVar(&s.includeLazy, "include-lazy", false, "also clone lazy/archive repositories when no selector is given")
-		sub.Flags().StringVar(&s.initTemplate, "template", "", "scaffold template for a new agent-repos.yaml: minimal, workspace, hybrid-submodules, monorepo-hub")
-		sub.Flags().BoolVar(&s.initGitInit, "git-init", false, "initialize a Git repository if the workspace root is not yet one")
-		sub.Flags().BoolVar(&s.initScan, "scan", false, "scan and adopt unmanaged local Git repositories into agent-repos.yaml (same as adopt)")
-		sub.Flags().BoolVar(&s.runDryRun, "dry-run", false, "preview scan/adopt changes without writing (used with --scan)")
+	case initAction, getAction:
+		s.bindInitOrGetSubcommand(sub, name)
 	}
+}
+
+func (s *cliState) bindInitOrGetSubcommand(sub *cobra.Command, name string) {
+	sub.Use = name + " [path|@group ...]"
+	sub.Args = cobra.ArbitraryArgs
+	sub.ValidArgsFunction = completeSelectors
+	sub.Flags().BoolVar(&s.includeLazy, "include-lazy", false, "also clone lazy/archive repositories when no selector is given")
+	if name == getAction {
+		sub.Example = "  agent-repos get apps/api\n  agent-repos get @tools\n  agent-repos get\n  agent-repos get --include-lazy"
+		return
+	}
+	sub.Flags().StringVar(&s.initTemplate, "template", "", "scaffold template for a new agent-repos.yaml: minimal, workspace, hybrid-submodules, monorepo-hub")
+	sub.Flags().BoolVar(&s.initGitInit, "git-init", false, "initialize a Git repository if the workspace root is not yet one")
+	sub.Flags().BoolVar(&s.initScan, "scan", false, "scan and adopt unmanaged local Git repositories into agent-repos.yaml (same as adopt)")
+	sub.Flags().BoolVar(&s.runDryRun, "dry-run", false, "preview scan/adopt changes without writing (used with --scan)")
 }
 
 func commandSupportsFilterFlags(name string) bool {
 	switch name {
-	case configAction, initAction, adoptAction, addAction, cloneAction, mvAction, relocateAction,
+	case configAction, initAction, getAction, adoptAction, addAction, cloneAction, mvAction, relocateAction,
 		tuiAction, menuAction, doctorAction, rootAction, skillAction, logsAction, linksAction:
 		return false
 	default:
@@ -246,6 +255,7 @@ func (s *cliState) bindFilterFlags(sub *cobra.Command, name string) {
 }
 
 func (s *cliState) bindSyncFlags(sub *cobra.Command, name string) {
+	sub.Flags().BoolVar(&s.showAll, "all", false, "include lazy, deferred scan:explicit, and sync:explicit repositories")
 	sub.Flags().BoolVar(&s.initMissing, "init", false, "initialize missing checkouts before syncing")
 	sub.Flags().BoolVar(&s.includeLazy, "include-lazy", false, "also clone lazy/archive repositories when used with --init")
 	sub.Flags().BoolVar(&s.locked, "locked", false, "restore submodules to indexed commits, without pulling branches")

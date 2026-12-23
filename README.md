@@ -110,7 +110,8 @@ agent-repos status          # table overview (alias: st; supports --all, --missi
 agent-repos list            # print matching repository paths (alias: ls; supports --abs, --sort recent, --limit)
 agent-repos doctor          # run read-only diagnostics on Git, manifests, ignore rules & config
 agent-repos tree -v         # show upstreams and skipped paths
-agent-repos init            # populate non-lazy checkouts (supports --template, --git-init, --scan, --include-lazy)
+agent-repos init            # scaffold workspace manifest or populate non-lazy checkouts (--template, --git-init, --scan)
+agent-repos get [path]      # clone missing manifest-declared repositories on demand (supports @group, --include-lazy)
 agent-repos adopt --dry-run # scan unmanaged local Git repos into agent-repos.yaml and .gitignore
 agent-repos add <url> [dir] # clone or adopt a single repository (supports --remote, --branch, --desc, --tag, --lazy)
 agent-repos clone <url>     # quick-clone to reference/<platform>/<owner>/<repo> (--ref) or forks/<repo> (--fork)
@@ -398,6 +399,9 @@ lazy:
 scanExplicit:
   - archive/**
   - reference/**
+syncExplicit:
+  - archive/**
+  - reference/**
 repos:
   apps/api: {repo: backend}
   apps/web: {}
@@ -407,7 +411,7 @@ groups:
   archive: [archive/*]
 ```
 
-Entries matching `lazy` path patterns (or `lazy: true` per repo) are skipped by default during `init`/`sync` and folded in `status` without triggering `missing` warnings; pass `init <path>` or `init --include-lazy` to clone on demand, and `status --all` to inspect them. Entries matching `scanExplicit` (or per-repo `scanExplicit: true`) defer routine `git status` checks in large workspaces until explicitly selected (`status <path>`, `status --all`, `tui --all`) or automatically woken when their `.git` state stamp changes. Uncloned non-lazy repositories are folded into a single summary footer by default (`ui.showMissing: summary`; pass `--missing` or `--all` to expand). Cross-directory local repositories outside the workspace root can be attached via untracked `agent-repos.local.yaml` under `links:` (`kind: "linked"`), without touching shared `agent-repos.yaml` or `.gitignore`.
+Entries matching `lazy` path patterns (or `lazy: true` per repo) are skipped by default during `init`/`get`/`sync` and folded in `status` without triggering `missing` warnings; pass `get <path>` (or `clone <path>`, `get --include-lazy`) to clone on demand, and `status --all` to inspect them. Entries matching `scanExplicit` (or per-repo `scan: explicit`) defer routine `git status` checks in large workspaces until explicitly selected (`status <path>`, `status --all`, `tui --all`) or automatically woken when their `.git` state stamp changes. Entries matching `syncExplicit` (or per-repo `sync: explicit`, or machine-local `sync.explicit` in `agent-repos.local.yaml`) skip unscoped network `sync`/`pull`/`fetch` runs even when local edits exist — only syncing when explicitly targeted (`sync <path|@group>`) or when `--all` is passed (use per-repo `sync: default` to opt a specific repo back in). Uncloned non-lazy repositories are folded into a single summary footer by default (`ui.showMissing: summary`; pass `--missing` or `--all` to expand). Cross-directory local repositories outside the workspace root can be attached via untracked `agent-repos.local.yaml` under `links:` (`kind: "linked"`), without touching shared `agent-repos.yaml` or `.gitignore`.
 
 The key is the checkout path. For example, `apps/api` maps to
 `https://github.com/example/backend.git`. A checkout without an explicit

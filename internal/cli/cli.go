@@ -48,6 +48,7 @@ const (
 	adoptAction     = "adopt"
 	addAction       = "add"
 	cloneAction     = "clone"
+	getAction       = "get"
 	workspaceAction = "workspace"
 	promptAction    = "prompt"
 )
@@ -323,7 +324,7 @@ func (s *cliState) runDiscoveredAction(cmd *cobra.Command, l i18n.Language, root
 	}
 	effProgressMode := resolveEffectiveProgressMode(s.progressModeFlag, cmd.Flags().Changed("progress"), s.noProgress, resolvedSettings)
 	progressEnabled := !plainMode && !s.asJSON && !s.debugLog && effProgressMode != ui.ProgressModeOff
-	doInit := (action == initAction || s.initMissing) && !s.runDryRun
+	doInit := (action == initAction || action == getAction || action == cloneAction || s.initMissing) && !s.runDryRun
 
 	w, readOnlyCacheTTL, err := s.discoverWorkspaceForAction(ctx, cmd, l, root, action, parsed.selectors, doInit, localLimit, scanSettings, wakePaths, progressEnabled, effProgressMode)
 	if err != nil {
@@ -380,6 +381,8 @@ func (s *cliState) discoverWorkspaceForAction(
 	defer initProg.Finish()
 
 	s.rf.IncludeExplicit = action == s.rootCmd.Name() || action == viewList || action == statusAction || action == treeAction
+	s.rf.ExcludeSyncExplicit = (action == syncAction || action == pullAction) &&
+		!s.showAll && !workspace.HasExplicitTargetSelector(selectors, s.rf.Exact)
 	var readOnlyCacheTTL time.Duration
 	if !s.fetch && (action == s.rootCmd.Name() || action == statusAction || action == treeAction) {
 		readOnlyCacheTTL = scanSettings.cacheTTL
