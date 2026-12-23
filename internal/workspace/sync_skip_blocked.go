@@ -68,9 +68,9 @@ func SyncSkipBlockedWithOptions(ctx context.Context, repos []Repository, opts Sy
 		Results: []RepoResult{},
 	}
 
-	candidates, attention, skippedResults, missingErrs := partitionSkipBlockedRepos(repos, opts.BehindOnly, opts.FailOnMissing, opts.Push, report.Summary)
+	candidates, attention, skippedResults, missingErrs := partitionSkipBlockedRepos(repos, opts.BehindOnly, opts.FailOnMissing, report.Summary)
 	if opts.DryRun {
-		return finalizeSkipBlockedDryRun(repos, candidates, attention, skippedResults, opts, report), nil
+		return finalizeSkipBlockedDryRun(ctx, repos, candidates, attention, skippedResults, opts, report), nil
 	}
 
 	plans, fetchErrs := preflightSkipBlockedTargets(ctx, repos, candidates, opts.NetLimit, opts.Observer)
@@ -127,7 +127,7 @@ func collectSkipBlockedQueues(
 		case plans[k].ffTarget != "":
 			r.targetSHA = plans[k].ffTarget
 			ffQueue = append(ffQueue, r)
-		case opts.Push && !opts.BehindOnly && plans[k].pushEligible && r.CanPush():
+		case opts.Push && !opts.BehindOnly && plans[k].pushEligible && r.canPushBranch():
 			pushQueue = append(pushQueue, r)
 		default:
 			report.Summary.UpToDate++
@@ -156,7 +156,24 @@ func executeSkipBlockedFastForwards(
 	for _, r := range queue {
 		started := time.Now()
 		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventItemStart, Phase: PhaseFastForward, Total: len(queue), RepoPath: r.Path, Operation: opFastForward})
-		if stepErr := applySingleFastForward(ctx, r, r.targetSHA); stepErr != nil {
+		if stepErr := applySingleFastForward(ctx, r, r.targetSHA, true); stepErr != nil {
+			if isWorktreeOverwriteError(stepErr) {
+				item, _ := classifyPreflightError(r, stepErr)
+				if item.Category != AttentionLocalChanges {
+					item = buildBlockedAttention(r, reasonLocalChanges)
+				}
+				EmitBatchEvent(obs, BatchEvent{
+					Kind: BatchEventItemDone, Phase: PhaseFastForward, Total: len(queue),
+					RepoPath: r.Path, Operation: opFastForward, Status: resultStatusBlocked, Detail: item.Reason,
+					Duration: time.Since(started),
+				})
+				report.Summary.Blocked++
+				attention = append(attention, item)
+				report.Results = append(report.Results, RepoResult{
+					Path: r.Path, Operation: opFastForward, Status: resultStatusBlocked, BeforeHead: r.Head, Error: item.Reason,
+				})
+				continue
+			}
 			EmitBatchEvent(obs, BatchEvent{
 				Kind: BatchEventItemDone, Phase: PhaseFastForward, Total: len(queue),
 				RepoPath: r.Path, Operation: opFastForward, Status: resultStatusFailed, Detail: stepErr.Error(),
@@ -225,7 +242,7 @@ func executeSkipBlockedPushes(
 
 func partitionSkipBlockedRepos(
 	repos []Repository,
-	behindOnly, failOnMissing, push bool,
+	behindOnly, failOnMissing bool,
 	summary *SyncSummary,
 ) (candidates []preflightCandidate, attention []AttentionItem, skipped []RepoResult, missingErrs []error) {
 	for i, r := range repos {
@@ -236,11 +253,7 @@ func partitionSkipBlockedRepos(
 			})
 			continue
 		}
-		if push && !behindOnly && canDirtyRepoPush(r) {
-			candidates = append(candidates, preflightCandidate{index: i, dirtyPushOnly: true})
-			continue
-		}
-		if why := r.Blocker(); why != "" {
+		if why := r.syncHardBlocker(); why != "" {
 			if behindOnly && r.Behind == 0 && !r.Missing && r.Conflicts == 0 {
 				summary.Skipped++
 				skipped = append(skipped, RepoResult{
@@ -278,12 +291,13 @@ func partitionSkipBlockedRepos(
 			})
 			continue
 		}
-		candidates = append(candidates, preflightCandidate{index: i})
+		candidates = append(candidates, preflightCandidate{index: i, allowDirtyFF: true})
 	}
 	return candidates, attention, skipped, missingErrs
 }
 
 func finalizeSkipBlockedDryRun(
+	ctx context.Context,
 	repos []Repository,
 	candidates []preflightCandidate,
 	attention []AttentionItem,
@@ -293,12 +307,24 @@ func finalizeSkipBlockedDryRun(
 ) ExecutionReport {
 	for _, c := range slices.Backward(candidates) {
 		r := repos[c.index]
-		if c.dirtyPushOnly || (opts.Push && !opts.BehindOnly && r.Ahead > 0 && r.CanPush()) {
+		if opts.Push && !opts.BehindOnly && r.Ahead > 0 && r.CanPush() {
 			report.Summary.PlannedPush++
 			report.Results = append(report.Results, RepoResult{
 				Path: r.Path, Operation: opPush, Status: resultStatusPlanned, BeforeHead: r.Head,
 			})
 			continue
+		}
+		if r.Behind > 0 && r.hasLocalChanges() {
+			if overlaps, err := checkDirtyFastForwardOverlap(ctx, r, "refs/remotes/origin/"+r.Branch); err == nil && len(overlaps) > 0 {
+				overlapErr := &localChangesOverlapError{Files: overlaps, Behind: r.Behind}
+				item, _ := classifyPreflightError(r, overlapErr)
+				attention = append(attention, item)
+				report.Summary.Blocked++
+				report.Results = append(report.Results, RepoResult{
+					Path: r.Path, Operation: opFastForward, Status: resultStatusBlocked, BeforeHead: r.Head, Error: item.Reason,
+				})
+				continue
+			}
 		}
 		if opts.BehindOnly && r.Behind <= 0 {
 			report.Summary.UpToDate++
@@ -331,7 +357,7 @@ func preflightSkipBlockedTargets(ctx context.Context, repos []Repository, candid
 		r := repos[c.index]
 		started := time.Now()
 		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventItemStart, Phase: PhaseFetch, Total: len(candidates), RepoPath: r.Path, Operation: PhaseFetch})
-		planRes, err := r.planSyncContext(workerCtx, c.dirtyPushOnly)
+		planRes, err := r.planSyncContext(workerCtx, c.allowDirtyFF)
 		ev := BatchEvent{
 			Kind:      BatchEventItemDone,
 			Phase:     PhaseFetch,
@@ -371,12 +397,16 @@ func applySinglePush(ctx context.Context, r Repository) error {
 	return err
 }
 
-func applySingleFastForward(ctx context.Context, r Repository, target string) error {
+func applySingleFastForward(ctx context.Context, r Repository, target string, allowDirtyFF bool) error {
 	now := Repository{Dir: r.Dir, Path: r.Path, Kind: r.Kind, URL: r.URL, Target: r.Target}
 	if err := now.InspectContext(ctx); err != nil {
 		return err
 	}
-	if now.Head != r.Head || now.Branch != r.Branch || now.Blocker() != "" {
+	blocker := now.Blocker()
+	if allowDirtyFF {
+		blocker = now.syncHardBlocker()
+	}
+	if now.Head != r.Head || now.Branch != r.Branch || blocker != "" {
 		return fmt.Errorf("%s changed during sync; inspect status", r.Path)
 	}
 	if r.DetachedModule() {
@@ -415,8 +445,29 @@ func checkoutDetachedSubmodule(ctx context.Context, r Repository, target string)
 }
 
 func classifyPreflightError(r Repository, err error) (AttentionItem, bool) {
+	var overlapErr *localChangesOverlapError
+	if errors.As(err, &overlapErr) {
+		updated := r
+		if overlapErr.Behind > 0 {
+			updated.Behind = overlapErr.Behind
+		}
+		item := buildBlockedAttention(updated, overlapErr.Error())
+		item.OverlapFiles = append([]string(nil), overlapErr.Files...)
+		return item, false
+	}
+	var divErr *divergedHistoryError
+	if errors.As(err, &divErr) {
+		updated := r
+		if divErr.Ahead > 0 {
+			updated.Ahead = divErr.Ahead
+		}
+		if divErr.Behind > 0 {
+			updated.Behind = divErr.Behind
+		}
+		return buildDivergedAttention(updated, divErr.Error()), false
+	}
 	msg := err.Error()
-	if msg == "local changes" {
+	if msg == reasonLocalChanges {
 		return buildBlockedAttention(r, msg), false
 	}
 	if strings.Contains(msg, "diverged") || strings.Contains(msg, "cannot fast-forward") || strings.Contains(msg, "not a fast-forward") {
@@ -524,7 +575,7 @@ func buildBlockedAttention(r Repository, reason string) AttentionItem {
 			item.Recommended = fmt.Sprintf("Review local changes in %s first; commit before deciding between rebase or merge (↑%d ↓%d)", r.Path, r.Ahead, r.Behind)
 		}
 		return item
-	case r.Ahead > 0 && r.Behind > 0 || reason == "diverged history":
+	case r.Ahead > 0 && r.Behind > 0 || reason == reasonDivergedHistory:
 		return buildDivergedAttention(r, reason)
 	default:
 		return AttentionItem{

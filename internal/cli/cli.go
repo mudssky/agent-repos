@@ -447,7 +447,7 @@ func (s *cliState) maybeLoadCommitAgent(ctx context.Context, root, action string
 	return nil
 }
 
-func (s *cliState) renderPostWriteReport(l i18n.Language, out io.Writer, execReport *workspace.ExecutionReport, repos []workspace.Repository, pol syncPolicyFlags) (bool, error) {
+func (s *cliState) renderPostWriteReport(l i18n.Language, out io.Writer, action string, execReport *workspace.ExecutionReport, repos []workspace.Repository, pol syncPolicyFlags) (bool, error) {
 	if execReport == nil {
 		return false, nil
 	}
@@ -458,7 +458,7 @@ func (s *cliState) renderPostWriteReport(l i18n.Language, out io.Writer, execRep
 	if err := workspace.RenderExecutionReportWithOptions(l, out, *execReport, false, pol.listOpts); err != nil {
 		return true, err
 	}
-	return pol.isPullOrSync && pol.bestEffortSync, nil
+	return (pol.isPullOrSync || action == pushAction) && pol.bestEffortSync, nil
 }
 
 func (s *cliState) dispatchSpecialReadAction(
@@ -569,7 +569,7 @@ func (s *cliState) executePostDiscoverAction(
 		repos = workspace.WithFiles(repos)
 		w.Repos = workspace.WithFiles(w.Repos)
 	}
-	done, err := s.renderPostWriteReport(l, out, execReport, repos, pol)
+	done, err := s.renderPostWriteReport(l, out, action, execReport, repos, pol)
 	if err != nil || done {
 		return postDiscoverOutcome{done: true}, err
 	}
@@ -683,6 +683,26 @@ func runWriteDryRunCLI(ctx context.Context, l i18n.Language, out io.Writer, req 
 			FailOnMissing: req.failOnMissing,
 			Push:          req.syncPushEnabled,
 			AllRepos:      req.w.Repos,
+		})
+		if err != nil {
+			return err
+		}
+		if req.showFiles {
+			rep.Repositories = workspace.WithFiles(req.repos)
+		} else {
+			rep.Repositories = req.repos
+		}
+		return workspace.RenderExecutionReportWithOptions(l, out, rep, req.asJSON, req.listOpts)
+	}
+	if req.action == pushAction && req.bestEffortSync {
+		if err := workspace.CheckOperationalLinkHealth(req.repos); err != nil {
+			return err
+		}
+		rep, err := workspace.PushReposWithOptions(ctx, req.repos, workspace.PushOptions{
+			NetLimit:  req.netLimit,
+			SyncFirst: req.delivery.SyncFirst,
+			DryRun:    true,
+			AllRepos:  req.w.Repos,
 		})
 		if err != nil {
 			return err
@@ -834,6 +854,15 @@ func runWriteActionCLI(
 	case req.action == syncAction || req.action == pullAction:
 		rep, syncErr := runPullOrSyncAction(ctx, req.action, req.repos, req.w.Repos, req.netLimit, req.bestEffortSync, req.behindOnly, req.failOnMissing, req.syncPushEnabled, batchProg.Observer())
 		execReport, err = &rep, syncErr
+	case req.action == pushAction:
+		rep, pushErr := workspace.PushReposWithOptions(ctx, req.repos, workspace.PushOptions{
+			NetLimit:  req.netLimit,
+			SyncFirst: req.delivery.SyncFirst,
+			Strict:    !req.bestEffortSync,
+			AllRepos:  req.w.Repos,
+			Observer:  batchProg.Observer(),
+		})
+		execReport, err = &rep, pushErr
 	default:
 		d := req.delivery
 		d.PushOnly = req.action == pushAction

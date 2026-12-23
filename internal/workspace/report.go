@@ -49,17 +49,18 @@ type StateDrift struct {
 // AttentionItem describes a repository that could not be synced automatically under
 // --skip-blocked, paired with actionable options and a recommended resolution for humans and agents.
 type AttentionItem struct {
-	Path        string   `json:"path"`
-	Category    string   `json:"category"` // conflicts, diverged, local_changes, branch_or_upstream, missing, fetch_failed, ff_failed
-	Reason      string   `json:"reason"`
-	Ahead       int      `json:"ahead,omitempty"`
-	Behind      int      `json:"behind,omitempty"`
-	Changes     int      `json:"changes,omitempty"`
-	Staged      bool     `json:"staged,omitempty"`
-	Conflicts   int      `json:"conflicts,omitempty"`
-	Action      string   `json:"action"` // ask_user, ignore_unless_requested, retry_or_report
-	Options     []string `json:"options,omitempty"`
-	Recommended string   `json:"recommended,omitempty"`
+	Path         string   `json:"path"`
+	Category     string   `json:"category"` // conflicts, diverged, local_changes, branch_or_upstream, missing, fetch_failed, ff_failed
+	Reason       string   `json:"reason"`
+	Ahead        int      `json:"ahead,omitempty"`
+	Behind       int      `json:"behind,omitempty"`
+	Changes      int      `json:"changes,omitempty"`
+	Staged       bool     `json:"staged,omitempty"`
+	Conflicts    int      `json:"conflicts,omitempty"`
+	OverlapFiles []string `json:"overlapFiles,omitempty"`
+	Action       string   `json:"action"` // ask_user, ignore_unless_requested, retry_or_report
+	Options      []string `json:"options,omitempty"`
+	Recommended  string   `json:"recommended,omitempty"`
 }
 
 // SyncSummary summarizes counts for pull or sync execution or preview.
@@ -323,12 +324,14 @@ func formatAttentionSummary(l i18n.Language, item AttentionItem) string {
 		switch {
 		case strings.HasPrefix(item.Reason, "finish "):
 			base = l.Reason(item.Reason)
+		case len(item.OverlapFiles) > 0:
+			base = l.Tf("report.attention.local_changes_overlap", formatOverlapSample(item.OverlapFiles))
 		case item.Changes > 0:
 			base = l.Tf("report.attention.local_changes", item.Changes)
 		case item.Staged:
 			base = l.T("report.attention.staged_only")
 		default:
-			base = l.Reason("local changes")
+			base = l.Reason(reasonLocalChanges)
 		}
 		if item.Ahead > 0 || item.Behind > 0 {
 			return fmt.Sprintf("%s (↑%d ↓%d)", base, item.Ahead, item.Behind)
@@ -381,7 +384,12 @@ func renderSyncSummaryLine(l i18n.Language, out io.Writer, report ExecutionRepor
 			s.Updated, s.UpToDate, s.Blocked, s.Missing, s.Failed, s.Skipped)
 		return
 	}
-	if isBidir || s.Pushed > 0 {
+	if report.Action == PhasePush {
+		fmt.Fprintf(out, l.T("report.push_summary"),
+			s.Pushed, s.UpToDate, s.Blocked, s.Failed, s.Skipped)
+		return
+	}
+	if isBidir || report.Action == "push --sync-first" || s.Pushed > 0 {
 		fmt.Fprintf(out, l.T("report.sync_bidir_summary"),
 			s.Updated, s.Pushed, s.UpToDate, s.Blocked, s.Missing, s.Failed, s.Skipped)
 		return

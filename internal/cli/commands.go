@@ -305,6 +305,9 @@ func (s *cliState) bindSharedSubcommandFlags(sub *cobra.Command, name string) {
 		sub.Flags().BoolVar(&s.d.SyncFirst, "sync-first", false, "fast-forward other clean behind checkouts first")
 	case pushAction:
 		sub.Flags().BoolVar(&s.d.SyncFirst, "sync-first", false, "fast-forward other clean behind checkouts first")
+		sub.Flags().BoolVar(&s.strictSync, "strict", false, "fail fast without mutating any repository if any target repository is blocked")
+		sub.Flags().BoolVar(&s.skipBlocked, "skip-blocked", false, "push all eligible ahead repos and report blocked repos with options and recommendations (default)")
+		sub.MarkFlagsMutuallyExclusive("strict", "skip-blocked")
 	case syncAction, pullAction:
 		s.bindSyncFlags(sub, name)
 	}

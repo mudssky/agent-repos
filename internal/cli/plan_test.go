@@ -235,12 +235,12 @@ func TestWriteCommandsDryRun(t *testing.T) {
 	rootHeadBefore := mustGit(t, root, "rev-parse", "HEAD")
 	libHeadBefore := mustGit(t, lib, "rev-parse", "HEAD")
 
-	// 1. Default sync --dry-run previews best-effort sync (plans clean lib, reports blocked root).
+	// 1. Default sync --dry-run previews best-effort sync (non-overlapping dirty root is still eligible for fetch preflight).
 	var dryBest workspace.ExecutionReport
 	if err := json.Unmarshal([]byte(run(t, root, "sync", "--dry-run", "--json")), &dryBest); err != nil {
 		t.Fatal(err)
 	}
-	if !dryBest.DryRun || !dryBest.Success || dryBest.Summary == nil || dryBest.Summary.Planned != 1 || dryBest.Summary.Blocked != 1 {
+	if !dryBest.DryRun || !dryBest.Success || dryBest.Summary == nil || dryBest.Summary.Planned != 2 || dryBest.Summary.Blocked != 0 {
 		t.Fatalf("unexpected default sync --dry-run: %+v", dryBest)
 	}
 

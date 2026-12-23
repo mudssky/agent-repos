@@ -59,9 +59,9 @@ repos:
 	// 1. Advance cleanRemote so apps/clean is cleanly fast-forwardable.
 	wantCleanHead := advance(t, cleanRemote, "upstream-clean-v2")
 
-	// 2. Dirty apps/dirty (and also advance its remote).
+	// 2. Dirty apps/dirty on the SAME file modified upstream (conflicts with incoming fast-forward).
 	_ = advance(t, dirtyRemote, "upstream-dirty-v2")
-	write(t, filepath.Join(root, "apps", "dirty"), "wip.txt", "local edit\n")
+	write(t, filepath.Join(root, "apps", "dirty"), "data", "local conflicting edit\n")
 
 	// 3. Diverge apps/diverged locally and remotely.
 	_ = advance(t, divRemote, "upstream-div-v2")

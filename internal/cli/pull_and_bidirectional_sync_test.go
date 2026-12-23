@@ -81,9 +81,9 @@ repos:
 	mustGit(t, dirtyDivSrc, "push", "-q", "origin", "main")
 	dirtyDivRemoteBefore := mustGit(t, dirtyDivBare, "rev-parse", "refs/heads/main")
 
-	// 5. apps/dirty-only: no ahead commit, dirty worktree + remote moved (blocked by local changes).
+	// 5. apps/dirty-only: no ahead commit, dirty edit to the SAME file updated on remote (blocked by overlapping local changes).
 	dirtyOnlyDir := filepath.Join(root, "apps", "dirty-only")
-	write(t, dirtyOnlyDir, "wip.txt", "dirty only\n")
+	write(t, dirtyOnlyDir, "data", "dirty local conflict\n")
 	_ = advance(t, dirtyOnlySrc, "dirty-only-remote")
 	mustGit(t, dirtyOnlySrc, "push", "-q", "origin", "main")
 

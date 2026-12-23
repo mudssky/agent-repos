@@ -47,7 +47,7 @@ func (r Repository) Blocker() string {
 	case r.Operation != "":
 		return "finish " + r.Operation + " first"
 	case r.Staged || r.Changes > 0:
-		return "local changes"
+		return reasonLocalChanges
 	case r.Target == ".":
 		return "cannot inherit a detached parent branch"
 	case r.DetachedModule() || (r.Kind == kindSubmodule && r.Target == ""):
@@ -59,7 +59,7 @@ func (r Repository) Blocker() string {
 	case r.Upstream != "origin/"+r.Branch:
 		return "expected origin tracking branch"
 	case r.Ahead > 0 && r.Behind > 0:
-		return "diverged history"
+		return reasonDivergedHistory
 	}
 	return ""
 }
@@ -83,7 +83,7 @@ func withNetworkTimeout(parent context.Context) (context.Context, context.Cancel
 	return context.WithTimeout(parent, DefaultNetworkOpTimeout)
 }
 
-func (r Repository) planSyncContext(ctx context.Context, dirtyPushOnly bool) (syncPlanResult, error) {
+func (r Repository) planSyncContext(ctx context.Context, allowDirtyFF bool) (syncPlanResult, error) {
 	netCtx, cancel := withNetworkTimeout(ctx)
 	defer cancel()
 	branch := r.Branch
@@ -112,10 +112,21 @@ func (r Repository) planSyncContext(ctx context.Context, dirtyPushOnly bool) (sy
 		}
 		return syncPlanResult{}, nil // Already current.
 	case base != r.Head:
-		return syncPlanResult{}, errors.New("diverged history")
-	case dirtyPushOnly:
-		// Remote moved ahead while worktree has uncommitted edits; cannot fast-forward or push safely.
-		return syncPlanResult{}, errors.New("local changes")
+		ahead, behind := aheadBehindCount(ctx, r.Dir, r.Head, target)
+		return syncPlanResult{}, &divergedHistoryError{Ahead: ahead, Behind: behind}
+	case r.hasLocalChanges():
+		if !allowDirtyFF {
+			return syncPlanResult{}, errors.New(reasonLocalChanges)
+		}
+		overlaps, err := checkDirtyFastForwardOverlap(ctx, r, target)
+		if err != nil {
+			return syncPlanResult{}, err
+		}
+		if len(overlaps) > 0 {
+			_, behind := aheadBehindCount(ctx, r.Dir, r.Head, target)
+			return syncPlanResult{}, &localChangesOverlapError{Files: overlaps, Behind: behind}
+		}
+		return syncPlanResult{ffTarget: target}, nil
 	default:
 		return syncPlanResult{ffTarget: target}, nil
 	}
@@ -148,6 +159,7 @@ type SyncOptions struct {
 	NetLimit      int
 	FailOnMissing bool          // When true (sync.missing=fail), uncloned checkouts fail strict preflight instead of being skipped.
 	Push          bool          // When true, push ahead commits children-first after fast-forwarding behind repos.
+	AllowDirtyFF  bool          // When true, allow fast-forwarding dirty worktrees when incoming files do not overlap local edits.
 	Observer      BatchObserver // Optional real-time progress observer for fetch/fast-forward/push stages.
 }
 
@@ -179,8 +191,8 @@ type strictSyncPreflight struct {
 }
 
 type preflightCandidate struct {
-	index         int
-	dirtyPushOnly bool
+	index        int
+	allowDirtyFF bool
 }
 
 func runStrictSyncPreflight(ctx context.Context, repos []Repository, opts SyncOptions) strictSyncPreflight {
@@ -207,22 +219,26 @@ func runStrictSyncPreflight(ctx context.Context, repos []Repository, opts SyncOp
 			res.missingRepos = append(res.missingRepos, r)
 			continue
 		}
-		if opts.Push && canDirtyRepoPush(r) {
-			planCands = append(planCands, preflightCandidate{index: i, dirtyPushOnly: true})
+		if !opts.AllowDirtyFF && opts.Push && canDirtyRepoPush(r) {
+			planCands = append(planCands, preflightCandidate{index: i, allowDirtyFF: false})
 			continue
 		}
-		if why := r.Blocker(); why != "" {
+		why := r.Blocker()
+		if opts.AllowDirtyFF {
+			why = r.syncHardBlocker()
+		}
+		if why != "" {
 			res.failedPreflight[r.Path] = why
 			res.failedCategory[r.Path] = buildBlockedAttention(r, why).Category
 			planErrs[i] = fmt.Errorf("%s: %s", r.Path, why)
 			continue
 		}
 		// Without a configured branch, a submodule follows the parent's pin.
-		if r.Kind == "submodule" && r.Target == "" {
+		if r.Kind == kindSubmodule && r.Target == "" {
 			res.skipped[r.Path] = true
 			continue
 		}
-		planCands = append(planCands, preflightCandidate{index: i})
+		planCands = append(planCands, preflightCandidate{index: i, allowDirtyFF: opts.AllowDirtyFF})
 	}
 	if len(planCands) > 0 {
 		EmitBatchEvent(opts.Observer, BatchEvent{Kind: BatchEventPhase, Phase: PhaseFetch, Total: len(planCands)})
@@ -232,7 +248,7 @@ func runStrictSyncPreflight(ctx context.Context, repos []Repository, opts SyncOp
 		r := repos[c.index]
 		started := time.Now()
 		EmitBatchEvent(opts.Observer, BatchEvent{Kind: BatchEventItemStart, Phase: PhaseFetch, Total: len(planCands), RepoPath: r.Path, Operation: PhaseFetch})
-		planRes, err := r.planSyncContext(ctx, c.dirtyPushOnly)
+		planRes, err := r.planSyncContext(ctx, c.allowDirtyFF)
 		ev := BatchEvent{
 			Kind:      BatchEventItemDone,
 			Phase:     PhaseFetch,
@@ -262,7 +278,7 @@ func runStrictSyncPreflight(ctx context.Context, repos []Repository, opts SyncOp
 		switch {
 		case fetched[k].ffTarget != "":
 			res.targets[r.Path] = fetched[k].ffTarget
-		case opts.Push && fetched[k].pushEligible && r.CanPush():
+		case opts.Push && fetched[k].pushEligible && r.canPushBranch():
 			res.pushTargets[r.Path] = true
 		default:
 			res.skipped[r.Path] = true
@@ -298,7 +314,7 @@ func SyncReposWithConfig(ctx context.Context, repos []Repository, opts SyncOptio
 	}
 
 	ffQueue, pushQueue := buildStrictSyncQueues(repos, pre, &report)
-	if err := runStrictFastForwardQueue(ctx, ffQueue, pushQueue, pre.targets, opts.Observer, &report); err != nil {
+	if err := runStrictFastForwardQueue(ctx, ffQueue, pushQueue, pre.targets, opts.AllowDirtyFF, opts.Observer, &report); err != nil {
 		appendMissingAttention()
 		report.Error = err.Error()
 		return report, err
@@ -328,7 +344,7 @@ func buildStrictSyncQueues(repos []Repository, pre strictSyncPreflight, report *
 	return ffQueue, pushQueue
 }
 
-func runStrictFastForwardQueue(ctx context.Context, ffQueue, pushQueue []Repository, targets map[string]string, obs BatchObserver, report *ExecutionReport) error {
+func runStrictFastForwardQueue(ctx context.Context, ffQueue, pushQueue []Repository, targets map[string]string, allowDirtyFF bool, obs BatchObserver, report *ExecutionReport) error {
 	if len(ffQueue) > 0 {
 		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventPhase, Phase: PhaseFastForward, Total: len(ffQueue)})
 	}
@@ -337,7 +353,7 @@ func runStrictFastForwardQueue(ctx context.Context, ffQueue, pushQueue []Reposit
 		target := targets[r.Path]
 		started := time.Now()
 		EmitBatchEvent(obs, BatchEvent{Kind: BatchEventItemStart, Phase: PhaseFastForward, Total: len(ffQueue), RepoPath: r.Path, Operation: opFastForward})
-		if stepErr := applySingleFastForward(ctx, r, target); stepErr != nil {
+		if stepErr := applySingleFastForward(ctx, r, target, allowDirtyFF); stepErr != nil {
 			EmitBatchEvent(obs, BatchEvent{
 				Kind: BatchEventItemDone, Phase: PhaseFastForward, Total: len(ffQueue),
 				RepoPath: r.Path, Operation: opFastForward, Status: resultStatusFailed, Detail: stepErr.Error(),
@@ -613,7 +629,7 @@ func SyncBehindWithObserver(ctx context.Context, repos []Repository, netLimit in
 			})
 		}
 	}
-	report, err := SyncReposWithConfig(ctx, behind, SyncOptions{NetLimit: netLimit, Observer: obs})
+	report, err := SyncReposWithConfig(ctx, behind, SyncOptions{NetLimit: netLimit, AllowDirtyFF: true, Observer: obs})
 	report.Action = "sync --behind"
 	report.Results = append(report.Results, skipped...)
 	return report, err

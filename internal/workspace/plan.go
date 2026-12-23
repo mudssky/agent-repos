@@ -506,7 +506,7 @@ func planLockedAction(p *ActionPlan, w *Workspace) {
 		case !r.PointerChanged:
 			p.Skipped = append(p.Skipped, PlanIssue{Path: r.Path, Reason: "already at indexed commit"})
 		case r.Changes > 0 || r.Conflicts > 0 || r.Staged || r.Operation != "":
-			p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: "local changes"})
+			p.Blocked = append(p.Blocked, PlanIssue{Path: r.Path, Reason: reasonLocalChanges})
 		default:
 			order++
 			p.Targets = append(p.Targets, PlanTarget{

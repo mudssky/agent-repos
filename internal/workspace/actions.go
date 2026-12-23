@@ -82,6 +82,9 @@ func (d Delivery) Plan(repos []Repository) ([]Change, error) {
 		if r.IsDirLink() {
 			continue
 		}
+		if d.PushOnly && (r.Missing || r.Ahead <= 0) {
+			continue
+		}
 		if err := validateDeliveryRepoPreconditions(r); err != nil {
 			return nil, err
 		}
@@ -115,6 +118,22 @@ func (r Repository) Recheck() error {
 	}
 	if current.Head != r.Head || current.Branch != r.Branch || current.Upstream != r.Upstream || current.index != r.index || current.Conflicts != 0 || current.Behind > 0 {
 		return fmt.Errorf("%s: branch or index changed; review status", r.Path)
+	}
+	if current.Operation != "" {
+		return fmt.Errorf("%s: finish %s first", r.Path, current.Operation)
+	}
+	return nil
+}
+
+// RecheckForPush verifies that HEAD, branch, upstream, and conflict/operation state have not
+// drifted before pushing commits, without failing on unrelated staged index edits.
+func (r Repository) RecheckForPush() error {
+	current := Repository{Path: r.Path, Dir: r.Dir, URL: r.URL}
+	if err := current.Inspect(); err != nil {
+		return err
+	}
+	if current.Head != r.Head || current.Branch != r.Branch || current.Upstream != r.Upstream || current.Conflicts != 0 || current.Behind > 0 {
+		return fmt.Errorf("%s: branch or head changed; review status", r.Path)
 	}
 	if current.Operation != "" {
 		return fmt.Errorf("%s: finish %s first", r.Path, current.Operation)
@@ -364,7 +383,7 @@ func (d Delivery) runPushPhase(report *ExecutionReport, changes []Change) error 
 		r := c.Repo
 		started := time.Now()
 		EmitBatchEvent(d.Observer, BatchEvent{Kind: BatchEventItemStart, Phase: PhasePush, Total: len(changes), RepoPath: r.Path, Operation: opPush})
-		stepErr := r.Recheck()
+		stepErr := r.RecheckForPush()
 		if stepErr == nil {
 			pushCtx, cancel := withNetworkTimeout(context.Background())
 			_, stepErr = gitx.GitContext(pushCtx, r.Dir, "push", "--no-follow-tags", "--recurse-submodules=check", "origin", r.Head+":refs/heads/"+r.Branch)
