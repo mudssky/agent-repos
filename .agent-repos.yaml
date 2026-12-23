@@ -11,7 +11,7 @@ scripts:
   qa:
     desc: 完整只读质量门禁（格式检查 + golangci-lint 增量基线 + go mod tidy + betterleaks + 全量竞态测试）
     concurrency: 1
-    cmd: "golangci-lint fmt --diff && golangci-lint run --new-from-rev=af8f9b5ea03e5fe656a4ba631832330fd763970c ./... && go mod tidy -diff && betterleaks dir --no-banner --redact -c .betterleaks.toml . && go mod verify && go test -race -count=1 ./..."
+    cmd: "golangci-lint fmt --diff && golangci-lint run --new-from-rev=af8f9b5ea03e5fe656a4ba631832330fd763970c ./... && go mod tidy -diff && betterleaks git --redact --no-banner --no-color -c .betterleaks.toml . && go mod verify && go test -race -count=1 ./..."
   format:
     desc: 自动格式化全部 Go 源文件（gofumpt + goimports）
     cmd: ["golangci-lint", "fmt"]
@@ -22,8 +22,8 @@ scripts:
     desc: 运行全量 golangci-lint v2（查看存量清理进度）
     cmd: ["golangci-lint", "run", "./..."]
   secrets:
-    desc: 运行 betterleaks 工作区与历史密钥扫描
-    cmd: "betterleaks dir --no-banner --redact -c .betterleaks.toml . && betterleaks git --no-banner --redact -c .betterleaks.toml ."
+    desc: 运行 betterleaks 2.x 历史密钥扫描
+    cmd: "betterleaks git --redact --no-banner --no-color -c .betterleaks.toml ."
   check:
     desc: 静态检查与竞态全量测试（与 GitHub Actions CI 一致）
     concurrency: 1
