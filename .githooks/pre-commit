@@ -8,7 +8,10 @@ if ! command -v betterleaks >/dev/null 2>&1; then
   echo "pre-commit: betterleaks is required on PATH for staged secret scanning" >&2
   exit 1
 fi
-betterleaks git --pre-commit --staged --redact --no-banner -c .betterleaks.toml .
+set -- stdin --git-diff --redact --no-banner --no-color
+[ -f .betterleaks.toml ] && set -- "$@" -c .betterleaks.toml
+[ -f .betterleaksignore ] && set -- "$@" --ignore-file .betterleaksignore
+git diff --cached --no-color | betterleaks "$@"
 
 # 2. Read-only Go format check on staged *.go files (matches go-tooling.md for non-Node repos).
 files=$(git diff --cached --name-only --diff-filter=ACMR -- '*.go')

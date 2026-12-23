@@ -4,16 +4,22 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 env:
+  HUSKY: '0'
   GOTOOLCHAIN: local
   GOLANGCI_LINT_VERSION: 2.14.0
   GOLANGCI_LINT_SHA256: ab90aeb7b066f92a33415b638a50fe5344bbb75a0d32ad30cc248d88f81032ab
-  BETTERLEAKS_VERSION: 1.8.1
-  BETTERLEAKS_SHA256: efa407244e1ea8e35f582b8a42becdeac08bdead04f68eb752adda722d583c2a
+  BETTERLEAKS_VERSION: 2.0.3
+  BETTERLEAKS_SHA256: 08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac
 
 jobs:
   test:
@@ -59,6 +65,7 @@ jobs:
         run: golangci-lint run ./...
 
   secret-scan:
+    name: Secret Scan (Betterleaks 2.x)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -68,17 +75,34 @@ jobs:
           persist-credentials: false
       - name: Install pinned betterleaks
         run: |
+          set -euo pipefail
           tmp=$(mktemp -d)
           url="https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
           curl -fsSL -o "${tmp}/betterleaks.tar.gz" "$url"
           echo "${BETTERLEAKS_SHA256}  ${tmp}/betterleaks.tar.gz" | sha256sum -c -
           tar -xzf "${tmp}/betterleaks.tar.gz" -C "$tmp"
           install -m 0755 "${tmp}/betterleaks" /usr/local/bin/betterleaks
-          betterleaks --version
-      - name: Scan repository for secrets
+          betterleaks version
+      - name: Scan commits for secrets
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: |
-          betterleaks dir --no-banner --redact -c .betterleaks.toml .
-          betterleaks git --no-banner --redact -c .betterleaks.toml .
+          set -euo pipefail
+          cfg_args=()
+          if [[ -f .betterleaks.toml ]]; then
+            betterleaks config check -c .betterleaks.toml
+            cfg_args+=(-c .betterleaks.toml)
+          fi
+          [[ -f .betterleaksignore ]] && cfg_args+=(--ignore-file .betterleaksignore)
+
+          range="$HEAD_SHA"
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ && ! "$BASE_SHA" =~ ^0+$ ]] \
+            && git cat-file -e "${BASE_SHA}^{commit}" 2> /dev/null; then
+            range="${BASE_SHA}..${HEAD_SHA}"
+          fi
+          echo "betterleaks revision: $range"
+          betterleaks git --redact --no-banner --no-color --revision="$range" "${cfg_args[@]}" .
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
