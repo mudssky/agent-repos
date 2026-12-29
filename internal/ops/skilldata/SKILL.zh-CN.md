@@ -15,6 +15,7 @@ description: 在由 agent-repos 管理的多仓 Git 工作区（包含 agent-rep
 agent-repos list --sort recent --limit 20   # 按近期活跃度倒序看常用仓（最省 Token）
 agent-repos catalog --json --compact        # 精简 JSON（仅 path、desc、tags、lazy）
 agent-repos catalog @<group> --json         # 按分组或 --tag <tag> 查完整元数据
+agent-repos skills <repo|@group> --compact  # 渐进式发现子仓项目级 Skill（L1 仅读 frontmatter 名称与描述，命中再读 SKILL.md）
 agent-repos run -l <repo|@group>            # 查各仓可执行脚本（.agent-repos.yaml / package.json / pyproject.toml）
 agent-repos status --dirty --json           # 仅查脏仓（或限定 <scope> / --sort recent --limit 20）
 ```

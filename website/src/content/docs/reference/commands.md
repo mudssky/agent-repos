@@ -40,6 +40,7 @@ Both `agent-repos` and the short binary alias `repos` accept identical commands 
 | `agent-repos workspace` | — | Export a VS Code multi-root `.code-workspace` file |
 | `agent-repos config` | — | Read or update local/global configuration preferences |
 | `agent-repos catalog` | — | Generate Markdown / JSON workspace catalog (`--compact`, `--sort recent`, `--limit`, `--write`) |
+| `agent-repos skills` | — | Discover project-level skills across selected repos (frontmatter `name` & `description`, symlink-deduped, `--compact`, `--limit`) |
 | `agent-repos doctor` | — | Check Git environment, manifest & `.gitignore` health |
 | `agent-repos skill` | — | Install or inspect built-in coding agent skill |
 | `agent-repos update` | — | Upgrade CLI and refresh installed global skill (`--no-sync-skill` to opt out) |

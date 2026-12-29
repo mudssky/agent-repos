@@ -15,6 +15,7 @@ Query manifests directly (zero `git status` overhead) and keep context tight on 
 agent-repos list --sort recent --limit 20   # Recently active repos first (cheapest overview)
 agent-repos catalog --json --compact        # Compact JSON (path, desc, tags, lazy)
 agent-repos catalog @<group> --json         # Full metadata scoped to a group or --tag <tag>
+agent-repos skills <repo|@group> --compact  # Discover project-level sub-repo skills (L1 frontmatter name & description)
 agent-repos run -l <repo|@group>            # Discover scripts (.agent-repos.yaml, package.json, pyproject.toml)
 agent-repos status --dirty --json           # Scan only dirty repos (or pass <scope> / --sort recent --limit 20)
 ```

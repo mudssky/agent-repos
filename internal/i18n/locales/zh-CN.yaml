@@ -31,6 +31,7 @@ commands:
   workspace: "输出 VS Code 多根工作区配置"
   root: "输出当前解析到的父工作区根目录（加 --top 跳至最外层总工作区）"
   skill: "查看、打印或安装内置的 agent-repos Skill（支持 zh-CN / en）"
+  skills: "发现所选子仓内的项目级 Skill（仅解析 frontmatter 名称与描述，按需渐进加载）"
   hooks: "查看、激活或执行 worktree 友好的 Git Hook（.githooks/ 或清单 hooks:）"
   prompt: "生成供 Agent 只读检查的提示词"
   update: "检查或安装 GitHub 最新稳定版"

@@ -43,6 +43,7 @@ const (
 	execAction      = "exec"
 	hooksAction     = "hooks"
 	skillAction     = "skill"
+	skillsAction    = "skills"
 	relocateAction  = "relocate"
 	mvAction        = "mv"
 	adoptAction     = "adopt"
@@ -356,6 +357,11 @@ func (s *cliState) runDiscoveredAction(cmd *cobra.Command, l i18n.Language, root
 		total, bd, cerr := runCatalogCLI(ctx, l, out, root, w, parsed.selectors, s.rf, localLimit, s.catalogSort, s.repoLimit, s.catalogWrite, s.asJSON, s.catalogCompact)
 		budget.totalItems, budget.breakdown = total, bd
 		return cerr
+	}
+	if action == skillsAction {
+		total, bd, serr := runSkillsCLI(ctx, l, out, root, w, parsed.selectors, s.rf, localLimit, s.repoLimit, s.asJSON, s.catalogCompact)
+		budget.totalItems, budget.breakdown = total, bd
+		return serr
 	}
 	outcome, err := s.executePostDiscoverAction(ctx, cmd, l, out, root, action, dirExplicit, parsed, w, localLimit, netLimit, concurrencyChanged, plainMode, progressEnabled, effProgressMode, scanSettings, wakePaths, &budget)
 	if err != nil || outcome.done {

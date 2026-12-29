@@ -288,6 +288,7 @@ repos links rm live/example-config  # 安全解绑并清理验证过的入口，
 | 按现有清单迁入外部克隆（默认预演） | `agent-repos relocate --from ../forgejo --json` |
 | 移动或归档受管仓库（同步清单与 `.gitignore`） | `agent-repos mv apps/old archive/old [--drop]` |
 | 从清单自动生成 Markdown/JSON 目录文档（支持 `--compact` / `--sort recent` / `--limit` / `--write`） | `agent-repos catalog --json --compact` / `agent-repos catalog --write README.md` |
+| 渐进式发现子仓项目级 Skill（仅解析 frontmatter 名称与描述，软链去重） | `agent-repos skills infra/self-hosted-compose --compact` / `agent-repos skills @apps --json --compact` |
 | 预演写命令影响（不改仓库不联网） | `agent-repos pull --dry-run` / `sync --dry-run` / `commit --dry-run` / `push --dry-run` |
 | 仅拉取并快进干净的跟踪分支（不推送） | `agent-repos pull` / `agent-repos pull --behind` |
 | 双向同步干净的同名跟踪分支（先拉后推） | `agent-repos sync` |

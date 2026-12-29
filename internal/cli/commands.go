@@ -53,6 +53,7 @@ var subcommandDefs = []subcommandDef{
 	{workspaceAction, "Print a VS Code workspace file for the workspace root"},
 	{rootAction, "Print the resolved enclosing workspace root directory (use --top for outermost)"},
 	{skillAction, "Inspect, print, or install the bundled agent-repos skill (en / zh-CN)"},
+	{skillsAction, "Discover project-level skills across selected repositories (frontmatter name & description)"},
 	{hooksAction, "Inspect, install, or run worktree-safe Git hooks (.githooks/ or manifest hooks:)"},
 	{promptAction, "Print a read-only handoff for a coding agent"},
 }
@@ -99,14 +100,8 @@ func (s *cliState) bindPrimarySubcommandFlags(sub *cobra.Command, name string) {
 		sub.Example = "  agent-repos config init\n  agent-repos config --global set ui.language zh-CN\n  agent-repos config set commitCommand '[\"claude\",\"-p\"]'"
 		sub.Args = cobra.MaximumNArgs(3)
 		sub.Flags().BoolVar(&s.configGlobal, "global", false, "inspect or edit user-level global defaults (~/.config/agent-repos/config.yaml)")
-	case skillAction:
-		sub.Use = "skill [status | install | print]"
-		sub.Example = "  agent-repos skill\n  agent-repos skill install --global --lang zh-CN\n  agent-repos skill install --lang en\n  agent-repos skill print --lang zh-CN"
-		sub.Args = cobra.MaximumNArgs(1)
-		sub.Flags().BoolVar(&s.skillGlobal, "global", false, "install to user-global skills directory (~/.agents/skills/agent-repos)")
-		sub.Flags().StringVar(&s.skillDir, "dir", "", "install into a custom skills base directory instead of workspace or global")
-		sub.Flags().BoolVar(&s.skillForce, "force", false, "replace an existing symlinked skill directory with an installed copy")
-		sub.Flags().BoolVar(&s.runDryRun, "dry-run", false, "preview skill installation without writing files")
+	case skillAction, skillsAction:
+		s.bindSkillSubcommands(sub, name)
 	case hooksAction:
 		sub.Use = "hooks [status | install | run <stage> | export [repo]] [path|@group ...]"
 		sub.Example = "  agent-repos hooks\n  agent-repos hooks install\n  agent-repos hooks install @tools --dry-run\n  agent-repos hooks run pre-commit\n  agent-repos hooks export apps/web --write"
@@ -120,6 +115,23 @@ func (s *cliState) bindPrimarySubcommandFlags(sub *cobra.Command, name string) {
 		sub.Use = name
 		sub.Args = cobra.NoArgs
 	}
+}
+
+func (s *cliState) bindSkillSubcommands(sub *cobra.Command, name string) {
+	if name == skillAction {
+		sub.Use = "skill [status | install | print]"
+		sub.Example = "  agent-repos skill\n  agent-repos skill install --global --lang zh-CN\n  agent-repos skill install --lang en\n  agent-repos skill print --lang zh-CN"
+		sub.Args = cobra.MaximumNArgs(1)
+		sub.Flags().BoolVar(&s.skillGlobal, "global", false, "install to user-global skills directory (~/.agents/skills/agent-repos)")
+		sub.Flags().StringVar(&s.skillDir, "dir", "", "install into a custom skills base directory instead of workspace or global")
+		sub.Flags().BoolVar(&s.skillForce, "force", false, "replace an existing symlinked skill directory with an installed copy")
+		sub.Flags().BoolVar(&s.runDryRun, "dry-run", false, "preview skill installation without writing files")
+		return
+	}
+	sub.Example = "  agent-repos skills --exact infra/self-hosted-compose --compact\n  agent-repos skills infra/self-hosted-compose\n  agent-repos skills @apps --json --compact\n  agent-repos skills --tag go --limit 20"
+	sub.Flags().BoolVar(&s.catalogCompact, "compact", false, "emit compact token-efficient output (repo, name, description, path)")
+	sub.Flags().IntVar(&s.repoLimit, "limit", 0, "maximum number of skills to display (0 shows all)")
+	sub.Flags().BoolVar(&s.showAll, "all", false, "include lazy and deferred explicit-scan repositories")
 }
 
 func (s *cliState) bindExecSubcommand(sub *cobra.Command) {

@@ -180,6 +180,38 @@ func runCatalogCLI(
 	return nonRootCount, breakdown, err
 }
 
+func runSkillsCLI(
+	ctx context.Context,
+	l i18n.Language,
+	out io.Writer,
+	root string,
+	w *workspace.Workspace,
+	selectors []string,
+	rf workspace.Filter,
+	localLimit int,
+	skillLimit int,
+	asJSON, compact bool,
+) (int, map[string]int, error) {
+	if skillLimit < 0 {
+		return 0, nil, fmt.Errorf("--limit must be >= 0 (got %d)", skillLimit)
+	}
+	repos, err := w.SelectAndFilter(ctx, selectors, rf, localLimit)
+	if err != nil {
+		return 0, nil, err
+	}
+	doc := ops.DiscoverRepoSkills(root, repos, skillLimit)
+	telemetry.RecordExtra(ctx, "item_count", doc.Total)
+	if doc.Truncated {
+		telemetry.RecordExtra(ctx, "shown_count", doc.Shown)
+	}
+	breakdown := workspace.TopLevelBreakdown(repos)
+	err = ops.RenderRepoSkills(l, out, doc, ops.RepoSkillsRenderOptions{
+		AsJSON:  asJSON,
+		Compact: compact,
+	})
+	return doc.Total, breakdown, err
+}
+
 func sliceNonRootRepos(repos []workspace.Repository, limit int) ([]workspace.Repository, int) {
 	limited := make([]workspace.Repository, 0, limit+1)
 	kept := 0
@@ -231,7 +263,7 @@ func isBudgetGuarded(action string, runList, stream bool, catalogWrite string) b
 		return false
 	}
 	switch action {
-	case catalogAction, viewList, statusAction, planAction, searchAction, logsAction, treeAction, appName:
+	case catalogAction, skillsAction, viewList, statusAction, planAction, searchAction, logsAction, treeAction, appName:
 		return true
 	case hooksActionRun:
 		return runList
@@ -306,6 +338,13 @@ func budgetHintsForCommand(action string) []string {
 			"agent-repos catalog @apps --json",
 			"agent-repos list --sort recent --limit 20",
 			"agent-repos catalog --json --max-tokens 0",
+		}
+	case skillsAction:
+		return []string{
+			"agent-repos skills --exact <repo-path> --compact",
+			"agent-repos skills @apps --json --compact",
+			"agent-repos skills --limit 20 --compact",
+			"agent-repos skills --max-tokens 0",
 		}
 	case statusAction, appName:
 		return []string{

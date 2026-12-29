@@ -31,6 +31,7 @@ commands:
   workspace: "Print a VS Code workspace file for the workspace root"
   root: "Print the resolved enclosing workspace root directory (use --top for outermost)"
   skill: "Inspect, print, or install the bundled agent-repos skill (en / zh-CN)"
+  skills: "Discover project-level skills across selected repositories (frontmatter name & description)"
   hooks: "Inspect, install, or run worktree-safe Git hooks (.githooks/ or manifest hooks:)"
   prompt: "Print a read-only handoff for a coding agent"
   update: "Check or install the latest stable GitHub release"
