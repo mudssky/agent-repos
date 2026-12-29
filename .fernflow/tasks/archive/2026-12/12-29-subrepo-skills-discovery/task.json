@@ -1,0 +1,35 @@
+{
+  "id": "subrepo-skills-discovery",
+  "name": "subrepo-skills-discovery",
+  "title": "子仓项目级 Skill 渐进式发现命令（agent-repos skills）",
+  "description": "新增只读子命令 agent-repos skills，按渐进式加载 L1 原则扫描选中子仓的 .agents/skills 与 .claude/skills（软链去重），仅解析 frontmatter 输出 name/description/path，支持 --json/--compact 与 --max-tokens 预算控制。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-29",
+  "completedAt": "2026-12-29",
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "fernflow": {
+      "contributors": [
+        {
+          "model": "gemini-4-neon",
+          "host": "claude"
+        }
+      ]
+    }
+  }
+}
