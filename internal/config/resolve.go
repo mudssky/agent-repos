@@ -20,6 +20,7 @@ import (
 // Resolved holds validated runtime settings. Raw command arguments stay private.
 type Resolved struct {
 	View            ViewSettings
+	Context         ContextSettings
 	Concurrency     int
 	ScanConcurrency int
 	ScanTimeout     time.Duration
@@ -37,33 +38,44 @@ type layer struct {
 // ViewSettings contains creation defaults. Existing views use their stored locations.
 type ViewSettings struct{ BaseDir, ParentMode, BranchTemplate string }
 
+// ContextSettings contains default truncation bounds for `agent-repos context`.
+// Zero disables the corresponding cap.
+type ContextSettings struct {
+	MaxInstructionChars int
+	MaxSkills           int
+	MaxSkillDescChars   int
+}
+
 //nolint:gosec // envKeys maps config keys to environment variable names, not credentials.
 var envKeys = map[string]string{
-	keyViewBase:         "AGENT_REPOS_VIEW_BASE_DIR",
-	keyViewMode:         "AGENT_REPOS_VIEW_PARENT_MODE",
-	keyViewBranch:       "AGENT_REPOS_VIEW_BRANCH_TEMPLATE",
-	"ui.language":       "AGENT_REPOS_LANG",
-	"ui.style":          "AGENT_REPOS_UI_STYLE",
-	"ui.theme":          "AGENT_REPOS_UI_THEME",
-	"ui.icons":          "AGENT_REPOS_ICONS",
-	"ui.columns":        "AGENT_REPOS_UI_COLUMNS",
-	"ui.showMissing":    "AGENT_REPOS_UI_SHOW_MISSING",
-	"ui.showClean":      "AGENT_REPOS_UI_SHOW_CLEAN",
-	"ui.progress":       "AGENT_REPOS_UI_PROGRESS",
-	keyMaxTokens:        "AGENT_REPOS_MAX_TOKENS",
-	keyScanTimeout:      EnvScanTimeout,
-	keyScanConcurrency:  EnvScanConcurrency,
-	keyScanCacheTTL:     EnvScanCacheTTL,
-	keyConcurrency:      "AGENT_REPOS_EXEC_CONCURRENCY",
-	keyLogsKeep:         "AGENT_REPOS_LOGS_KEEP",
-	keyLogsMaxAge:       "AGENT_REPOS_LOGS_MAX_AGE",
-	"sync.fetchOnStart": "AGENT_REPOS_SYNC_FETCH_ON_START",
-	"sync.mode":         "AGENT_REPOS_SYNC_MODE",
-	"sync.missing":      "AGENT_REPOS_SYNC_MISSING",
-	"sync.push":         "AGENT_REPOS_SYNC_PUSH",
-	keyCloneRecursive:   EnvCloneRecursive,
-	keyTelemetryEnabled: "AGENT_REPOS_TELEMETRY",
-	keyTelemetryDir:     "AGENT_REPOS_TELEMETRY_DIR",
+	keyViewBase:                   "AGENT_REPOS_VIEW_BASE_DIR",
+	keyViewMode:                   "AGENT_REPOS_VIEW_PARENT_MODE",
+	keyViewBranch:                 "AGENT_REPOS_VIEW_BRANCH_TEMPLATE",
+	"ui.language":                 "AGENT_REPOS_LANG",
+	"ui.style":                    "AGENT_REPOS_UI_STYLE",
+	"ui.theme":                    "AGENT_REPOS_UI_THEME",
+	"ui.icons":                    "AGENT_REPOS_ICONS",
+	"ui.columns":                  "AGENT_REPOS_UI_COLUMNS",
+	"ui.showMissing":              "AGENT_REPOS_UI_SHOW_MISSING",
+	"ui.showClean":                "AGENT_REPOS_UI_SHOW_CLEAN",
+	"ui.progress":                 "AGENT_REPOS_UI_PROGRESS",
+	keyMaxTokens:                  "AGENT_REPOS_MAX_TOKENS",
+	keyContextMaxInstructionChars: EnvContextMaxInstructionChars,
+	keyContextMaxSkills:           EnvContextMaxSkills,
+	keyContextMaxSkillDescChars:   EnvContextMaxSkillDescChars,
+	keyScanTimeout:                EnvScanTimeout,
+	keyScanConcurrency:            EnvScanConcurrency,
+	keyScanCacheTTL:               EnvScanCacheTTL,
+	keyConcurrency:                "AGENT_REPOS_EXEC_CONCURRENCY",
+	keyLogsKeep:                   "AGENT_REPOS_LOGS_KEEP",
+	keyLogsMaxAge:                 "AGENT_REPOS_LOGS_MAX_AGE",
+	"sync.fetchOnStart":           "AGENT_REPOS_SYNC_FETCH_ON_START",
+	"sync.mode":                   "AGENT_REPOS_SYNC_MODE",
+	"sync.missing":                "AGENT_REPOS_SYNC_MISSING",
+	"sync.push":                   "AGENT_REPOS_SYNC_PUSH",
+	keyCloneRecursive:             EnvCloneRecursive,
+	keyTelemetryEnabled:           "AGENT_REPOS_TELEMETRY",
+	keyTelemetryDir:               "AGENT_REPOS_TELEMETRY_DIR",
 }
 
 func defaults() map[string]string {
@@ -72,19 +84,22 @@ func defaults() map[string]string {
 		base = filepath.Join(data, "agent-repos", "views")
 	}
 	values := map[string]string{
-		keyViewBase:         base,
-		keyViewMode:         "directory",
-		keyViewBranch:       "view/{name}",
-		"ui.columns":        prefAuto,
-		keyScanTimeout:      DefaultScanTimeout.String(),
-		keyScanConcurrency:  prefAuto,
-		keyScanCacheTTL:     "0",
-		keyConcurrency:      prefAuto,
-		keyLogsKeep:         strconv.Itoa(runstate.DefaultKeepRuns),
-		keyLogsMaxAge:       "14d",
-		keyTelemetryEnabled: "true",
-		keyTelemetryDir:     "",
-		keyMaxTokens:        "",
+		keyViewBase:                   base,
+		keyViewMode:                   "directory",
+		keyViewBranch:                 "view/{name}",
+		"ui.columns":                  prefAuto,
+		keyScanTimeout:                DefaultScanTimeout.String(),
+		keyScanConcurrency:            prefAuto,
+		keyScanCacheTTL:               "0",
+		keyConcurrency:                prefAuto,
+		keyLogsKeep:                   strconv.Itoa(runstate.DefaultKeepRuns),
+		keyLogsMaxAge:                 "14d",
+		keyTelemetryEnabled:           "true",
+		keyTelemetryDir:               "",
+		keyMaxTokens:                  "",
+		keyContextMaxInstructionChars: strconv.Itoa(DefaultContextMaxInstructionChars),
+		keyContextMaxSkills:           strconv.Itoa(DefaultContextMaxSkills),
+		keyContextMaxSkillDescChars:   strconv.Itoa(DefaultContextMaxSkillDescChars),
 	}
 	for key, choices := range Preferences {
 		values[key] = choices[0]
@@ -93,7 +108,8 @@ func defaults() map[string]string {
 }
 
 func (r *Resolved) add(key, source, value string) {
-	if key == keyConcurrency || key == keyScanConcurrency || key == keyScanCacheTTL || key == keyLogsKeep || key == keyScanTimeout {
+	if key == keyConcurrency || key == keyScanConcurrency || key == keyScanCacheTTL || key == keyLogsKeep || key == keyScanTimeout ||
+		key == keyContextMaxInstructionChars || key == keyContextMaxSkills || key == keyContextMaxSkillDescChars {
 		value = strings.TrimSpace(value)
 	}
 	if value == "" && source != "default" {
@@ -213,6 +229,11 @@ func ResolveContext(ctx context.Context, root string, flags map[string]string) (
 		}
 	}
 	r.View = ViewSettings{BaseDir: r.values[keyViewBase], ParentMode: r.values[keyViewMode], BranchTemplate: r.values[keyViewBranch]}
+	r.Context = ContextSettings{
+		MaxInstructionChars: parseContextInt(r.values[keyContextMaxInstructionChars], DefaultContextMaxInstructionChars),
+		MaxSkills:           parseContextInt(r.values[keyContextMaxSkills], DefaultContextMaxSkills),
+		MaxSkillDescChars:   parseContextInt(r.values[keyContextMaxSkillDescChars], DefaultContextMaxSkillDescChars),
+	}
 	r.Concurrency = gitx.DefaultExecConcurrency()
 	if v := r.values[keyConcurrency]; v != prefAuto {
 		r.Concurrency, _ = strconv.Atoi(v)
@@ -271,4 +292,16 @@ func Query(out io.Writer, root string, args []string, flags map[string]string, a
 		}
 	}
 	return nil
+}
+
+func parseContextInt(raw string, fallback int) int {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return fallback
+	}
+	return n
 }

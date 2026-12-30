@@ -13,7 +13,12 @@ import (
 // SharedPreferences flattens only sections allowed to participate in preference resolution.
 func (m Manifest) SharedPreferences() map[string]string {
 	values := map[string]string{}
-	for section, entries := range map[string]map[string]string{"ui": m.UI, "exec": m.Exec, "view": m.View} {
+	for section, entries := range map[string]map[string]string{
+		"ui":      m.UI,
+		"exec":    m.Exec,
+		"view":    m.View,
+		"context": m.Context,
+	} {
 		for k, v := range entries {
 			values[section+"."+k] = v
 		}
@@ -59,6 +64,9 @@ func ValidateSharedPreference(key, value string) error {
 		}
 		return nil
 	}
+	if strings.HasPrefix(key, "context.") {
+		return validateContextSharedPreference(key, value)
+	}
 	if !strings.HasPrefix(key, "ui.") && !strings.HasPrefix(key, "exec.") {
 		return fmt.Errorf("not a shared preference: %s", key)
 	}
@@ -81,4 +89,21 @@ func ValidateSharedPreference(key, value string) error {
 		return fmt.Errorf("unknown preference or invalid value for %s", key)
 	}
 	return nil
+}
+
+func validateContextSharedPreference(key, value string) error {
+	switch key {
+	case "context.maxInstructionChars", "context.maxSkills", "context.maxSkillDescChars":
+		v := strings.TrimSpace(value)
+		if v == "" {
+			return nil
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return fmt.Errorf("%s: expected non-negative integer (0 disables truncation)", key)
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown preference or invalid value for %s", key)
+	}
 }

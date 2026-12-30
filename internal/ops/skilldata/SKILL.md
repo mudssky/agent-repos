@@ -15,14 +15,15 @@ Query manifests directly (zero `git status` overhead) and keep context tight on 
 agent-repos list --sort recent --limit 20   # Recently active repos first (cheapest overview)
 agent-repos catalog --json --compact        # Compact JSON (path, desc, tags, lazy)
 agent-repos catalog @<group> --json         # Full metadata scoped to a group or --tag <tag>
-agent-repos skills <repo|@group> --compact  # Discover project-level sub-repo skills (L1 frontmatter name & description)
+agent-repos context <repo>                  # One-shot child-repo entry: primary AGENTS.md/CLAUDE.md + L1 skill index (with char truncation & truncated-file list)
+agent-repos skills <repo|@group> --compact  # Inventory project-level skills across multiple repos (L1 frontmatter name & description)
 agent-repos run -l <repo|@group>            # Discover scripts (.agent-repos.yaml, package.json, pyproject.toml)
 agent-repos status --dirty --json           # Scan only dirty repos (or pass <scope> / --sort recent --limit 20)
 ```
 
 - **Output token budget guardrail**: In `--json` or non-TTY mode, output defaults to a `2000`-token budget (`ui.maxTokens` / `AGENT_REPOS_MAX_TOKENS`). If exceeded, the CLI returns exit `0` with `budgetExceeded: true`, size/breakdown stats, and tailored `hints` — retry with a narrower scope, `--compact`, `--limit`, or `--max-tokens 0` to bypass.
 - **Context boundary & Worktree isolation**: Stay at the workspace root for cross-repo lookup/search/coordination; `cd` into a specific child repo (or domain hub) for focused single-repo edits; use `agent-repos view create <name> <scope...>` for isolated parallel cross-repo feature branches.
-- **pnpm-style nearest root**: Running `agent-repos` inside a nested hub (e.g. `hubs/agent-hub`) stops at that **nearest** managing root (`--top` jumps to the outermost root; `agent-repos root` prints the active root; `run -w` / `exec -w` target the workspace root). Once inside a child repo or hub, follow its own `AGENTS.md` / `CLAUDE.md`.
+- **pnpm-style nearest root**: Running `agent-repos` inside a nested hub (e.g. `hubs/agent-hub`) stops at that **nearest** managing root (`--top` jumps to the outermost root; `agent-repos root` prints the active root; `run -w` / `exec -w` target the workspace root). Before working inside a child repo or hub, run `agent-repos context <repo>` to load its instructions and project-level skill index.
 
 ## 2. Multi-Repo CLI Rules & Pitfalls
 

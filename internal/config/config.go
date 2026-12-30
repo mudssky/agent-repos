@@ -31,17 +31,32 @@ const (
 	keyViewBranch  = "view.branchTemplate"
 	keyConcurrency = "exec.concurrency"
 	// LocalName is the untracked workspace-local configuration filename.
-	LocalName           = "agent-repos.local.yaml"
-	keyLogsKeep         = "logs.keep"
-	keyLogsMaxAge       = "logs.maxAge"
-	keyScanTimeout      = "scan.timeout"
-	keyScanConcurrency  = "scan.concurrency"
-	keyScanCacheTTL     = "scan.cacheTTL"
-	keyTelemetryEnabled = "telemetry.enabled"
-	keyTelemetryDir     = "telemetry.dir"
-	keyCloneRecursive   = "clone.recursive"
-	keyMaxTokens        = "ui.maxTokens"
-	prefAuto            = "auto"
+	LocalName                     = "agent-repos.local.yaml"
+	keyLogsKeep                   = "logs.keep"
+	keyLogsMaxAge                 = "logs.maxAge"
+	keyScanTimeout                = "scan.timeout"
+	keyScanConcurrency            = "scan.concurrency"
+	keyScanCacheTTL               = "scan.cacheTTL"
+	keyTelemetryEnabled           = "telemetry.enabled"
+	keyTelemetryDir               = "telemetry.dir"
+	keyCloneRecursive             = "clone.recursive"
+	keyMaxTokens                  = "ui.maxTokens"
+	keyContextMaxInstructionChars = "context.maxInstructionChars"
+	keyContextMaxSkills           = "context.maxSkills"
+	keyContextMaxSkillDescChars   = "context.maxSkillDescChars"
+	prefAuto                      = "auto"
+	// DefaultContextMaxInstructionChars is the default character cap for instruction docs in `agent-repos context`.
+	DefaultContextMaxInstructionChars = 6000
+	// DefaultContextMaxSkills is the default max project-level skills listed per repo in `agent-repos context`.
+	DefaultContextMaxSkills = 20
+	// DefaultContextMaxSkillDescChars is the default character cap for each skill description in `agent-repos context`.
+	DefaultContextMaxSkillDescChars = 160
+	// EnvContextMaxInstructionChars overrides context.maxInstructionChars.
+	EnvContextMaxInstructionChars = "AGENT_REPOS_CONTEXT_MAX_INSTRUCTION_CHARS"
+	// EnvContextMaxSkills overrides context.maxSkills.
+	EnvContextMaxSkills = "AGENT_REPOS_CONTEXT_MAX_SKILLS"
+	// EnvContextMaxSkillDescChars overrides context.maxSkillDescChars.
+	EnvContextMaxSkillDescChars = "AGENT_REPOS_CONTEXT_MAX_SKILL_DESC_CHARS"
 	// DefaultScanTimeout is the default per-repository Git inspection timeout.
 	DefaultScanTimeout = 15 * time.Second
 	// EnvScanTimeout is the environment variable overriding scan.timeout.
@@ -62,6 +77,7 @@ var Keys = []string{
 	"model", "commitCommand", "resolveCommand", "commitPrompt", "resolvePrompt", "syncPrompt",
 	"sync.fetchOnStart", "sync.mode", "sync.missing", "sync.push", keyCloneRecursive, keyScanTimeout, keyScanConcurrency, keyScanCacheTTL, keyConcurrency, keyLogsKeep, keyLogsMaxAge,
 	"ui.language", "ui.style", "ui.theme", "ui.icons", "ui.columns", "ui.showMissing", "ui.showClean", "ui.progress", keyMaxTokens,
+	keyContextMaxInstructionChars, keyContextMaxSkills, keyContextMaxSkillDescChars,
 	keyTelemetryEnabled, keyTelemetryDir,
 	keyViewBase, keyViewMode, keyViewBranch,
 }
@@ -141,7 +157,7 @@ func ValidatePref(key, value string) error {
 		}
 		return nil
 	}
-	if strings.HasPrefix(key, "view.") || strings.HasPrefix(key, "ui.") || strings.HasPrefix(key, "exec.") {
+	if strings.HasPrefix(key, "view.") || strings.HasPrefix(key, "ui.") || strings.HasPrefix(key, "exec.") || strings.HasPrefix(key, "context.") {
 		return manifest.ValidateSharedPreference(key, value)
 	}
 	if allowed, ok := Preferences[key]; ok && value != "" && !slices.Contains(allowed, value) {
@@ -495,7 +511,7 @@ func parseConfigMapping(file string, mapping *yaml.Node, requireUntracked bool) 
 	for i := 0; i < len(fields); i += 2 {
 		key, value := fields[i].Value, fields[i+1]
 		switch key {
-		case "sync", "scan", "clone", "exec", "logs", "telemetry", "ui", "view":
+		case "sync", "scan", "clone", "exec", "logs", "telemetry", "ui", "view", "context":
 			if err := parseConfigSection(file, key, value, requireUntracked, sections, values); err != nil {
 				return nil, err
 			}

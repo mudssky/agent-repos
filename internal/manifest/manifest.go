@@ -396,6 +396,7 @@ type Manifest struct {
 	View          map[string]string       `yaml:"view,omitempty"`
 	UI            map[string]string       `yaml:"ui,omitempty"`
 	Exec          map[string]string       `yaml:"exec,omitempty"`
+	Context       map[string]string       `yaml:"context,omitempty"`
 	Agent         map[string]string       `yaml:"agent"`
 	Version       int                     `yaml:"version"`
 	Desc          string                  `yaml:"desc,omitempty"`

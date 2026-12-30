@@ -44,6 +44,7 @@ const (
 	hooksAction     = "hooks"
 	skillAction     = "skill"
 	skillsAction    = "skills"
+	contextAction   = "context"
 	relocateAction  = "relocate"
 	mvAction        = "mv"
 	adoptAction     = "adopt"
@@ -102,82 +103,87 @@ func Execute(version string) int {
 }
 
 type cliState struct {
-	rootCmd               *cobra.Command
-	dir                   string
-	d                     workspace.Delivery
-	agent                 bool
-	expectState           []string
-	concurrency           int
-	scanTimeout           time.Duration
-	execTimeout           time.Duration
-	failFast              bool
-	stream                bool
-	runRecursive          bool
-	runList               bool
-	runDryRun             bool
-	configGlobal          bool
-	listAbs               bool
-	relocateFrom          []string
-	includeLazy           bool
-	showAll               bool
-	mvDrop                bool
-	relocateApply         bool
-	relocateWithWorktrees bool
-	relocateLeaveSymlink  bool
-	initTemplate          string
-	initGitInit           bool
-	initScan              bool
-	addBranch             string
-	addRemote             string
-	addDesc               string
-	addTags               []string
-	addLazy               bool
-	cloneRecursive        bool
-	cloneNoRecursive      bool
-	cloneOpts             cloneFlags
-	catalogWrite          string
-	catalogCompact        bool
-	listSort              string
-	catalogSort           string
-	repoLimit             int
-	maxTokensFlag         int
-	execAllowExit         []string
-	searchFilesOnly       bool
-	searchIgnoreCase      bool
-	topWorkspace          bool
-	workspaceRootOnly     bool
-	skillGlobal           bool
-	skillForce            bool
-	skillDir              string
-	debugLog              bool
-	logFile               string
-	resumeRef             string
-	retryFailedRef        string
-	noVerifyDirty         bool
-	noProgress            bool
-	noRecord              bool
-	progressModeFlag      string
-	logsFailed            bool
-	logsAll               bool
-	logsLimit             int
-	logsKeep              int
-	logsMaxAge            string
-	hooksWrite            bool
-	sortOrder             string
-	diagCleanup           func()
-	rf                    workspace.Filter
-	verbose               bool
-	asJSON                bool
-	locked                bool
-	initMissing           bool
-	behindOnly            bool
-	skipBlocked           bool
-	strictSync            bool
-	syncNoPush            bool
-	fetch                 bool
-	noFetch               bool
-	showFiles             bool
-	freshScan             bool
+	rootCmd                    *cobra.Command
+	dir                        string
+	d                          workspace.Delivery
+	agent                      bool
+	expectState                []string
+	concurrency                int
+	scanTimeout                time.Duration
+	execTimeout                time.Duration
+	failFast                   bool
+	stream                     bool
+	runRecursive               bool
+	runList                    bool
+	runDryRun                  bool
+	configGlobal               bool
+	listAbs                    bool
+	relocateFrom               []string
+	includeLazy                bool
+	showAll                    bool
+	mvDrop                     bool
+	relocateApply              bool
+	relocateWithWorktrees      bool
+	relocateLeaveSymlink       bool
+	initTemplate               string
+	initGitInit                bool
+	initScan                   bool
+	addBranch                  string
+	addRemote                  string
+	addDesc                    string
+	addTags                    []string
+	addLazy                    bool
+	cloneRecursive             bool
+	cloneNoRecursive           bool
+	cloneOpts                  cloneFlags
+	catalogWrite               string
+	catalogCompact             bool
+	listSort                   string
+	catalogSort                string
+	repoLimit                  int
+	maxTokensFlag              int
+	contextFull                bool
+	contextMaxInstructionChars int
+	contextMaxSkills           int
+	contextMaxSkillDescChars   int
+	contextRepoLimit           int
+	execAllowExit              []string
+	searchFilesOnly            bool
+	searchIgnoreCase           bool
+	topWorkspace               bool
+	workspaceRootOnly          bool
+	skillGlobal                bool
+	skillForce                 bool
+	skillDir                   string
+	debugLog                   bool
+	logFile                    string
+	resumeRef                  string
+	retryFailedRef             string
+	noVerifyDirty              bool
+	noProgress                 bool
+	noRecord                   bool
+	progressModeFlag           string
+	logsFailed                 bool
+	logsAll                    bool
+	logsLimit                  int
+	logsKeep                   int
+	logsMaxAge                 string
+	hooksWrite                 bool
+	sortOrder                  string
+	diagCleanup                func()
+	rf                         workspace.Filter
+	verbose                    bool
+	asJSON                     bool
+	locked                     bool
+	initMissing                bool
+	behindOnly                 bool
+	skipBlocked                bool
+	strictSync                 bool
+	syncNoPush                 bool
+	fetch                      bool
+	noFetch                    bool
+	showFiles                  bool
+	freshScan                  bool
 }
 
 // NewCommand constructs the root Cobra command tree for agent-repos.
@@ -353,21 +359,42 @@ func (s *cliState) runDiscoveredAction(cmd *cobra.Command, l i18n.Language, root
 			}
 		}()
 	}
-	if action == catalogAction {
-		total, bd, cerr := runCatalogCLI(ctx, l, out, root, w, parsed.selectors, s.rf, localLimit, s.catalogSort, s.repoLimit, s.catalogWrite, s.asJSON, s.catalogCompact)
-		budget.totalItems, budget.breakdown = total, bd
-		return cerr
-	}
-	if action == skillsAction {
-		total, bd, serr := runSkillsCLI(ctx, l, out, root, w, parsed.selectors, s.rf, localLimit, s.repoLimit, s.asJSON, s.catalogCompact)
-		budget.totalItems, budget.breakdown = total, bd
-		return serr
+	if handled, derr := s.dispatchManifestQueryAction(ctx, cmd, l, out, root, action, w, parsed.selectors, localLimit, resolvedSettings, &budget); handled {
+		return derr
 	}
 	outcome, err := s.executePostDiscoverAction(ctx, cmd, l, out, root, action, dirExplicit, parsed, w, localLimit, netLimit, concurrencyChanged, plainMode, progressEnabled, effProgressMode, scanSettings, wakePaths, &budget)
 	if err != nil || outcome.done {
 		return err
 	}
 	return s.renderFinalOutput(cmd, l, out, root, action, outcome.w, outcome.repos, parsed.selectors, plainMode, outcome.resolve, resolvedSettings, &budget)
+}
+
+func (s *cliState) dispatchManifestQueryAction(
+	ctx context.Context,
+	cmd *cobra.Command,
+	l i18n.Language,
+	out io.Writer,
+	root, action string,
+	w *workspace.Workspace,
+	selectors []string,
+	localLimit int,
+	resolvedSettings *config.Resolved,
+	budget *outputBudgetMeta,
+) (bool, error) {
+	switch action {
+	case catalogAction:
+		total, bd, err := runCatalogCLI(ctx, l, out, root, w, selectors, s.rf, localLimit, s.catalogSort, s.repoLimit, s.catalogWrite, s.asJSON, s.catalogCompact)
+		budget.totalItems, budget.breakdown = total, bd
+		return true, err
+	case skillsAction:
+		total, bd, err := runSkillsCLI(ctx, l, out, root, w, selectors, s.rf, localLimit, s.repoLimit, s.asJSON, s.catalogCompact)
+		budget.totalItems, budget.breakdown = total, bd
+		return true, err
+	case contextAction:
+		return true, s.runContextCLI(ctx, cmd, l, out, root, w, selectors, localLimit, resolvedSettings)
+	default:
+		return false, nil
+	}
 }
 
 func (s *cliState) discoverWorkspaceForAction(

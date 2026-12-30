@@ -15,14 +15,15 @@ description: 在由 agent-repos 管理的多仓 Git 工作区（包含 agent-rep
 agent-repos list --sort recent --limit 20   # 按近期活跃度倒序看常用仓（最省 Token）
 agent-repos catalog --json --compact        # 精简 JSON（仅 path、desc、tags、lazy）
 agent-repos catalog @<group> --json         # 按分组或 --tag <tag> 查完整元数据
-agent-repos skills <repo|@group> --compact  # 渐进式发现子仓项目级 Skill（L1 仅读 frontmatter 名称与描述，命中再读 SKILL.md）
+agent-repos context <repo>                  # 进子仓一步拿齐上下文：主指令文档（AGENTS.md/CLAUDE.md）+ 项目级 Skill 索引（自带字符裁剪与裁剪文件清单）
+agent-repos skills <repo|@group> --compact  # 跨多仓盘点项目级 Skill（L1 仅读 frontmatter 名称与描述，命中再读 SKILL.md）
 agent-repos run -l <repo|@group>            # 查各仓可执行脚本（.agent-repos.yaml / package.json / pyproject.toml）
 agent-repos status --dirty --json           # 仅查脏仓（或限定 <scope> / --sort recent --limit 20）
 ```
 
 - **统一输出 Token 护栏**：在 `--json` 或非 TTY 模式下默认开启 `2000` Token 上限（`ui.maxTokens` / `AGENT_REPOS_MAX_TOKENS`）。超限时返回退出码 `0` 与 `budgetExceeded: true`、总规模分布及缩小范围 `hints`，按指引加 `--compact`、`@group`、`--limit` 或 `--max-tokens 0` 重试即可。
 - **上下文边界与 Worktree 隔离**：跨仓定位/搜代码/全局协作时留在工作区根；聚焦单仓开发时直接 `cd` 进目标子仓（或领域父仓）；需要多仓并行特性分支隔离时使用 `agent-repos view create <name> <scope...>`。
-- **对标 `pnpm` 的就近根解析**：在嵌套聚合父仓（如 `hubs/agent-hub`）或其子仓内运行默认停在**最近一层**工作区根（`--top` 跳至最外层，`agent-repos root` 查看当前根，`run -w` / `exec -w` 显式针对父工作区根）。进入具体子仓或领域父仓后，遵循其自身的 `AGENTS.md` / `CLAUDE.md`。
+- **对标 `pnpm` 的就近根解析**：在嵌套聚合父仓（如 `hubs/agent-hub`）或其子仓内运行默认停在**最近一层**工作区根（`--top` 跳至最外层，`agent-repos root` 查看当前根，`run -w` / `exec -w` 显式针对父工作区根）。跨入具体子仓或领域父仓前，先运行 `agent-repos context <repo>` 获取其规范与项目级 Skill 索引。
 
 ## 2. 多仓 CLI 避坑速查
 

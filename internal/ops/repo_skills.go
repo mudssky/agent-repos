@@ -390,7 +390,7 @@ func renderRepoSkillsJSON(out io.Writer, doc RepoSkillsDocument, compact bool) e
 }
 
 func renderRepoSkillsEmpty(l i18n.Language, out io.Writer) error {
-	if l == "zh-CN" {
+	if l == skillLangZH {
 		_, err := fmt.Fprintln(out, "所选仓库中未发现项目级 Skill。")
 		return err
 	}
@@ -445,7 +445,7 @@ func renderRepoSkillsGroupedText(l i18n.Language, out io.Writer, doc RepoSkillsD
 }
 
 func renderRepoSkillGroupHeader(l i18n.Language, out io.Writer, g RepoSkillsGroup) error {
-	if l == "zh-CN" {
+	if l == skillLangZH {
 		_, err := fmt.Fprintf(out, "%s（%d 个 Skill）:\n", g.Repo, len(g.Skills))
 		return err
 	}

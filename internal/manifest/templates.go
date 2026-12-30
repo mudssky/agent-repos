@@ -60,6 +60,34 @@ func RenderInitIgnoreTemplate(name string) (string, error) {
 	return string(data), nil
 }
 
+// RenderInitAgentsTemplate returns the optional minimal companion AGENTS.md content
+// for multi-repo scaffold templates (workspace, monorepo-hub, hybrid-submodules),
+// or an empty string for the minimal template.
+func RenderInitAgentsTemplate(name string) (string, error) {
+	canon, err := NormalizeTemplateName(name)
+	if err != nil {
+		return "", err
+	}
+	if canon == "minimal" {
+		return "", nil
+	}
+	data, err := templateFS.ReadFile("templates/agents-md.md")
+	if err != nil {
+		return "", fmt.Errorf("load init AGENTS.md template: %w", err)
+	}
+	return string(data), nil
+}
+
+func writeCompanionIfAbsent(path, content string) {
+	if content == "" || gitx.Exists(path) {
+		return
+	}
+	if f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
+		_, _ = f.WriteString(content)
+		_ = f.Close()
+	}
+}
+
 // ScaffoldWorkspace initializes a Git repository (when gitInit is true) and writes
 // the chosen agent-repos.yaml template (and optional companion .ignore) if absent.
 // Refuses to overwrite an existing manifest.
@@ -101,13 +129,10 @@ func ScaffoldWorkspace(root, template string, templateExplicit, gitInit bool) (b
 		return false, writeErr
 	}
 	if ignoreContent, err := RenderInitIgnoreTemplate(template); err == nil && ignoreContent != "" {
-		ignoreFile := filepath.Join(root, ".ignore")
-		if !gitx.Exists(ignoreFile) {
-			if f2, err := os.OpenFile(ignoreFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
-				_, _ = f2.WriteString(ignoreContent)
-				_ = f2.Close()
-			}
-		}
+		writeCompanionIfAbsent(filepath.Join(root, ".ignore"), ignoreContent)
+	}
+	if agentsContent, err := RenderInitAgentsTemplate(template); err == nil && agentsContent != "" {
+		writeCompanionIfAbsent(filepath.Join(root, "AGENTS.md"), agentsContent)
 	}
 	return true, nil
 }

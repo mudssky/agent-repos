@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -210,6 +211,83 @@ func runSkillsCLI(
 		Compact: compact,
 	})
 	return doc.Total, breakdown, err
+}
+
+func (s *cliState) runContextCLI(
+	ctx context.Context,
+	cmd *cobra.Command,
+	l i18n.Language,
+	out io.Writer,
+	root string,
+	w *workspace.Workspace,
+	selectors []string,
+	localLimit int,
+	resolved *config.Resolved,
+) error {
+	opts, err := s.resolveContextOptions(cmd, resolved)
+	if err != nil {
+		return err
+	}
+	rf := s.rf
+	if len(selectors) == 0 && !rf.HasDynamic() && rf.Tag == "" && rf.Kind == "" && !rf.Exact {
+		current := resolveCurrentRepoPath(s.dir, false, w.Repos)
+		switch {
+		case current != "" && current != ".":
+			selectors = []string{current}
+			rf.Exact = true
+		case len(w.Repos) == 1 && w.Repos[0].Path == ".":
+			selectors = []string{"."}
+			rf.Exact = true
+		default:
+			return errors.New("specify a repository path (e.g. agent-repos context <repo>), run inside a child repository, or pass --exact . for workspace root")
+		}
+	}
+	repos, err := w.SelectAndFilter(ctx, selectors, rf, localLimit)
+	if err != nil {
+		return err
+	}
+	doc := ops.CollectRepoContext(root, repos, opts)
+	telemetry.RecordExtra(ctx, "item_count", doc.TotalRepos)
+	if doc.ReposTruncated {
+		telemetry.RecordExtra(ctx, "shown_count", doc.ShownRepos)
+	}
+	if len(doc.TruncatedFiles) > 0 {
+		telemetry.RecordExtra(ctx, "truncated_files", len(doc.TruncatedFiles))
+	}
+	return ops.RenderRepoContext(l, out, doc, ops.ContextRenderOptions{AsJSON: s.asJSON})
+}
+
+func (s *cliState) resolveContextOptions(cmd *cobra.Command, resolved *config.Resolved) (ops.ContextOptions, error) {
+	if s.contextRepoLimit < 0 {
+		return ops.ContextOptions{}, fmt.Errorf("--limit must be >= 0 (got %d)", s.contextRepoLimit)
+	}
+	opts := ops.DefaultContextOptions()
+	opts.RepoLimit = s.contextRepoLimit
+	opts.Full = s.contextFull
+	if resolved != nil {
+		opts.MaxInstructionChars = resolved.Context.MaxInstructionChars
+		opts.MaxSkills = resolved.Context.MaxSkills
+		opts.MaxSkillDescChars = resolved.Context.MaxSkillDescChars
+	}
+	if cmd != nil && cmd.Flags().Changed("max-instruction-chars") {
+		if s.contextMaxInstructionChars < 0 {
+			return ops.ContextOptions{}, fmt.Errorf("--max-instruction-chars must be >= 0 (got %d)", s.contextMaxInstructionChars)
+		}
+		opts.MaxInstructionChars = s.contextMaxInstructionChars
+	}
+	if cmd != nil && cmd.Flags().Changed("max-skills") {
+		if s.contextMaxSkills < 0 {
+			return ops.ContextOptions{}, fmt.Errorf("--max-skills must be >= 0 (got %d)", s.contextMaxSkills)
+		}
+		opts.MaxSkills = s.contextMaxSkills
+	}
+	if cmd != nil && cmd.Flags().Changed("max-skill-desc-chars") {
+		if s.contextMaxSkillDescChars < 0 {
+			return ops.ContextOptions{}, fmt.Errorf("--max-skill-desc-chars must be >= 0 (got %d)", s.contextMaxSkillDescChars)
+		}
+		opts.MaxSkillDescChars = s.contextMaxSkillDescChars
+	}
+	return opts, nil
 }
 
 func sliceNonRootRepos(repos []workspace.Repository, limit int) ([]workspace.Repository, int) {

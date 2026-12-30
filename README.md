@@ -118,6 +118,7 @@ agent-repos clone <url>     # quick-clone to reference/<platform>/<owner>/<repo>
 agent-repos relocate --from ../forgejo --json # preview moves to existing manifest paths
 agent-repos mv <src> <dst>  # move or archive a manifest clone and sync agent-repos.yaml & .gitignore (optional --drop)
 agent-repos catalog         # generate a Markdown or JSON catalog (supports --compact, --sort recent, --limit, --write README.md)
+agent-repos context <repo>  # load a repo's primary AGENTS.md/CLAUDE.md + L1 skill index with configurable char truncation (alias: ctx)
 agent-repos skills [scope]  # discover project-level skills across sub-repos (frontmatter name & description, supports --compact, --limit)
 agent-repos search <pat>    # search code concurrently across selected repos via ripgrep (alias: grep)
 agent-repos run -l          # list runnable scripts from .agent-repos.yaml, package.json, or pyproject.toml

@@ -20,6 +20,7 @@ var subcommandAliases = map[string][]string{
 	hooksActionRun: {"r"},
 	commitAction:   {"ci"},
 	viewList:       {"ls"},
+	contextAction:  {"ctx"},
 }
 
 var subcommandDefs = []subcommandDef{
@@ -54,6 +55,7 @@ var subcommandDefs = []subcommandDef{
 	{rootAction, "Print the resolved enclosing workspace root directory (use --top for outermost)"},
 	{skillAction, "Inspect, print, or install the bundled agent-repos skill (en / zh-CN)"},
 	{skillsAction, "Discover project-level skills across selected repositories (frontmatter name & description)"},
+	{contextAction, "Load a repository's primary instructions (AGENTS.md/CLAUDE.md) and skill index with safe truncation"},
 	{hooksAction, "Inspect, install, or run worktree-safe Git hooks (.githooks/ or manifest hooks:)"},
 	{promptAction, "Print a read-only handoff for a coding agent"},
 }
@@ -102,6 +104,8 @@ func (s *cliState) bindPrimarySubcommandFlags(sub *cobra.Command, name string) {
 		sub.Flags().BoolVar(&s.configGlobal, "global", false, "inspect or edit user-level global defaults (~/.config/agent-repos/config.yaml)")
 	case skillAction, skillsAction:
 		s.bindSkillSubcommands(sub, name)
+	case contextAction:
+		s.bindContextSubcommand(sub)
 	case hooksAction:
 		sub.Use = "hooks [status | install | run <stage> | export [repo]] [path|@group ...]"
 		sub.Example = "  agent-repos hooks\n  agent-repos hooks install\n  agent-repos hooks install @tools --dry-run\n  agent-repos hooks run pre-commit\n  agent-repos hooks export apps/web --write"
@@ -131,6 +135,16 @@ func (s *cliState) bindSkillSubcommands(sub *cobra.Command, name string) {
 	sub.Example = "  agent-repos skills --exact infra/self-hosted-compose --compact\n  agent-repos skills infra/self-hosted-compose\n  agent-repos skills @apps --json --compact\n  agent-repos skills --tag go --limit 20"
 	sub.Flags().BoolVar(&s.catalogCompact, "compact", false, "emit compact token-efficient output (repo, name, description, path)")
 	sub.Flags().IntVar(&s.repoLimit, "limit", 0, "maximum number of skills to display (0 shows all)")
+	sub.Flags().BoolVar(&s.showAll, "all", false, "include lazy and deferred explicit-scan repositories")
+}
+
+func (s *cliState) bindContextSubcommand(sub *cobra.Command) {
+	sub.Example = "  agent-repos context apps/sitehub\n  agent-repos context --exact hubs/agent-hub\n  agent-repos context apps/sitehub --json\n  agent-repos context apps/sitehub --max-instruction-chars 12000\n  agent-repos context apps/sitehub --full"
+	sub.Flags().BoolVar(&s.contextFull, "full", false, "disable instruction and skill truncation limits (still bounded by 512 KiB read cap)")
+	sub.Flags().IntVar(&s.contextMaxInstructionChars, "max-instruction-chars", ops.DefaultContextMaxInstructionChars, "max characters kept from AGENTS.md/CLAUDE.md (0 disables truncation)")
+	sub.Flags().IntVar(&s.contextMaxSkills, "max-skills", ops.DefaultContextMaxSkills, "max project-level skills listed per repository (0 shows all)")
+	sub.Flags().IntVar(&s.contextMaxSkillDescChars, "max-skill-desc-chars", ops.DefaultContextMaxSkillDescChars, "max characters kept per skill description (0 disables truncation)")
+	sub.Flags().IntVar(&s.contextRepoLimit, "limit", ops.DefaultContextRepoLimit, "maximum number of repositories to expand (0 shows all)")
 	sub.Flags().BoolVar(&s.showAll, "all", false, "include lazy and deferred explicit-scan repositories")
 }
 

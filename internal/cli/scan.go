@@ -168,7 +168,7 @@ func isManifestOnlyAction(req cliDiscoverRequest) bool {
 		return true
 	}
 	switch req.action {
-	case viewList, "workspace", searchAction, hooksActionRun, skillsAction:
+	case viewList, "workspace", searchAction, hooksActionRun, skillsAction, contextAction:
 		return !req.rf.RequiresInspect() && req.rf.Remote == ""
 	default:
 		return false

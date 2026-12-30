@@ -48,6 +48,10 @@ syncPrompt:
 #   showClean: all # all (default with clean divider), summary, hide
 #   progress: stream # stream (default: live events + progress bar), bar (single-line bar), log (line-by-line), off
 #   maxTokens: 2000 # default output token budget for --json/non-TTY (0 disables guardrail)
+# context:
+#   maxInstructionChars: 6000 # max characters kept from AGENTS.md / CLAUDE.md in `agent-repos context` (0 disables truncation)
+#   maxSkills: 20 # max project-level skills listed per repo in `agent-repos context` (0 shows all)
+#   maxSkillDescChars: 160 # max characters kept per skill description in `agent-repos context` (0 disables truncation)
 # tui:
 #   gitTool: lazygit # external Git TUI launched by 'g' (e.g. lazygit, gitui, or ["lazygit", "-ucd", "..."])
 #   startView: dashboard # dashboard (default) or browser (open two-pane control tower directly)

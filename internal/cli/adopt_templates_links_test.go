@@ -52,6 +52,27 @@ func TestInitTemplatesAndGitInit(t *testing.T) {
 	if _, err := manifest.Load(ws); err != nil {
 		t.Fatalf("generated workspace template failed to load: %v", err)
 	}
+	// Verify minimal companion AGENTS.md is generated for workspace template.
+	agentsData, err := os.ReadFile(filepath.Join(ws, "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("expected companion AGENTS.md for workspace template: %v", err)
+	}
+	if !strings.Contains(string(agentsData), "agent-repos context") {
+		t.Fatalf("companion AGENTS.md missing agent-repos context guidance:\n%s", string(agentsData))
+	}
+
+	// Existing AGENTS.md must never be overwritten when scaffolding a workspace.
+	keepDir := filepath.Join(d, "keep-agents")
+	if err := os.MkdirAll(keepDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(keepDir, "AGENTS.md"), []byte("# Custom Guide\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(t, keepDir, "init", "--git-init", "--template", "workspace")
+	if got, err := os.ReadFile(filepath.Join(keepDir, "AGENTS.md")); err != nil || string(got) != "# Custom Guide\n" {
+		t.Fatalf("existing AGENTS.md was overwritten: %q (err=%v)", string(got), err)
+	}
 
 	// Refuses to overwrite existing agent-repos.yaml when --template is explicitly passed.
 	if _, err := runWithErr(ws, "init", "--template", "minimal"); err == nil || !strings.Contains(err.Error(), "already exists") {
@@ -64,6 +85,13 @@ func TestInitTemplatesAndGitInit(t *testing.T) {
 		run(t, dir, "init", "--git-init", "--template", tmpl)
 		if _, err := manifest.Load(dir); err != nil {
 			t.Fatalf("template %s failed to load: %v", tmpl, err)
+		}
+		agentsExists := gitx.Exists(filepath.Join(dir, "AGENTS.md"))
+		if tmpl == "minimal" && agentsExists {
+			t.Fatalf("minimal template should not scaffold AGENTS.md")
+		}
+		if tmpl != "minimal" && !agentsExists {
+			t.Fatalf("template %s should scaffold companion AGENTS.md", tmpl)
 		}
 	}
 
