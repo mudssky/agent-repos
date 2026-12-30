@@ -166,3 +166,165 @@ description: Cut a release.
 		t.Fatalf("expected 2 skills in --full mode, got %d", fullDoc.Repos[0].ShownSkills)
 	}
 }
+
+func TestContextAndSkillsCLIPolicyInjectionNoPolicyAndNestedIsolation(t *testing.T) {
+	t.Setenv("AGENT_REPOS_CONFIG", filepath.Join(t.TempDir(), "global-config.yaml"))
+
+	root := t.TempDir()
+	mustGit(t, root, "init", "-q")
+	manifestYAML := `version: 1
+context:
+  excludeSkills:
+    - "fern-flow"
+  byPath:
+    "reference/**":
+      instructions: false
+      skills: false
+    "apps/*":
+      inject: "Shared apps guideline from root."
+    "apps/askify":
+      excludeSkills:
+        - "ui-ux-*"
+        - "!ui-ux-keep"
+      injectFiles:
+        - ".agent-repos/context/askify.md"
+repos:
+  apps/askify:
+    url: https://example.com/askify.git
+  reference/github/org/lib:
+    url: https://example.com/lib.git
+`
+	if err := os.WriteFile(filepath.Join(root, "agent-repos.yaml"), []byte(manifestYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".agent-repos", "context"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".agent-repos", "context", "askify.md"), []byte("# Askify Private\nUse parent scripts/publish.sh.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	askifyDir := filepath.Join(root, "apps", "askify")
+	refDir := filepath.Join(root, "reference", "github", "org", "lib")
+	for _, d := range []string{askifyDir, refDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustGit(t, d, "init", "-q")
+	}
+
+	// Child repo tries to re-enable itself via its own agent-repos.yaml — parent policy must still win!
+	nestedManifest := `version: 1
+context:
+  byPath:
+    "reference/github/org/lib":
+      instructions: true
+      skills: true
+repos: {}
+`
+	if err := os.WriteFile(filepath.Join(refDir, "agent-repos.yaml"), []byte(nestedManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(refDir, "AGENTS.md"), []byte("# Upstream Guide\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(askifyDir, "AGENTS.md"), []byte("# Askify Public\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	writeSkill := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSkill(filepath.Join(refDir, ".agents", "skills", "ref-skill", "SKILL.md"), "---\nname: ref-skill\ndescription: Upstream skill.\n---\n")
+	writeSkill(filepath.Join(askifyDir, ".agents", "skills", "fern-flow", "SKILL.md"), "---\nname: fern-flow\ndescription: Dup.\n---\n")
+	writeSkill(filepath.Join(askifyDir, ".agents", "skills", "ui-ux-drop", "SKILL.md"), "---\nname: ui-ux-drop\ndescription: Drop.\n---\n")
+	writeSkill(filepath.Join(askifyDir, ".agents", "skills", "ui-ux-keep", "SKILL.md"), "---\nname: ui-ux-keep\ndescription: Keep.\n---\n")
+
+	execCLI := func(args ...string) (string, error) {
+		cmd := NewCommand()
+		var out, errBuf bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errBuf)
+		fullArgs := append([]string{"-C", root, "--no-telemetry"}, args...)
+		cmd.SetArgs(fullArgs)
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	// 1. Reference repo stays disabled despite nested child manifest.
+	refOut, err := execCLI("context", "--exact", "reference/github/org/lib", "--json")
+	if err != nil {
+		t.Fatalf("context reference failed: %v\nout=%s", err, refOut)
+	}
+	var refDoc ops.RepoContextDocument
+	if err := json.Unmarshal([]byte(refOut), &refDoc); err != nil {
+		t.Fatalf("unmarshal refDoc: %v", err)
+	}
+	if !refDoc.Repos[0].InstructionsSkipped || !refDoc.Repos[0].SkillsSkipped {
+		t.Fatalf("expected parent policy to disable reference repo context, got %+v", refDoc.Repos[0])
+	}
+
+	// 2. --no-policy bypasses parent ignore policy on context.
+	refRawOut, err := execCLI("context", "--exact", "reference/github/org/lib", "--no-policy", "--json")
+	if err != nil {
+		t.Fatalf("context reference --no-policy failed: %v", err)
+	}
+	var refRawDoc ops.RepoContextDocument
+	if err := json.Unmarshal([]byte(refRawOut), &refRawDoc); err != nil {
+		t.Fatalf("unmarshal refRawDoc: %v", err)
+	}
+	if refRawDoc.Repos[0].InstructionsSkipped || refRawDoc.Repos[0].Instructions == nil || refRawDoc.Repos[0].TotalSkills != 1 {
+		t.Fatalf("expected --no-policy to read raw reference instructions and skill, got %+v", refRawDoc.Repos[0])
+	}
+
+	// 3. apps/askify gets stacked injections + filtered skills (ui-ux-keep preserved via !negation).
+	askOut, err := execCLI("context", "apps/askify", "--json")
+	if err != nil {
+		t.Fatalf("context apps/askify failed: %v", err)
+	}
+	var askDoc ops.RepoContextDocument
+	if err := json.Unmarshal([]byte(askOut), &askDoc); err != nil {
+		t.Fatalf("unmarshal askDoc: %v", err)
+	}
+	ask := askDoc.Repos[0]
+	if len(ask.Injected) != 2 || ask.Injected[0].Content != "Shared apps guideline from root." || ask.Injected[1].Path != ".agent-repos/context/askify.md" {
+		t.Fatalf("expected stacked root+file injections, got %+v", ask.Injected)
+	}
+	if len(ask.Skills) != 1 || ask.Skills[0].Name != "ui-ux-keep" || len(ask.SkippedSkills) != 2 {
+		t.Fatalf("expected only ui-ux-keep visible and 2 skipped, got skills=%+v skipped=%+v", ask.Skills, ask.SkippedSkills)
+	}
+
+	// 4. `agent-repos skills` honors the same policy and supports --no-policy.
+	skillsOut, err := execCLI("skills", "--json", "--compact")
+	if err != nil {
+		t.Fatalf("skills --json --compact failed: %v", err)
+	}
+	var skillsCompact ops.CompactRepoSkillsDocument
+	if err := json.Unmarshal([]byte(skillsOut), &skillsCompact); err != nil {
+		t.Fatalf("unmarshal skillsCompact: %v", err)
+	}
+	if skillsCompact.Total != 1 || len(skillsCompact.Skills) != 1 || skillsCompact.Skills[0].Name != "ui-ux-keep" {
+		t.Fatalf("expected only ui-ux-keep in policy-filtered skills, got %+v", skillsCompact)
+	}
+	if skillsCompact.SkippedByPolicy != 2 || len(skillsCompact.SkippedRepos) != 1 {
+		t.Fatalf("expected 2 skipped skills and 1 skipped repo, got %+v", skillsCompact)
+	}
+
+	skillsRawOut, err := execCLI("skills", "--no-policy", "--json", "--compact")
+	if err != nil {
+		t.Fatalf("skills --no-policy failed: %v", err)
+	}
+	var skillsRaw ops.CompactRepoSkillsDocument
+	if err := json.Unmarshal([]byte(skillsRawOut), &skillsRaw); err != nil {
+		t.Fatalf("unmarshal skillsRaw: %v", err)
+	}
+	if skillsRaw.Total != 4 {
+		t.Fatalf("expected all 4 raw skills with --no-policy, got %+v", skillsRaw)
+	}
+}

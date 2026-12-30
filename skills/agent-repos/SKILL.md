@@ -15,8 +15,8 @@ Query manifests directly (zero `git status` overhead) and keep context tight on 
 agent-repos list --sort recent --limit 20   # Recently active repos first (cheapest overview)
 agent-repos catalog --json --compact        # Compact JSON (path, desc, tags, lazy)
 agent-repos catalog @<group> --json         # Full metadata scoped to a group or --tag <tag>
-agent-repos context <repo>                  # One-shot child-repo entry: primary AGENTS.md/CLAUDE.md + L1 skill index (with char truncation & truncated-file list)
-agent-repos skills <repo|@group> --compact  # Inventory project-level skills across multiple repos (L1 frontmatter name & description)
+agent-repos context <repo>                  # One-shot child-repo entry: parent-injected context + primary AGENTS.md/CLAUDE.md + L1 skill index (honors context policy; --no-policy bypasses)
+agent-repos skills <repo|@group> --compact  # Inventory project-level skills across multiple repos (L1 frontmatter; honors context policy; --no-policy bypasses)
 agent-repos run -l <repo|@group>            # Discover scripts (.agent-repos.yaml, package.json, pyproject.toml)
 agent-repos status --dirty --json           # Scan only dirty repos (or pass <scope> / --sort recent --limit 20)
 ```

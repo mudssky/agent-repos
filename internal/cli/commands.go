@@ -135,12 +135,14 @@ func (s *cliState) bindSkillSubcommands(sub *cobra.Command, name string) {
 	sub.Example = "  agent-repos skills --exact infra/self-hosted-compose --compact\n  agent-repos skills infra/self-hosted-compose\n  agent-repos skills @apps --json --compact\n  agent-repos skills --tag go --limit 20"
 	sub.Flags().BoolVar(&s.catalogCompact, "compact", false, "emit compact token-efficient output (repo, name, description, path)")
 	sub.Flags().IntVar(&s.repoLimit, "limit", 0, "maximum number of skills to display (0 shows all)")
+	sub.Flags().BoolVar(&s.noPolicy, "no-policy", false, "bypass workspace context ignore/excludeSkills policies and show all raw skills")
 	sub.Flags().BoolVar(&s.showAll, "all", false, "include lazy and deferred explicit-scan repositories")
 }
 
 func (s *cliState) bindContextSubcommand(sub *cobra.Command) {
-	sub.Example = "  agent-repos context apps/sitehub\n  agent-repos context --exact hubs/agent-hub\n  agent-repos context apps/sitehub --json\n  agent-repos context apps/sitehub --max-instruction-chars 12000\n  agent-repos context apps/sitehub --full"
+	sub.Example = "  agent-repos context apps/sitehub\n  agent-repos context --exact hubs/agent-hub\n  agent-repos context apps/sitehub --json\n  agent-repos context apps/sitehub --max-instruction-chars 12000\n  agent-repos context apps/sitehub --full\n  agent-repos context reference/github/org/lib --no-policy"
 	sub.Flags().BoolVar(&s.contextFull, "full", false, "disable instruction and skill truncation limits (still bounded by 512 KiB read cap)")
+	sub.Flags().BoolVar(&s.noPolicy, "no-policy", false, "bypass workspace context ignore, excludeSkills, and parent-injection policies")
 	sub.Flags().IntVar(&s.contextMaxInstructionChars, "max-instruction-chars", ops.DefaultContextMaxInstructionChars, "max characters kept from AGENTS.md/CLAUDE.md (0 disables truncation)")
 	sub.Flags().IntVar(&s.contextMaxSkills, "max-skills", ops.DefaultContextMaxSkills, "max project-level skills listed per repository (0 shows all)")
 	sub.Flags().IntVar(&s.contextMaxSkillDescChars, "max-skill-desc-chars", ops.DefaultContextMaxSkillDescChars, "max characters kept per skill description (0 disables truncation)")

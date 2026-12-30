@@ -396,7 +396,7 @@ type Manifest struct {
 	View          map[string]string       `yaml:"view,omitempty"`
 	UI            map[string]string       `yaml:"ui,omitempty"`
 	Exec          map[string]string       `yaml:"exec,omitempty"`
-	Context       map[string]string       `yaml:"context,omitempty"`
+	Context       ContextPolicy           `yaml:"context,omitempty"`
 	Agent         map[string]string       `yaml:"agent"`
 	Version       int                     `yaml:"version"`
 	Desc          string                  `yaml:"desc,omitempty"`
@@ -737,6 +737,9 @@ func Load(dir string) (Manifest, error) {
 		return m, err
 	}
 	if err := validateManifestClonePolicy(file, &m.Clone); err != nil {
+		return m, err
+	}
+	if err := validateManifestContextPolicy(file, &m.Context); err != nil {
 		return m, err
 	}
 	if err := validateManifestReposAndHooks(file, m); err != nil {

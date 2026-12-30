@@ -119,6 +119,7 @@ flags:
   limit: "最多展示多少条仓库或运行记录（0 表示全部）"
   compact: "输出精简省 Token 的 JSON 结构（仅保留 path、desc、tags、lazy）"
   full: "在 context 输出中关闭指令文档与 Skill 字符裁剪上限"
+  no-policy: "临时忽略工作区 context 屏蔽、excludeSkills 与父仓注入策略，查看子仓原始内容"
   max-instruction-chars: "context 输出中 AGENTS.md/CLAUDE.md 保留的最大字符数（0 表示不裁剪）"
   max-skills: "context 输出中单仓最多展示的项目级 Skill 条数（0 表示全部）"
   max-skill-desc-chars: "context 输出中每条 Skill 描述保留的最大字符数（0 表示不裁剪）"

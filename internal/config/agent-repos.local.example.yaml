@@ -52,6 +52,16 @@ syncPrompt:
 #   maxInstructionChars: 6000 # max characters kept from AGENTS.md / CLAUDE.md in `agent-repos context` (0 disables truncation)
 #   maxSkills: 20 # max project-level skills listed per repo in `agent-repos context` (0 shows all)
 #   maxSkillDescChars: 160 # max characters kept per skill description in `agent-repos context` (0 disables truncation)
+#   excludeSkills: # hide matching project-level skills across all repos (exact name, glob, or "!name" to re-include)
+#     - "fern-flow"
+#   byPath: # workspace-only per-path context ignore & parent-injection rules (most specific wins for booleans; broad->specific stacks for excludeSkills/inject)
+#     "reference/**":
+#       instructions: false
+#       skills: false
+#     "apps/example":
+#       excludeSkills: ["ui-ux-*"]
+#       inject: "Private release scripts live in parent scripts/."
+#       injectFiles: [".agent-repos/context/example.md"]
 # tui:
 #   gitTool: lazygit # external Git TUI launched by 'g' (e.g. lazygit, gitui, or ["lazygit", "-ucd", "..."])
 #   startView: dashboard # dashboard (default) or browser (open two-pane control tower directly)

@@ -40,8 +40,8 @@ description: agent-repos（短命令 repos）全部常用子命令、短别名�
 | `agent-repos workspace` | — | 导出 VS Code 多根 `.code-workspace` 文件 |
 | `agent-repos config` | — | 查看或设置本机/全局偏好配置 |
 | `agent-repos catalog` | — | 自动生成 Markdown / JSON 仓库目录文档（支持 `--compact`、`--sort recent`、`--limit`、`--write`） |
-| `agent-repos context` | `ctx` | 一次获取子仓主指令文档（`AGENTS.md`/`CLAUDE.md`）与项目级 Skill 索引，支持可配置字符裁剪与裁剪文件清单提示 |
-| `agent-repos skills` | — | 渐进式发现所选子仓的项目级 Skill（仅解析 frontmatter `name` 与 `description`，软链去重，支持 `--compact`、`--limit`） |
+| `agent-repos context` | `ctx` | 一次获取子仓主指令文档（`AGENTS.md`/`CLAUDE.md`）与项目级 Skill 索引，支持字符裁剪、`context.byPath` 按仓屏蔽/父仓上下文注入与 `--no-policy` |
+| `agent-repos skills` | — | 渐进式发现所选子仓的项目级 Skill（仅解析 frontmatter `name` 与 `description`，软链去重，遵循 `context` 策略，支持 `--compact`、`--limit`、`--no-policy`） |
 | `agent-repos doctor` | — | 诊断 Git 环境、清单规范与 `.gitignore` 健康度 |
 | `agent-repos skill` | — | 安装或检查内置编程 Agent Skill |
 | `agent-repos update` | — | 升级 CLI 并自动刷新已安装的本机全局 Skill（`--no-sync-skill` 可跳过） |

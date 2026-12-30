@@ -119,6 +119,7 @@ flags:
   limit: "maximum number of items or runs to display (0 shows all)"
   compact: "emit compact token-efficient JSON output (path, desc, tags, lazy)"
   full: "disable instruction and skill truncation limits in context output"
+  no-policy: "bypass workspace context ignore, excludeSkills, and parent-injection policies"
   max-instruction-chars: "max characters kept from AGENTS.md/CLAUDE.md in context output (0 disables truncation)"
   max-skills: "max project-level skills listed per repository in context output (0 shows all)"
   max-skill-desc-chars: "max characters kept per skill description in context output (0 disables truncation)"

@@ -12,6 +12,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
@@ -50,12 +51,14 @@ type RepoSkillsGroup struct {
 
 // RepoSkillsDocument is the structured result emitted by `agent-repos skills`.
 type RepoSkillsDocument struct {
-	Root      string            `json:"root,omitempty"`
-	Total     int               `json:"total"`
-	Shown     int               `json:"shown,omitempty"`
-	Truncated bool              `json:"truncated,omitempty"`
-	Hint      string            `json:"hint,omitempty"`
-	Repos     []RepoSkillsGroup `json:"repos"`
+	Root            string            `json:"root,omitempty"`
+	Total           int               `json:"total"`
+	Shown           int               `json:"shown,omitempty"`
+	Truncated       bool              `json:"truncated,omitempty"`
+	Hint            string            `json:"hint,omitempty"`
+	SkippedByPolicy int               `json:"skippedByPolicy,omitempty"`
+	SkippedRepos    []string          `json:"skippedRepos,omitempty"`
+	Repos           []RepoSkillsGroup `json:"repos"`
 }
 
 // CompactRepoSkill is the token-efficient flat entry emitted by `agent-repos skills --json --compact`.
@@ -68,11 +71,13 @@ type CompactRepoSkill struct {
 
 // CompactRepoSkillsDocument is the compact JSON projection of RepoSkillsDocument for AI agents.
 type CompactRepoSkillsDocument struct {
-	Total     int                `json:"total"`
-	Shown     int                `json:"shown,omitempty"`
-	Truncated bool               `json:"truncated,omitempty"`
-	Hint      string             `json:"hint,omitempty"`
-	Skills    []CompactRepoSkill `json:"skills"`
+	Total           int                `json:"total"`
+	Shown           int                `json:"shown,omitempty"`
+	Truncated       bool               `json:"truncated,omitempty"`
+	Hint            string             `json:"hint,omitempty"`
+	SkippedByPolicy int                `json:"skippedByPolicy,omitempty"`
+	SkippedRepos    []string           `json:"skippedRepos,omitempty"`
+	Skills          []CompactRepoSkill `json:"skills"`
 }
 
 // RepoSkillsRenderOptions controls how `agent-repos skills` formats its output.
@@ -90,24 +95,18 @@ type skillFrontmatter struct {
 // RepoSkillSearchRoots, parsing only YAML frontmatter (name + description) and
 // deduplicating symlinked SKILL.md targets.
 func DiscoverRepoSkills(root string, repos []workspace.Repository, limit int) RepoSkillsDocument {
+	return DiscoverRepoSkillsWithPolicy(root, repos, limit, nil)
+}
+
+// DiscoverRepoSkillsWithPolicy scans selected repositories while honoring an optional
+// workspace ContextPolicy (skills: false and excludeSkills).
+func DiscoverRepoSkillsWithPolicy(root string, repos []workspace.Repository, limit int, pol *config.ContextPolicy) RepoSkillsDocument {
 	doc := RepoSkillsDocument{
 		Root:  root,
 		Repos: []RepoSkillsGroup{},
 	}
 
-	// Sort repositories deterministically; keep root "." first if present, then path order.
-	sorted := make([]workspace.Repository, len(repos))
-	copy(sorted, repos)
-	sort.Slice(sorted, func(i, j int) bool {
-		if sorted[i].Path == "." && sorted[j].Path != "." {
-			return true
-		}
-		if sorted[i].Path != "." && sorted[j].Path == "." {
-			return false
-		}
-		return sorted[i].Path < sorted[j].Path
-	})
-
+	sorted := sortContextRepos(repos)
 	seenReal := make(map[string]bool)
 	var allGroups []RepoSkillsGroup
 	total := 0
@@ -116,7 +115,12 @@ func DiscoverRepoSkills(root string, repos []workspace.Repository, limit int) Re
 		if r.Missing || strings.TrimSpace(r.Dir) == "" {
 			continue
 		}
-		skills := scanRepoSkillDirs(root, r, seenReal)
+		skills, repoSkipped, skippedCount := discoverSingleRepoSkills(root, r, seenReal, pol)
+		if repoSkipped {
+			doc.SkippedRepos = append(doc.SkippedRepos, r.Path)
+			continue
+		}
+		doc.SkippedByPolicy += skippedCount
 		if len(skills) == 0 {
 			continue
 		}
@@ -132,27 +136,72 @@ func DiscoverRepoSkills(root string, repos []workspace.Repository, limit int) Re
 		doc.Truncated = true
 		doc.Shown = limit
 		doc.Hint = fmt.Sprintf("... showing %d of %d skills (use --limit 0, path, @group, or --tag to narrow scope)", limit, total)
-		remaining := limit
-		for _, g := range allGroups {
-			if remaining <= 0 {
-				break
-			}
-			if len(g.Skills) <= remaining {
-				doc.Repos = append(doc.Repos, g)
-				remaining -= len(g.Skills)
-			} else {
-				doc.Repos = append(doc.Repos, RepoSkillsGroup{
-					Repo:   g.Repo,
-					Skills: g.Skills[:remaining],
-				})
-				remaining = 0
-			}
-		}
+		doc.Repos = sliceRepoSkillsGroups(allGroups, limit)
 		return doc
 	}
 
 	doc.Repos = allGroups
 	return doc
+}
+
+func discoverSingleRepoSkills(
+	root string,
+	r workspace.Repository,
+	seenReal map[string]bool,
+	pol *config.ContextPolicy,
+) (skills []RepoSkillEntry, repoSkipped bool, skippedCount int) {
+	var repoPolicy *config.ResolvedRepoContextPolicy
+	if pol != nil && !pol.IsEmpty() {
+		rp := pol.ResolveRepo(r.Path)
+		repoPolicy = &rp
+		if !rp.SkillsEnabled {
+			return nil, true, 0
+		}
+	}
+	skills = scanRepoSkillDirs(root, r, seenReal)
+	if repoPolicy != nil && len(repoPolicy.ExcludeRules) > 0 && len(skills) > 0 {
+		filtered, skipped := filterSkillsByPolicy(skills, repoPolicy)
+		return filtered, false, len(skipped)
+	}
+	return skills, false, 0
+}
+
+func sliceRepoSkillsGroups(allGroups []RepoSkillsGroup, limit int) []RepoSkillsGroup {
+	out := make([]RepoSkillsGroup, 0, len(allGroups))
+	remaining := limit
+	for _, g := range allGroups {
+		if remaining <= 0 {
+			break
+		}
+		if len(g.Skills) <= remaining {
+			out = append(out, g)
+			remaining -= len(g.Skills)
+			continue
+		}
+		out = append(out, RepoSkillsGroup{
+			Repo:   g.Repo,
+			Skills: g.Skills[:remaining],
+		})
+		remaining = 0
+	}
+	return out
+}
+
+func filterSkillsByPolicy(skills []RepoSkillEntry, pol *config.ResolvedRepoContextPolicy) ([]RepoSkillEntry, []SkippedSkillNotice) {
+	kept := make([]RepoSkillEntry, 0, len(skills))
+	var skipped []SkippedSkillNotice
+	for _, sk := range skills {
+		if excluded, src := pol.ShouldExcludeSkill(sk.Name); excluded {
+			skipped = append(skipped, SkippedSkillNotice{
+				Name:   sk.Name,
+				Path:   sk.Path,
+				Source: src,
+			})
+			continue
+		}
+		kept = append(kept, sk)
+	}
+	return kept, skipped
 }
 
 func scanRepoSkillDirs(workspaceRoot string, repo workspace.Repository, seenReal map[string]bool) []RepoSkillEntry {
@@ -355,10 +404,10 @@ func RenderRepoSkills(l i18n.Language, out io.Writer, doc RepoSkillsDocument, op
 		return renderRepoSkillsJSON(out, doc, opts.Compact)
 	}
 	if len(doc.Repos) == 0 {
-		return renderRepoSkillsEmpty(l, out)
+		return renderRepoSkillsEmpty(l, out, doc)
 	}
 	if opts.Compact {
-		return renderRepoSkillsCompactText(out, doc)
+		return renderRepoSkillsCompactText(l, out, doc)
 	}
 	return renderRepoSkillsGroupedText(l, out, doc)
 }
@@ -370,11 +419,13 @@ func renderRepoSkillsJSON(out io.Writer, doc RepoSkillsDocument, compact bool) e
 		return enc.Encode(doc)
 	}
 	flat := CompactRepoSkillsDocument{
-		Total:     doc.Total,
-		Shown:     doc.Shown,
-		Truncated: doc.Truncated,
-		Hint:      doc.Hint,
-		Skills:    make([]CompactRepoSkill, 0, doc.Total),
+		Total:           doc.Total,
+		Shown:           doc.Shown,
+		Truncated:       doc.Truncated,
+		Hint:            doc.Hint,
+		SkippedByPolicy: doc.SkippedByPolicy,
+		SkippedRepos:    doc.SkippedRepos,
+		Skills:          make([]CompactRepoSkill, 0, doc.Total),
 	}
 	for _, g := range doc.Repos {
 		for _, sk := range g.Skills {
@@ -389,7 +440,23 @@ func renderRepoSkillsJSON(out io.Writer, doc RepoSkillsDocument, compact bool) e
 	return enc.Encode(flat)
 }
 
-func renderRepoSkillsEmpty(l i18n.Language, out io.Writer) error {
+func renderRepoSkillsEmpty(l i18n.Language, out io.Writer, doc RepoSkillsDocument) error {
+	if doc.SkippedByPolicy > 0 || len(doc.SkippedRepos) > 0 {
+		if l == skillLangZH {
+			_, err := fmt.Fprintf(
+				out,
+				"所选仓库中未发现可见的项目级 Skill（已按 context 策略跳过 %d 个仓库、%d 条 Skill；加 --no-policy 查看全部）。\n",
+				len(doc.SkippedRepos), doc.SkippedByPolicy,
+			)
+			return err
+		}
+		_, err := fmt.Fprintf(
+			out,
+			"No visible project-level skills found (%d repo(s), %d skill(s) skipped by context policy; pass --no-policy to show all).\n",
+			len(doc.SkippedRepos), doc.SkippedByPolicy,
+		)
+		return err
+	}
 	if l == skillLangZH {
 		_, err := fmt.Fprintln(out, "所选仓库中未发现项目级 Skill。")
 		return err
@@ -398,7 +465,31 @@ func renderRepoSkillsEmpty(l i18n.Language, out io.Writer) error {
 	return err
 }
 
-func renderRepoSkillsCompactText(out io.Writer, doc RepoSkillsDocument) error {
+func renderRepoSkillsPolicyFooter(l i18n.Language, out io.Writer, doc RepoSkillsDocument, leadingBlank bool) error {
+	if doc.SkippedByPolicy == 0 && len(doc.SkippedRepos) == 0 {
+		return nil
+	}
+	prefix := ""
+	if leadingBlank {
+		prefix = "\n"
+	}
+	if l == skillLangZH {
+		_, err := fmt.Fprintf(
+			out,
+			"%s[已按 context 策略跳过 %d 个仓库、%d 条 Skill；加 --no-policy 查看全部]\n",
+			prefix, len(doc.SkippedRepos), doc.SkippedByPolicy,
+		)
+		return err
+	}
+	_, err := fmt.Fprintf(
+		out,
+		"%s[%d repo(s), %d skill(s) skipped by context policy; pass --no-policy to show all]\n",
+		prefix, len(doc.SkippedRepos), doc.SkippedByPolicy,
+	)
+	return err
+}
+
+func renderRepoSkillsCompactText(l i18n.Language, out io.Writer, doc RepoSkillsDocument) error {
 	for _, g := range doc.Repos {
 		for _, sk := range g.Skills {
 			desc := truncateRunes(sk.Description, compactSkillDescMaxRunes)
@@ -414,10 +505,11 @@ func renderRepoSkillsCompactText(out io.Writer, doc RepoSkillsDocument) error {
 		}
 	}
 	if doc.Truncated && doc.Hint != "" {
-		_, err := fmt.Fprintln(out, doc.Hint)
-		return err
+		if _, err := fmt.Fprintln(out, doc.Hint); err != nil {
+			return err
+		}
 	}
-	return nil
+	return renderRepoSkillsPolicyFooter(l, out, doc, false)
 }
 
 func renderRepoSkillsGroupedText(l i18n.Language, out io.Writer, doc RepoSkillsDocument) error {
@@ -441,7 +533,7 @@ func renderRepoSkillsGroupedText(l i18n.Language, out io.Writer, doc RepoSkillsD
 			return err
 		}
 	}
-	return nil
+	return renderRepoSkillsPolicyFooter(l, out, doc, true)
 }
 
 func renderRepoSkillGroupHeader(l i18n.Language, out io.Writer, g RepoSkillsGroup) error {

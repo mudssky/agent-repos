@@ -14,14 +14,22 @@ import (
 func (m Manifest) SharedPreferences() map[string]string {
 	values := map[string]string{}
 	for section, entries := range map[string]map[string]string{
-		"ui":      m.UI,
-		"exec":    m.Exec,
-		"view":    m.View,
-		"context": m.Context,
+		"ui":   m.UI,
+		"exec": m.Exec,
+		"view": m.View,
 	} {
 		for k, v := range entries {
 			values[section+"."+k] = v
 		}
+	}
+	if m.Context.MaxInstructionChars.Set {
+		values["context.maxInstructionChars"] = strconv.Itoa(m.Context.MaxInstructionChars.Value)
+	}
+	if m.Context.MaxSkills.Set {
+		values["context.maxSkills"] = strconv.Itoa(m.Context.MaxSkills.Value)
+	}
+	if m.Context.MaxSkillDescChars.Set {
+		values["context.maxSkillDescChars"] = strconv.Itoa(m.Context.MaxSkillDescChars.Value)
 	}
 	return values
 }

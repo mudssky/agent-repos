@@ -147,6 +147,7 @@ type cliState struct {
 	contextMaxSkills           int
 	contextMaxSkillDescChars   int
 	contextRepoLimit           int
+	noPolicy                   bool
 	execAllowExit              []string
 	searchFilesOnly            bool
 	searchIgnoreCase           bool
@@ -387,7 +388,7 @@ func (s *cliState) dispatchManifestQueryAction(
 		budget.totalItems, budget.breakdown = total, bd
 		return true, err
 	case skillsAction:
-		total, bd, err := runSkillsCLI(ctx, l, out, root, w, selectors, s.rf, localLimit, s.repoLimit, s.asJSON, s.catalogCompact)
+		total, bd, err := runSkillsCLI(ctx, l, out, root, w, selectors, s.rf, localLimit, s.repoLimit, s.asJSON, s.catalogCompact, s.noPolicy)
 		budget.totalItems, budget.breakdown = total, bd
 		return true, err
 	case contextAction:

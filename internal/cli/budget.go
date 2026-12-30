@@ -191,7 +191,7 @@ func runSkillsCLI(
 	rf workspace.Filter,
 	localLimit int,
 	skillLimit int,
-	asJSON, compact bool,
+	asJSON, compact, noPolicy bool,
 ) (int, map[string]int, error) {
 	if skillLimit < 0 {
 		return 0, nil, fmt.Errorf("--limit must be >= 0 (got %d)", skillLimit)
@@ -200,7 +200,17 @@ func runSkillsCLI(
 	if err != nil {
 		return 0, nil, err
 	}
-	doc := ops.DiscoverRepoSkills(root, repos, skillLimit)
+	var policy *config.ContextPolicy
+	if !noPolicy {
+		pol, perr := config.LoadContextPolicyContext(ctx, root)
+		if perr != nil {
+			return 0, nil, perr
+		}
+		if !pol.IsEmpty() {
+			policy = &pol
+		}
+	}
+	doc := ops.DiscoverRepoSkillsWithPolicy(root, repos, skillLimit, policy)
 	telemetry.RecordExtra(ctx, "item_count", doc.Total)
 	if doc.Truncated {
 		telemetry.RecordExtra(ctx, "shown_count", doc.Shown)
@@ -227,6 +237,16 @@ func (s *cliState) runContextCLI(
 	opts, err := s.resolveContextOptions(cmd, resolved)
 	if err != nil {
 		return err
+	}
+	opts.NoPolicy = s.noPolicy
+	if !s.noPolicy {
+		pol, perr := config.LoadContextPolicyContext(ctx, root)
+		if perr != nil {
+			return perr
+		}
+		if !pol.IsEmpty() {
+			opts.Policy = &pol
+		}
 	}
 	rf := s.rf
 	if len(selectors) == 0 && !rf.HasDynamic() && rf.Tag == "" && rf.Kind == "" && !rf.Exact {

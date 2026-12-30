@@ -544,24 +544,11 @@ func parseConfigSection(file, key string, value *yaml.Node, requireUntracked boo
 	seenSpecial := map[string]bool{}
 	for j := 0; j < len(value.Content); j += 2 {
 		subKey, v := value.Content[j].Value, value.Content[j+1]
-		if (key == "scan" || key == "sync") && subKey == "explicit" {
-			fullKey := key + ".explicit"
-			if !requireUntracked {
-				return fmt.Errorf("%s: %s is only supported in workspace %s", file, fullKey, LocalName)
-			}
-			if seenSpecial[subKey] {
-				return fmt.Errorf("%s: duplicate preference %q", file, fullKey)
-			}
-			seenSpecial[subKey] = true
-			if _, err := parseExplicitPathListNode(file, fullKey, v); err != nil {
-				return err
-			}
-			continue
+		handled, err := parseConfigSpecialSectionEntry(file, key, subKey, v, requireUntracked, seenSpecial)
+		if err != nil {
+			return err
 		}
-		if key == "clone" && (subKey == "recursiveByPlatform" || subKey == "recursiveByPath") {
-			if err := validateClonePolicyMapEntry(file, subKey, v, requireUntracked, seenSpecial); err != nil {
-				return err
-			}
+		if handled {
 			continue
 		}
 		k := key + "." + subKey
@@ -578,6 +565,28 @@ func parseConfigSection(file, key string, value *yaml.Node, requireUntracked boo
 		values[k] = v.Value
 	}
 	return nil
+}
+
+func parseConfigSpecialSectionEntry(file, key, subKey string, v *yaml.Node, requireUntracked bool, seenSpecial map[string]bool) (bool, error) {
+	switch {
+	case (key == "scan" || key == "sync") && subKey == "explicit":
+		fullKey := key + ".explicit"
+		if !requireUntracked {
+			return true, fmt.Errorf("%s: %s is only supported in workspace %s", file, fullKey, LocalName)
+		}
+		if seenSpecial[subKey] {
+			return true, fmt.Errorf("%s: duplicate preference %q", file, fullKey)
+		}
+		seenSpecial[subKey] = true
+		_, err := parseExplicitPathListNode(file, fullKey, v)
+		return true, err
+	case key == "clone" && (subKey == "recursiveByPlatform" || subKey == "recursiveByPath"):
+		return true, validateClonePolicyMapEntry(file, subKey, v, requireUntracked, seenSpecial)
+	case key == "context" && (subKey == contextKeyExcludeSkills || subKey == contextKeyByPath):
+		return true, validateContextPolicyEntry(file, subKey, v, requireUntracked, seenSpecial)
+	default:
+		return false, nil
+	}
 }
 
 func parseExplicitPathListNode(file, fieldName string, node *yaml.Node) ([]string, error) {

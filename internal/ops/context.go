@@ -12,7 +12,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/mudssky/agent-repos/internal/config"
 	"github.com/mudssky/agent-repos/internal/i18n"
+	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
 
@@ -35,7 +37,7 @@ var repoInstructionCandidates = []string{
 	"CLAUDE.md",
 }
 
-// ContextOptions controls truncation bounds for `agent-repos context`.
+// ContextOptions controls truncation bounds and policy filtering for `agent-repos context`.
 // A zero value for MaxInstructionChars, MaxSkills, MaxSkillDescChars, or RepoLimit disables that cap.
 type ContextOptions struct {
 	MaxInstructionChars int
@@ -43,6 +45,8 @@ type ContextOptions struct {
 	MaxSkillDescChars   int
 	RepoLimit           int
 	Full                bool
+	NoPolicy            bool
+	Policy              *config.ContextPolicy
 }
 
 // DefaultContextOptions returns the built-in safe truncation defaults for `agent-repos context`.
@@ -89,20 +93,50 @@ type TruncatedFileNotice struct {
 	ReadCapped bool   `json:"readCapped,omitempty"`
 }
 
-// RepoContextEntry holds the combined instruction document and L1 project-level skill index
-// collected for a single repository.
+// RepoInjectedContext describes one parent-workspace context block (inline text or file)
+// injected for a child repository by workspace context.byPath policy.
+type RepoInjectedContext struct {
+	Source     string `json:"source"`
+	Path       string `json:"path,omitempty"`
+	Content    string `json:"content,omitempty"`
+	Missing    bool   `json:"missing,omitempty"`
+	Error      string `json:"error,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	ReadCapped bool   `json:"readCapped,omitempty"`
+	ShownChars int    `json:"shownChars,omitempty"`
+	TotalChars int    `json:"totalChars,omitempty"`
+	ShownLines int    `json:"shownLines,omitempty"`
+	TotalLines int    `json:"totalLines,omitempty"`
+	TotalBytes int64  `json:"totalBytes,omitempty"`
+}
+
+// SkippedSkillNotice records a project-level skill hidden by workspace context.excludeSkills policy.
+type SkippedSkillNotice struct {
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	Source string `json:"source"`
+}
+
+// RepoContextEntry holds the combined parent-injected context, instruction document, and L1
+// project-level skill index collected for a single repository.
 type RepoContextEntry struct {
-	Repo                  string                  `json:"repo"`
-	Desc                  string                  `json:"desc,omitempty"`
-	Tags                  []string                `json:"tags,omitempty"`
-	Missing               bool                    `json:"missing,omitempty"`
-	Instructions          *RepoInstructionContext `json:"instructions,omitempty"`
-	OtherInstructionFiles []string                `json:"otherInstructionFiles,omitempty"`
-	Skills                []RepoSkillEntry        `json:"skills"`
-	TotalSkills           int                     `json:"totalSkills"`
-	ShownSkills           int                     `json:"shownSkills"`
-	SkillsTruncated       bool                    `json:"skillsTruncated,omitempty"`
-	SkillsHint            string                  `json:"skillsHint,omitempty"`
+	Repo                     string                  `json:"repo"`
+	Desc                     string                  `json:"desc,omitempty"`
+	Tags                     []string                `json:"tags,omitempty"`
+	Missing                  bool                    `json:"missing,omitempty"`
+	Injected                 []RepoInjectedContext   `json:"injected,omitempty"`
+	Instructions             *RepoInstructionContext `json:"instructions,omitempty"`
+	InstructionsSkipped      bool                    `json:"instructionsSkipped,omitempty"`
+	InstructionsPolicySource string                  `json:"instructionsPolicySource,omitempty"`
+	OtherInstructionFiles    []string                `json:"otherInstructionFiles,omitempty"`
+	Skills                   []RepoSkillEntry        `json:"skills"`
+	TotalSkills              int                     `json:"totalSkills"`
+	ShownSkills              int                     `json:"shownSkills"`
+	SkillsTruncated          bool                    `json:"skillsTruncated,omitempty"`
+	SkillsHint               string                  `json:"skillsHint,omitempty"`
+	SkillsSkipped            bool                    `json:"skillsSkipped,omitempty"`
+	SkillsPolicySource       string                  `json:"skillsPolicySource,omitempty"`
+	SkippedSkills            []SkippedSkillNotice    `json:"skippedSkills,omitempty"`
 }
 
 // RepoContextDocument is the structured result emitted by `agent-repos context`.
@@ -195,19 +229,43 @@ func collectSingleRepoContext(
 		return entry, nil
 	}
 
-	var notices []TruncatedFileNotice
-	inst, others, instNotice := readPrimaryInstruction(workspaceRoot, repo, opts.MaxInstructionChars)
-	entry.Instructions = inst
-	entry.OtherInstructionFiles = others
-	if instNotice != nil {
-		notices = append(notices, *instNotice)
+	var repoPolicy *config.ResolvedRepoContextPolicy
+	if !opts.NoPolicy && opts.Policy != nil && !opts.Policy.IsEmpty() {
+		rp := opts.Policy.ResolveRepo(repo.Path)
+		repoPolicy = &rp
 	}
 
-	skills, totalSkills, skillsTruncated, skillNotices := collectRepoContextSkills(workspaceRoot, repo, opts)
+	var notices []TruncatedFileNotice
+	if repoPolicy != nil && len(repoPolicy.Injections) > 0 {
+		injected, injNotices := collectInjectedContext(workspaceRoot, repo.Path, repoPolicy.Injections, opts.MaxInstructionChars)
+		entry.Injected = injected
+		notices = append(notices, injNotices...)
+	}
+
+	if repoPolicy != nil && !repoPolicy.InstructionsEnabled {
+		entry.InstructionsSkipped = true
+		entry.InstructionsPolicySource = repoPolicy.InstructionsSource
+	} else {
+		inst, others, instNotice := readPrimaryInstruction(workspaceRoot, repo, opts.MaxInstructionChars)
+		entry.Instructions = inst
+		entry.OtherInstructionFiles = others
+		if instNotice != nil {
+			notices = append(notices, *instNotice)
+		}
+	}
+
+	if repoPolicy != nil && !repoPolicy.SkillsEnabled {
+		entry.SkillsSkipped = true
+		entry.SkillsPolicySource = repoPolicy.SkillsSource
+		return entry, notices
+	}
+
+	skills, totalSkills, skillsTruncated, skippedSkills, skillNotices := collectRepoContextSkills(workspaceRoot, repo, opts, repoPolicy)
 	entry.Skills = skills
 	entry.TotalSkills = totalSkills
 	entry.ShownSkills = len(skills)
 	entry.SkillsTruncated = skillsTruncated
+	entry.SkippedSkills = skippedSkills
 	if skillsTruncated {
 		entry.SkillsHint = fmt.Sprintf(
 			"... showing %d of %d skills (run `agent-repos skills --exact %s --limit 0` for full list)",
@@ -218,6 +276,141 @@ func collectSingleRepoContext(
 	}
 	notices = append(notices, skillNotices...)
 	return entry, notices
+}
+
+func collectInjectedContext(
+	workspaceRoot, repoPath string,
+	specs []config.ContextInjectionSpec,
+	maxChars int,
+) ([]RepoInjectedContext, []TruncatedFileNotice) {
+	items := make([]RepoInjectedContext, 0, len(specs))
+	var notices []TruncatedFileNotice
+	for _, spec := range specs {
+		if spec.File == "" {
+			items = append(items, buildInlineInjectedContext(spec.Source, spec.Text, maxChars))
+			continue
+		}
+		item, notice := loadInjectedFile(workspaceRoot, repoPath, spec.Source, spec.File, maxChars)
+		items = append(items, item)
+		if notice != nil {
+			notices = append(notices, *notice)
+		}
+	}
+	return items, notices
+}
+
+func buildInlineInjectedContext(source, raw string, maxChars int) RepoInjectedContext {
+	text := strings.ReplaceAll(raw, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	text = strings.TrimRight(text, "\n")
+
+	totalChars := utf8.RuneCountInString(text)
+	totalLines := countTextLines(text)
+	shown := text
+	truncated := false
+	if maxChars > 0 && totalChars > maxChars {
+		shown = truncateTextAtLineBoundary(text, maxChars)
+		truncated = true
+	}
+	return RepoInjectedContext{
+		Source:     source,
+		Content:    shown,
+		Truncated:  truncated,
+		ShownChars: utf8.RuneCountInString(shown),
+		TotalChars: totalChars,
+		ShownLines: countTextLines(shown),
+		TotalLines: totalLines,
+	}
+}
+
+func loadInjectedFile(
+	workspaceRoot, repoPath, source, relPath string,
+	maxChars int,
+) (RepoInjectedContext, *TruncatedFileNotice) {
+	fullPath, missing, err := resolveWorkspaceSafeFile(workspaceRoot, relPath)
+	if missing {
+		return RepoInjectedContext{
+			Source:  source,
+			Path:    relPath,
+			Missing: true,
+		}, nil
+	}
+	if err != nil {
+		return RepoInjectedContext{
+			Source: source,
+			Path:   relPath,
+			Error:  err.Error(),
+		}, nil
+	}
+	inst, ok := loadInstructionFile(fullPath, relPath, maxChars)
+	if !ok {
+		return RepoInjectedContext{
+			Source: source,
+			Path:   relPath,
+			Error:  "failed to read injected file",
+		}, nil
+	}
+	item := RepoInjectedContext{
+		Source:     source,
+		Path:       inst.Path,
+		Content:    inst.Content,
+		Truncated:  inst.Truncated,
+		ReadCapped: inst.ReadCapped,
+		ShownChars: inst.ShownChars,
+		TotalChars: inst.TotalChars,
+		ShownLines: inst.ShownLines,
+		TotalLines: inst.TotalLines,
+		TotalBytes: inst.TotalBytes,
+	}
+	var notice *TruncatedFileNotice
+	if inst.Truncated {
+		notice = &TruncatedFileNotice{
+			Repo:       repoPath,
+			Path:       inst.Path,
+			Kind:       "injected",
+			ShownChars: inst.ShownChars,
+			TotalChars: inst.TotalChars,
+			ShownLines: inst.ShownLines,
+			TotalLines: inst.TotalLines,
+			TotalBytes: inst.TotalBytes,
+			ReadCapped: inst.ReadCapped,
+		}
+	}
+	return item, notice
+}
+
+func resolveWorkspaceSafeFile(workspaceRoot, relPath string) (fullPath string, missing bool, err error) {
+	cleaned, err := manifest.ValidateContextInjectFile(relPath)
+	if err != nil {
+		return "", false, err
+	}
+	candidate := filepath.Join(workspaceRoot, filepath.FromSlash(cleaned))
+	info, statErr := os.Stat(candidate)
+	if os.IsNotExist(statErr) {
+		return "", true, nil
+	}
+	if statErr != nil {
+		return "", false, statErr
+	}
+	if !info.Mode().IsRegular() {
+		return "", false, fmt.Errorf("injected path is not a regular file: %s", cleaned)
+	}
+	realRoot, err := filepath.EvalSymlinks(workspaceRoot)
+	if err != nil {
+		realRoot, err = filepath.Abs(workspaceRoot)
+		if err != nil {
+			return "", false, err
+		}
+	}
+	realFile, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", false, err
+	}
+	relCheck, err := filepath.Rel(realRoot, realFile)
+	if err != nil || !filepath.IsLocal(relCheck) || relCheck == "." || strings.HasPrefix(relCheck, "..") {
+		return "", false, fmt.Errorf("injected file escapes workspace root: %s", cleaned)
+	}
+	return realFile, false, nil
 }
 
 func readPrimaryInstruction(
@@ -323,11 +516,16 @@ func collectRepoContextSkills(
 	workspaceRoot string,
 	repo workspace.Repository,
 	opts ContextOptions,
-) ([]RepoSkillEntry, int, bool, []TruncatedFileNotice) {
+	repoPolicy *config.ResolvedRepoContextPolicy,
+) ([]RepoSkillEntry, int, bool, []SkippedSkillNotice, []TruncatedFileNotice) {
 	all := scanRepoSkillDirs(workspaceRoot, repo, make(map[string]bool))
+	var skipped []SkippedSkillNotice
+	if repoPolicy != nil && len(repoPolicy.ExcludeRules) > 0 && len(all) > 0 {
+		all, skipped = filterSkillsByPolicy(all, repoPolicy)
+	}
 	total := len(all)
 	if total == 0 {
-		return []RepoSkillEntry{}, 0, false, nil
+		return []RepoSkillEntry{}, 0, false, skipped, nil
 	}
 
 	skillsTruncated := false
@@ -355,7 +553,7 @@ func collectRepoContextSkills(
 		}
 		result = append(result, sk)
 	}
-	return result, total, skillsTruncated, notices
+	return result, total, skillsTruncated, skipped, notices
 }
 
 func repoFileRelativeSlash(workspaceRoot string, repo workspace.Repository, filename string) string {
@@ -466,13 +664,97 @@ func renderRepoContextEntry(l i18n.Language, out io.Writer, entry RepoContextEnt
 		_, err := fmt.Fprintln(out, "Status: missing (not cloned locally)")
 		return err
 	}
+	if err := renderRepoInjectedSection(l, out, entry.Injected); err != nil {
+		return err
+	}
 	if err := renderRepoInstructionsSection(l, out, entry); err != nil {
 		return err
 	}
 	return renderRepoContextSkillsSection(l, out, entry)
 }
 
+func renderRepoInjectedSection(l i18n.Language, out io.Writer, injected []RepoInjectedContext) error {
+	for _, item := range injected {
+		if err := renderRepoInjectedItem(l, out, item); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func renderRepoInjectedItem(l i18n.Language, out io.Writer, item RepoInjectedContext) error {
+	headerLabel := item.Source
+	if item.Path != "" {
+		headerLabel = fmt.Sprintf("%s; %s", item.Path, item.Source)
+	}
+	if _, err := fmt.Fprintf(out, "\n## Workspace Context (%s)\n", headerLabel); err != nil {
+		return err
+	}
+	if item.Missing {
+		if l == skillLangZH {
+			_, err := fmt.Fprintf(out, "[缺失: 注入文件不存在 — %s]\n", item.Path)
+			return err
+		}
+		_, err := fmt.Fprintf(out, "[missing: injected file not found — %s]\n", item.Path)
+		return err
+	}
+	if item.Error != "" {
+		if l == skillLangZH {
+			_, err := fmt.Fprintf(out, "[跳过: %s]\n", item.Error)
+			return err
+		}
+		_, err := fmt.Fprintf(out, "[skipped: %s]\n", item.Error)
+		return err
+	}
+	if item.Content != "" {
+		if _, err := fmt.Fprintln(out, item.Content); err != nil {
+			return err
+		}
+	}
+	if item.Truncated {
+		return renderInjectedTruncatedLine(l, out, item)
+	}
+	return nil
+}
+
+func renderInjectedTruncatedLine(l i18n.Language, out io.Writer, item RepoInjectedContext) error {
+	if item.Path != "" {
+		return renderInstructionTruncatedLine(l, out, &RepoInstructionContext{
+			Path:       item.Path,
+			Truncated:  item.Truncated,
+			ReadCapped: item.ReadCapped,
+			ShownChars: item.ShownChars,
+			TotalChars: item.TotalChars,
+			ShownLines: item.ShownLines,
+			TotalLines: item.TotalLines,
+			TotalBytes: item.TotalBytes,
+		})
+	}
+	if l == skillLangZH {
+		_, err := fmt.Fprintf(
+			out,
+			"[已裁剪: 展示 %d/%d 行（%d/%d 字符）— 加 --full 可查看完整注入内容]\n",
+			item.ShownLines, item.TotalLines, item.ShownChars, item.TotalChars,
+		)
+		return err
+	}
+	_, err := fmt.Fprintf(
+		out,
+		"[truncated: showed %d/%d lines (%d/%d chars) — pass --full for full injected content]\n",
+		item.ShownLines, item.TotalLines, item.ShownChars, item.TotalChars,
+	)
+	return err
+}
+
 func renderRepoInstructionsSection(l i18n.Language, out io.Writer, entry RepoContextEntry) error {
+	if entry.InstructionsSkipped {
+		if l == skillLangZH {
+			_, err := fmt.Fprintf(out, "\nInstructions: 已跳过（被策略禁用: %s；加 --no-policy 可临时读取）\n", entry.InstructionsPolicySource)
+			return err
+		}
+		_, err := fmt.Fprintf(out, "\nInstructions: skipped (disabled by config: %s; pass --no-policy to read)\n", entry.InstructionsPolicySource)
+		return err
+	}
 	if entry.Instructions == nil {
 		if l == skillLangZH {
 			_, err := fmt.Fprintln(out, "\nInstructions: 无（未发现 AGENTS.md / CLAUDE.md）")
@@ -542,13 +824,23 @@ func renderInstructionTruncatedLine(l i18n.Language, out io.Writer, inst *RepoIn
 }
 
 func renderRepoContextSkillsSection(l i18n.Language, out io.Writer, entry RepoContextEntry) error {
-	if entry.TotalSkills == 0 {
+	if entry.SkillsSkipped {
 		if l == skillLangZH {
-			_, err := fmt.Fprintln(out, "\nSkills: 无")
+			_, err := fmt.Fprintf(out, "\nSkills: 已跳过（被策略禁用: %s；加 --no-policy 可临时读取）\n", entry.SkillsPolicySource)
 			return err
 		}
-		_, err := fmt.Fprintln(out, "\nSkills: none")
+		_, err := fmt.Fprintf(out, "\nSkills: skipped (disabled by config: %s; pass --no-policy to read)\n", entry.SkillsPolicySource)
 		return err
+	}
+	if entry.TotalSkills == 0 {
+		if l == skillLangZH {
+			if _, err := fmt.Fprintln(out, "\nSkills: 无"); err != nil {
+				return err
+			}
+		} else if _, err := fmt.Fprintln(out, "\nSkills: none"); err != nil {
+			return err
+		}
+		return renderSkippedSkillsLine(l, out, entry.SkippedSkills)
 	}
 
 	count := strconv.Itoa(entry.TotalSkills)
@@ -580,7 +872,24 @@ func renderRepoContextSkillsSection(l i18n.Language, out io.Writer, entry RepoCo
 			return err
 		}
 	}
-	return nil
+	return renderSkippedSkillsLine(l, out, entry.SkippedSkills)
+}
+
+func renderSkippedSkillsLine(l i18n.Language, out io.Writer, skipped []SkippedSkillNotice) error {
+	if len(skipped) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(skipped))
+	for _, sk := range skipped {
+		names = append(names, sk.Name)
+	}
+	joined := strings.Join(names, ", ")
+	if l == skillLangZH {
+		_, err := fmt.Fprintf(out, "[已按策略屏蔽 %d 条 Skill: %s（加 --no-policy 查看全部）]\n", len(skipped), joined)
+		return err
+	}
+	_, err := fmt.Fprintf(out, "[%d skill(s) skipped by policy: %s (pass --no-policy to show all)]\n", len(skipped), joined)
+	return err
 }
 
 func renderTruncatedFilesSummary(l i18n.Language, out io.Writer, notices []TruncatedFileNotice) error {
@@ -595,13 +904,14 @@ func renderTruncatedFilesSummary(l i18n.Language, out io.Writer, notices []Trunc
 	}
 	for _, n := range notices {
 		var err error
+		isDoc := n.Kind == "instructions" || n.Kind == "injected"
 		switch {
-		case n.Kind == "instructions" && n.ReadCapped:
-			_, err = fmt.Fprintf(out, "- %s (instructions: %d chars / %d lines shown, total %d bytes)\n",
-				n.Path, n.ShownChars, n.ShownLines, n.TotalBytes)
-		case n.Kind == "instructions":
-			_, err = fmt.Fprintf(out, "- %s (instructions: %d/%d chars, lines 1-%d/%d)\n",
-				n.Path, n.ShownChars, n.TotalChars, n.ShownLines, n.TotalLines)
+		case isDoc && n.ReadCapped:
+			_, err = fmt.Fprintf(out, "- %s (%s: %d chars / %d lines shown, total %d bytes)\n",
+				n.Path, n.Kind, n.ShownChars, n.ShownLines, n.TotalBytes)
+		case isDoc:
+			_, err = fmt.Fprintf(out, "- %s (%s: %d/%d chars, lines 1-%d/%d)\n",
+				n.Path, n.Kind, n.ShownChars, n.TotalChars, n.ShownLines, n.TotalLines)
 		default:
 			_, err = fmt.Fprintf(out, "- %s (%s: %d/%d chars)\n",
 				n.Path, n.Kind, n.ShownChars, n.TotalChars)
