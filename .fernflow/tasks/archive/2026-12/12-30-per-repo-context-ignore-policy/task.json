@@ -1,0 +1,35 @@
+{
+  "id": "per-repo-context-ignore-policy",
+  "name": "per-repo-context-ignore-policy",
+  "title": "per-repo-context-ignore-policy",
+  "description": "支持按仓库/路径模式单独配置不读取 AGENTS.md/CLAUDE.md 或项目级 Skill（覆盖 context 与 skills 行为）",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "fernflow",
+  "assignee": "fernflow",
+  "createdAt": "2026-12-30",
+  "completedAt": "2026-12-30",
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "fernflow": {
+      "contributors": [
+        {
+          "model": "gemini-4-neon",
+          "host": "claude"
+        }
+      ]
+    }
+  }
+}
