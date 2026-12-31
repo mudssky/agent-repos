@@ -146,3 +146,54 @@ func TestTelemetryCustomDirConfigAndAutoRegistry(t *testing.T) {
 		t.Fatalf("expected 1 event from custom telemetry.dir, got %d", summary.TotalEvents)
 	}
 }
+
+func TestStatsRespectsEmptyCustomCardsAndAppOwnership(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("AGENT_REPOS_TELEMETRY_DIR", dir)
+	t.Setenv("AGENT_REPOS_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
+	if resolved, err := resolveAgentReposTelemetryDir(); err != nil || resolved != dir {
+		t.Fatalf("expected isolated telemetry directory, got %q: %v", resolved, err)
+	}
+	writer, err := telemetry.NewWriter(telemetry.WriterOptions{
+		App: appName, Dir: dir, Lookup: telemetry.MapEnvLookup(nil),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range []telemetry.Event{
+		{Timestamp: "2026-01-01T12:00:00Z", Command: "list", Extra: map[string]any{"budget_exceeded": true}},
+		{Timestamp: "2026-02-01T12:00:00Z", Command: "other", App: "other-cli"},
+	} {
+		if err := writer.Write(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := telemetry.WriteDashboardManifest(dir, telemetry.DashboardManifest{
+		Charts: []telemetry.PluginChartSpec{{ID: "budget", ExtraKey: "budget_exceeded"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	cmd := statsCommand()
+	cmd.SetOut(&out)
+	if err := runStatsReport(cmd, 0, "", "", false, true); err != nil {
+		t.Fatal(err)
+	}
+	var summary telemetry.Summary
+	if err := json.Unmarshal(out.Bytes(), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.TotalEvents != 1 || summary.PluginCards == nil || len(summary.PluginCards) != 0 {
+		t.Errorf("expected one app event and no fallback cards, got %+v", summary)
+	}
+
+	if err := runStatsClear(cmd, false, 0, true); err == nil {
+		t.Error("expected a warning for another app's month")
+	}
+	remaining, err := telemetry.ReadEvents(telemetry.ReadOptions{Dirs: []string{dir}})
+	if err != nil || len(remaining) != 1 || remaining[0].App != "other-cli" {
+		t.Fatalf("clear should keep the other CLI's month: %+v, %v", remaining, err)
+	}
+}

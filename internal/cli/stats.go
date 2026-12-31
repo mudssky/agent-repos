@@ -188,17 +188,13 @@ func runStatsReport(cmd *cobra.Command, days int, harness, model string, allApps
 		return err
 	}
 	pluginDir, _ := telemetry.UserPluginsDir(nil)
-	bundle := telemetry.ResolvePluginBundle(sources, events, telemetry.PluginEvalOptions{
+	summary, bundle := telemetry.SummarizeWithPlugins(sources, events, telemetry.PluginEvalOptions{
 		AppFilter: appFilter,
 		PluginDir: pluginDir,
 		Manifests: map[string]telemetry.DashboardManifest{
 			appName: agentReposDashboardManifest(),
 		},
 	})
-	summary := telemetry.Summarize(events, nil)
-	if len(bundle.Cards) > 0 {
-		summary.PluginCards = bundle.Cards
-	}
 	out := cmd.OutOrStdout()
 	if asJSON {
 		enc := json.NewEncoder(out)
@@ -307,13 +303,15 @@ func runStatsClear(cmd *cobra.Command, allApps bool, keepDays int, asJSON bool) 
 	if keepDays < 0 {
 		return fmt.Errorf("--keep-days must be >= 0 (got %d)", keepDays)
 	}
-	_, _, dirs, err := resolveStatsDirs(allApps)
+	_, sources, _, err := resolveStatsDirs(allApps)
 	if err != nil {
 		return err
 	}
 	removed := 0
-	for _, dir := range dirs {
-		n, err := telemetry.PruneDir(dir, keepDays, time.Now())
+	now := time.Now()
+	for _, source := range sources {
+		// A shared directory may also contain months owned by another CLI.
+		n, err := telemetry.PruneAppDir(source.Dir, source.App, keepDays, now)
 		if err != nil {
 			return err
 		}
