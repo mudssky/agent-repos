@@ -8,13 +8,13 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
-	"text/tabwriter"
 	"time"
 
 	"github.com/mudssky/cli-telemetry/telemetry"
 	"github.com/mudssky/cli-telemetry/webui"
 	"github.com/spf13/cobra"
 
+	"github.com/mudssky/agent-repos/internal/clihuman"
 	"github.com/mudssky/agent-repos/internal/config"
 )
 
@@ -229,23 +229,34 @@ func renderStatsBuckets(out interface{ Write([]byte) (int, error) }, title strin
 		return
 	}
 	fmt.Fprintln(out, title+":")
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	headers := []clihuman.Column{
+		{Header: "KEY", Align: clihuman.AlignLeft},
+		{Header: "CALLS", Align: clihuman.AlignRight},
+		{Header: "ERR%", Align: clihuman.AlignRight},
+		{Header: "P95", Align: clihuman.AlignRight},
+		{Header: "AVG_TOK", Align: clihuman.AlignRight},
+		{Header: "MAX_TOK", Align: clihuman.AlignRight},
+	}
 	if showTopCmd {
-		fmt.Fprintln(tw, "  KEY\tCALLS\tERR%\tP95_MS\tAVG_TOK\tMAX_TOK\tTOP_CMD")
-	} else {
-		fmt.Fprintln(tw, "  KEY\tCALLS\tERR%\tP95_MS\tAVG_TOK\tMAX_TOK")
+		headers = append(headers, clihuman.Column{Header: "TOP_CMD", Align: clihuman.AlignLeft})
 	}
 	limit := min(len(items), 15)
+	rows := make([][]string, 0, limit)
 	for _, b := range items[:limit] {
-		if showTopCmd {
-			fmt.Fprintf(tw, "  %s\t%d\t%.1f%%\t%d\t%.0f\t%d\t%s\n",
-				b.Key, b.Count, b.ErrorRate, b.P95DurationMs, b.AvgTokens, b.MaxTokens, b.TopCommand)
-		} else {
-			fmt.Fprintf(tw, "  %s\t%d\t%.1f%%\t%d\t%.0f\t%d\n",
-				b.Key, b.Count, b.ErrorRate, b.P95DurationMs, b.AvgTokens, b.MaxTokens)
+		row := []string{
+			b.Key,
+			clihuman.FormatCount(uint64(max(0, b.Count))),
+			fmt.Sprintf("%.1f%%", b.ErrorRate),
+			clihuman.FormatElapsedMs(uint64(max(0, b.P95DurationMs))),
+			fmt.Sprintf("%.0f", b.AvgTokens),
+			clihuman.FormatCount(uint64(max(0, b.MaxTokens))),
 		}
+		if showTopCmd {
+			row = append(row, b.TopCommand)
+		}
+		rows = append(rows, row)
 	}
-	_ = tw.Flush()
+	fmt.Fprintln(out, clihuman.RenderTable(headers, rows, "  "))
 	fmt.Fprintln(out)
 }
 

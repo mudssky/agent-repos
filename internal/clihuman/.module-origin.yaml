@@ -1,0 +1,10 @@
+# Managed by dev-workspace/scripts/sync-modules.py — do not hand-edit.
+source_repo: modules
+module: cli-human
+source_path: modules/cli-human/go
+source_commit: 07a10991fb64c417943b73af66bbeb3f6fe8411d
+synced_at: "2026-12-31T19:25:03Z"
+package: clihuman
+managed_files:
+  clihuman.go: "sha256:83f586dc5de9e070db4c08763b2a17cd2f977d0af7731cb989faee28afe44216"
+  clihuman_test.go: "sha256:7847e5620b1f8870786aae2273dc5cdb8b500581ea31776ca5508ba54305a7ca"

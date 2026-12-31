@@ -9,6 +9,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/mudssky/agent-repos/internal/clihuman"
 	"github.com/mudssky/agent-repos/internal/i18n"
 	"github.com/mudssky/agent-repos/internal/runstate"
 	"github.com/mudssky/agent-repos/internal/workspace"
@@ -229,12 +230,8 @@ func RenderPruneResult(l i18n.Language, out io.Writer, res runstate.PruneResult,
 }
 
 func formatByteSize(n int64) string {
-	switch {
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
-	default:
-		return fmt.Sprintf("%d B", n)
+	if n <= 0 {
+		return clihuman.FormatBytes(0)
 	}
+	return clihuman.FormatBytes(uint64(n))
 }
