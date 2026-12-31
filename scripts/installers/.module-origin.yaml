@@ -1,0 +1,10 @@
+# Managed by dev-workspace/scripts/sync-modules.py — do not hand-edit.
+source_repo: modules
+module: release-scripts
+source_path: modules/release-scripts/installers
+source_commit: f856bbe7328212928f1f151c4e23e953d3dfeca1
+synced_at: "2026-12-31T19:45:50Z"
+managed_files:
+  install.ps1: "sha256:1b668a660e472db1e99b5c0eedc649d07896fd53a21dac9fd3a411dc1069a29e"
+  install.sh: "sha256:6ad440aa7eacbf518b76d415796bf75c60415df93e09d8b9a120ec0751ad9f8f"
+  install_test.sh: "sha256:23ccc90e770d7f6e7a8f0cf51599fbde064ebf9b39ed909090d974b56b74b913"
