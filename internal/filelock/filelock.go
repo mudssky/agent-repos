@@ -1,4 +1,5 @@
 // Synced from modules/modules/filelock/go; edit upstream and re-sync.
+
 // Package filelock 提供零第三方依赖的跨平台进程间文件锁与同文件系统原子写回（Spec v1）。
 //
 // 约束：仅依赖 Go 标准库，支持 Copy-and-Sync 整目录复制与 package 名重写。

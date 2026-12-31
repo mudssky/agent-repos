@@ -1,4 +1,5 @@
 // Synced from modules/modules/cli-human/go; edit upstream and re-sync.
+
 // Package clihuman 提供零第三方依赖的终端人类可读格式化原语（Spec v1）。
 //
 // 约束：仅依赖 Go 标准库，不引用任何宿主业务类型，支持 Copy-and-Sync 整目录复制。
@@ -7,6 +8,7 @@ package clihuman
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -51,14 +53,14 @@ func FormatBytes(bytes uint64) string {
 
 // FormatCount 为非负整数添加千分位逗号（如 3370 -> 3,370）。
 func FormatCount(n uint64) string {
-	digits := fmt.Sprintf("%d", n)
+	digits := strconv.FormatUint(n, 10)
 	length := len(digits)
 	if length <= 3 {
 		return digits
 	}
 	var b strings.Builder
 	b.Grow(length + length/3)
-	for i := 0; i < length; i++ {
+	for i := range length {
 		if i > 0 && (length-i)%3 == 0 {
 			b.WriteByte(',')
 		}
@@ -182,65 +184,63 @@ func padCell(text string, width int, align Align) string {
 	return text + pad
 }
 
-// RenderTable 渲染支持 CJK 宽字符对齐的轻量终端表格。
-func RenderTable(cols []Column, rows [][]string, indent string) string {
-	colCount := len(cols)
-	widths := make([]int, colCount)
+func computeColumnWidths(cols []Column, rows [][]string) []int {
+	widths := make([]int, len(cols))
 	for i, c := range cols {
 		widths[i] = DisplayWidth(c.Header)
 	}
 	for _, row := range rows {
-		for i := 0; i < colCount && i < len(row); i++ {
+		for i := range min(len(cols), len(row)) {
 			if w := DisplayWidth(row[i]); w > widths[i] {
 				widths[i] = w
 			}
 		}
 	}
+	return widths
+}
 
-	var b strings.Builder
+func writeTableRow(b *strings.Builder, indent string, cols []Column, widths []int, cells []string) {
 	b.WriteString(indent)
+	colCount := len(cols)
 	for i, c := range cols {
 		if i > 0 {
 			b.WriteString("  ")
 		}
+		cell := ""
+		if i < len(cells) {
+			cell = cells[i]
+		}
 		if i+1 == colCount && c.Align == AlignLeft {
-			b.WriteString(c.Header)
+			b.WriteString(cell)
 		} else {
-			b.WriteString(padCell(c.Header, widths[i], c.Align))
+			b.WriteString(padCell(cell, widths[i], c.Align))
 		}
 	}
 	b.WriteByte('\n')
+}
+
+// RenderTable 渲染支持 CJK 宽字符对齐的轻量终端表格。
+func RenderTable(cols []Column, rows [][]string, indent string) string {
+	widths := computeColumnWidths(cols, rows)
+	headers := make([]string, len(cols))
+	for i, c := range cols {
+		headers[i] = c.Header
+	}
+
+	var b strings.Builder
+	writeTableRow(&b, indent, cols, widths, headers)
 
 	b.WriteString(indent)
 	for i, w := range widths {
 		if i > 0 {
 			b.WriteString("  ")
 		}
-		if w < 2 {
-			w = 2
-		}
-		b.WriteString(strings.Repeat("-", w))
+		b.WriteString(strings.Repeat("-", max(w, 2)))
 	}
 	b.WriteByte('\n')
 
 	for _, row := range rows {
-		b.WriteString(indent)
-		for i, c := range cols {
-			if i > 0 {
-				b.WriteString("  ")
-			}
-			cell := ""
-			if i < len(row) {
-				cell = row[i]
-			}
-			if i+1 == colCount && c.Align == AlignLeft {
-				b.WriteString(cell)
-			} else {
-				b.WriteString(padCell(cell, widths[i], c.Align))
-			}
-		}
-		b.WriteByte('\n')
+		writeTableRow(&b, indent, cols, widths, row)
 	}
-
 	return strings.TrimRight(b.String(), "\n")
 }

@@ -2,13 +2,13 @@
 source_repo: modules
 module: filelock
 source_path: modules/filelock/go
-source_commit: 07a10991fb64c417943b73af66bbeb3f6fe8411d
-synced_at: "2026-12-31T19:33:09Z"
+source_commit: ff52c02c400d8e8ec9370d90dc4104f2b88d24be
+synced_at: "2026-12-31T19:52:10Z"
 package: filelock
 managed_files:
-  atomic.go: "sha256:74f2e5f39fa7ec9079d0005df440d096ecb0cb451e50ceab2bdade3dfbd689c1"
-  filelock.go: "sha256:adfb0b9623e0aaeb87469e90209e332db7ed5388146a98fae3238b451e8c080a"
-  filelock_other.go: "sha256:d52560adb6071b4d2d61dd5af834f00294f02bae892ee797c2c7a2494bc4b032"
-  filelock_test.go: "sha256:7f81bd6a7a3d79fd6e9a6a4bda63747e53b979e83e38c0087edd0d0aae9e8ae3"
-  filelock_unix.go: "sha256:e0d7e45589c415484f06352c45b443bfc34b3f31da4b5b493d17c728fa78dd1a"
-  filelock_windows.go: "sha256:993bcb7fd8e4150ef70ae1c95725a2d739c64b589d1863a27486d8ddd7e00f13"
+  atomic.go: "sha256:180dc5d8b0193b339ac311990f6f4d4b2f3626b730b0eef5543d957bef31428b"
+  filelock.go: "sha256:27bac563aad7d24529c11ed75da6b3fa05ee9cf7744619608e9fa29410954f7b"
+  filelock_other.go: "sha256:01178856da387039c462bdf9ff02cfa26a4f62887ffbbda4d3e0af73a9d4c49f"
+  filelock_test.go: "sha256:7418c20ae531d8363f1a92e935a4500a11178e625efc22e4f41cb4be6356a1ff"
+  filelock_unix.go: "sha256:41754508aa19f273a49e3c0233972ee2db96ba7a023ca5fa623ee18edfe2c685"
+  filelock_windows.go: "sha256:725064471a15f9afdd28bf4bf4b865f019977aeaec28c66b283745bf22abc56d"

@@ -1,4 +1,5 @@
 // Synced from modules/modules/cli-human/go; edit upstream and re-sync.
+
 package clihuman
 
 import (
@@ -42,50 +43,56 @@ type conformanceFixtures struct {
 	} `json:"truncate_display"`
 }
 
-func TestConformanceAndTable(t *testing.T) {
-	// 在源仓内运行时自动加载 Spec v1 一致性向量；被复制到宿主仓时同样可执行基础断言
-	fixturePath := filepath.Join("..", "spec", "v1", "conformance", "fixtures.json")
-	if raw, err := os.ReadFile(fixturePath); err == nil {
-		var fx conformanceFixtures
-		if err := json.Unmarshal(raw, &fx); err != nil {
-			t.Fatalf("unmarshal conformance fixtures: %v", err)
-		}
-		for _, tc := range fx.FormatBytes {
-			if got := FormatBytes(tc.Input); got != tc.Expected {
-				t.Errorf("FormatBytes(%d) = %q, want %q", tc.Input, got, tc.Expected)
-			}
-		}
-		for _, tc := range fx.FormatCount {
-			if got := FormatCount(tc.Input); got != tc.Expected {
-				t.Errorf("FormatCount(%d) = %q, want %q", tc.Input, got, tc.Expected)
-			}
-		}
-		for _, tc := range fx.FormatDurationSecs {
-			if got := FormatDurationSecs(tc.Input); got != tc.Expected {
-				t.Errorf("FormatDurationSecs(%v) = %q, want %q", tc.Input, got, tc.Expected)
-			}
-		}
-		for _, tc := range fx.FormatElapsedMs {
-			if got := FormatElapsedMs(tc.Input); got != tc.Expected {
-				t.Errorf("FormatElapsedMs(%d) = %q, want %q", tc.Input, got, tc.Expected)
-			}
-		}
-		for _, tc := range fx.FormatPercent {
-			if got := FormatPercent(tc.Part, tc.Total); got != tc.Expected {
-				t.Errorf("FormatPercent(%d,%d) = %q, want %q", tc.Part, tc.Total, got, tc.Expected)
-			}
-		}
-		for _, tc := range fx.DisplayWidth {
-			if got := DisplayWidth(tc.Input); got != tc.Expected {
-				t.Errorf("DisplayWidth(%q) = %d, want %d", tc.Input, got, tc.Expected)
-			}
-		}
-		for _, tc := range fx.TruncateDisplay {
-			if got := TruncateDisplay(tc.Input, tc.MaxWidth); got != tc.Expected {
-				t.Errorf("TruncateDisplay(%q,%d) = %q, want %q", tc.Input, tc.MaxWidth, got, tc.Expected)
-			}
+func verifyConformanceFixtures(t *testing.T, fixturePath string) {
+	t.Helper()
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		return
+	}
+	var fx conformanceFixtures
+	if err := json.Unmarshal(raw, &fx); err != nil {
+		t.Fatalf("unmarshal conformance fixtures: %v", err)
+	}
+	for _, tc := range fx.FormatBytes {
+		if got := FormatBytes(tc.Input); got != tc.Expected {
+			t.Errorf("FormatBytes(%d) = %q, want %q", tc.Input, got, tc.Expected)
 		}
 	}
+	for _, tc := range fx.FormatCount {
+		if got := FormatCount(tc.Input); got != tc.Expected {
+			t.Errorf("FormatCount(%d) = %q, want %q", tc.Input, got, tc.Expected)
+		}
+	}
+	for _, tc := range fx.FormatDurationSecs {
+		if got := FormatDurationSecs(tc.Input); got != tc.Expected {
+			t.Errorf("FormatDurationSecs(%v) = %q, want %q", tc.Input, got, tc.Expected)
+		}
+	}
+	for _, tc := range fx.FormatElapsedMs {
+		if got := FormatElapsedMs(tc.Input); got != tc.Expected {
+			t.Errorf("FormatElapsedMs(%d) = %q, want %q", tc.Input, got, tc.Expected)
+		}
+	}
+	for _, tc := range fx.FormatPercent {
+		if got := FormatPercent(tc.Part, tc.Total); got != tc.Expected {
+			t.Errorf("FormatPercent(%d,%d) = %q, want %q", tc.Part, tc.Total, got, tc.Expected)
+		}
+	}
+	for _, tc := range fx.DisplayWidth {
+		if got := DisplayWidth(tc.Input); got != tc.Expected {
+			t.Errorf("DisplayWidth(%q) = %d, want %d", tc.Input, got, tc.Expected)
+		}
+	}
+	for _, tc := range fx.TruncateDisplay {
+		if got := TruncateDisplay(tc.Input, tc.MaxWidth); got != tc.Expected {
+			t.Errorf("TruncateDisplay(%q,%d) = %q, want %q", tc.Input, tc.MaxWidth, got, tc.Expected)
+		}
+	}
+}
+
+func TestConformanceAndTable(t *testing.T) {
+	// 在源仓内运行时自动加载 Spec v1 一致性向量；被复制到宿主仓时同样可执行基础断言
+	verifyConformanceFixtures(t, filepath.Join("..", "spec", "v1", "conformance", "fixtures.json"))
 
 	// 内置最小自包含断言（拷入任意宿主仓即可直接跑通）
 	if got := FormatBytes(5_693_767); got != "5.43 MB" {

@@ -2,9 +2,9 @@
 source_repo: modules
 module: cli-human
 source_path: modules/cli-human/go
-source_commit: 07a10991fb64c417943b73af66bbeb3f6fe8411d
-synced_at: "2026-12-31T19:25:03Z"
+source_commit: ff52c02c400d8e8ec9370d90dc4104f2b88d24be
+synced_at: "2026-12-31T19:52:10Z"
 package: clihuman
 managed_files:
-  clihuman.go: "sha256:83f586dc5de9e070db4c08763b2a17cd2f977d0af7731cb989faee28afe44216"
-  clihuman_test.go: "sha256:7847e5620b1f8870786aae2273dc5cdb8b500581ea31776ca5508ba54305a7ca"
+  clihuman.go: "sha256:9c1cff512d7d8c0485e3c6d4610bfbbe5c7453dba969b1868b37a6fa662d74f6"
+  clihuman_test.go: "sha256:6c911724d2d676a62d6c99d9c4f61a8cf7853aba6cc02d955132947851beeb4c"

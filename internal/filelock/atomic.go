@@ -1,4 +1,5 @@
 // Synced from modules/modules/filelock/go; edit upstream and re-sync.
+
 package filelock
 
 import (
@@ -12,7 +13,7 @@ import (
 // 任一步失败时自动清理临时文件，保证原文件绝不被写残。
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create parent dir: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
