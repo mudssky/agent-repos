@@ -1,0 +1,14 @@
+# Managed by dev-workspace/scripts/sync-modules.py — do not hand-edit.
+source_repo: modules
+module: filelock
+source_path: modules/filelock/go
+source_commit: 07a10991fb64c417943b73af66bbeb3f6fe8411d
+synced_at: "2026-12-31T19:33:09Z"
+package: filelock
+managed_files:
+  atomic.go: "sha256:74f2e5f39fa7ec9079d0005df440d096ecb0cb451e50ceab2bdade3dfbd689c1"
+  filelock.go: "sha256:adfb0b9623e0aaeb87469e90209e332db7ed5388146a98fae3238b451e8c080a"
+  filelock_other.go: "sha256:d52560adb6071b4d2d61dd5af834f00294f02bae892ee797c2c7a2494bc4b032"
+  filelock_test.go: "sha256:7f81bd6a7a3d79fd6e9a6a4bda63747e53b979e83e38c0087edd0d0aae9e8ae3"
+  filelock_unix.go: "sha256:e0d7e45589c415484f06352c45b443bfc34b3f31da4b5b493d17c728fa78dd1a"
+  filelock_windows.go: "sha256:993bcb7fd8e4150ef70ae1c95725a2d739c64b589d1863a27486d8ddd7e00f13"

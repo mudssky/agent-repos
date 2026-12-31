@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/mudssky/agent-repos/internal/filelock"
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/manifest"
 	"github.com/mudssky/agent-repos/internal/runstate"
@@ -112,7 +113,7 @@ func Lock(source, name string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := tryLock(lock); err != nil {
+	if err := filelock.TryLockFile(lock); err != nil {
 		_ = lock.Close()
 		return nil, fmt.Errorf("view %s is busy or cannot be locked: %w", name, err)
 	}
