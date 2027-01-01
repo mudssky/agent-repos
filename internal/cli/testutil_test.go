@@ -3,15 +3,109 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/mudssky/agent-repos/internal/gitx"
 	"github.com/mudssky/agent-repos/internal/workspace"
 )
+
+type seedEntry struct {
+	rel   string
+	data  []byte
+	isDir bool
+}
+
+var (
+	seedTemplateOnce    sync.Once
+	seedTemplateEntries []seedEntry
+	errSeedTemplate     error
+)
+
+func loadSeedTemplate() ([]seedEntry, error) {
+	seedTemplateOnce.Do(func() {
+		tmp, err := os.MkdirTemp("", "agent-repos-seed-tpl-*")
+		if err != nil {
+			errSeedTemplate = err
+			return
+		}
+		defer os.RemoveAll(tmp)
+
+		repo := filepath.Join(tmp, "repo")
+		env := append(gitx.CleanGitEnv(),
+			"LANG=C",
+			"LC_ALL=C",
+			"GIT_CONFIG_GLOBAL="+os.DevNull,
+			"GIT_CONFIG_NOSYSTEM=1",
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		runGit := func(dir string, args ...string) error {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = dir
+			cmd.Env = env
+			if out, runErr := cmd.CombinedOutput(); runErr != nil {
+				return fmt.Errorf("git %v: %w\n%s", args, runErr, out)
+			}
+			return nil
+		}
+		if err := runGit(tmp, "init", "-q", "--template=", "-b", "main", repo); err != nil {
+			errSeedTemplate = err
+			return
+		}
+		if err := os.WriteFile(filepath.Join(repo, "data"), []byte("start"), 0o644); err != nil {
+			errSeedTemplate = err
+			return
+		}
+		if err := runGit(repo, "add", "data"); err != nil {
+			errSeedTemplate = err
+			return
+		}
+		if err := runGit(repo, "commit", "-qm", "start"); err != nil {
+			errSeedTemplate = err
+			return
+		}
+
+		var entries []seedEntry
+		walkErr := filepath.WalkDir(repo, func(path string, d fs.DirEntry, werr error) error {
+			if werr != nil {
+				return werr
+			}
+			rel, err := filepath.Rel(repo, path)
+			if err != nil {
+				return err
+			}
+			if rel == "." {
+				return nil
+			}
+			if d.IsDir() {
+				entries = append(entries, seedEntry{rel: rel, isDir: true})
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			entries = append(entries, seedEntry{rel: rel, data: data})
+			return nil
+		})
+		if walkErr != nil {
+			errSeedTemplate = walkErr
+			return
+		}
+		seedTemplateEntries = entries
+	})
+	return seedTemplateEntries, errSeedTemplate
+}
 
 func setup(t *testing.T) string {
 	t.Helper()
@@ -49,9 +143,26 @@ func write(t *testing.T, dir, name, data string) {
 
 func seed(t *testing.T, base, name string) string {
 	t.Helper()
+	entries, err := loadSeedTemplate()
+	if err != nil {
+		t.Fatalf("load seed template: %v", err)
+	}
 	d := filepath.Join(base, name)
-	mustGit(t, base, "init", "-q", "-b", "main", d)
-	advance(t, d, "start")
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		target := filepath.Join(d, entry.rel)
+		if entry.isDir {
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := os.WriteFile(target, entry.data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return d
 }
 
@@ -60,6 +171,9 @@ func advance(t *testing.T, dir, content string) string {
 	write(t, dir, "data", content)
 	mustGit(t, dir, "add", "data")
 	mustGit(t, dir, "commit", "-qm", content)
+	if st, ok := gitx.ReadGitStateStamp(dir); ok && st.HeadOID != "" {
+		return st.HeadOID
+	}
 	return mustGit(t, dir, "rev-parse", "HEAD")
 }
 
@@ -102,13 +216,35 @@ func mustDiscover(t *testing.T, root string) []workspace.Repository {
 
 func fakeAgent(t *testing.T, root, action, reply string) {
 	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
+	var args []byte
+	if runtime.GOOS == "windows" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		args, _ = json.Marshal([]string{exe, "-test.run=^TestFakeAgent$"})
+		t.Setenv("AGENT_REPOS_TEST_HELPER", "1")
+	} else {
+		scriptPath := filepath.Join(t.TempDir(), "fake-agent.sh")
+		const script = `#!/bin/sh
+input=$(cat)
+case "$input" in
+  *"${WANT_INPUT:-}"*) ;;
+  *) exit 2 ;;
+esac
+if [ "${REPLACE_INDEX:-}" = "1" ]; then
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
+  printf '%s' "changed" > data || exit 3
+  git add data || exit 4
+fi
+printf '%s\n' "${AGENT_REPLY:-}"
+`
+		if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		args, _ = json.Marshal([]string{scriptPath})
 	}
-	args, _ := json.Marshal([]string{exe, "-test.run=^TestFakeAgent$"})
 	mustGit(t, root, "config", "repos."+action+"Command", string(args))
-	t.Setenv("AGENT_REPOS_TEST_HELPER", "1")
 	t.Setenv("AGENT_REPLY", reply)
 }
 
