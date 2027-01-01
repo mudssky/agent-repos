@@ -14,6 +14,7 @@ import (
 )
 
 func TestRunRootAndPolymorphicScriptsWithFilters(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	goSvc := seed(t, d, "go-svc")
@@ -139,6 +140,7 @@ scripts:
 }
 
 func TestStreamOutputAndInvalidScriptSchema(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	a := seed(t, d, "a")

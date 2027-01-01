@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -107,21 +108,53 @@ func loadSeedTemplate() ([]seedEntry, error) {
 	return seedTemplateEntries, errSeedTemplate
 }
 
+// TestMain sets deterministic locale, Git identity, and isolated default config/state
+// environment variables once per test binary so isolated CLI tests can safely use t.Parallel().
+// Sequential tests that mutate global config or inspect global state directories use setupIsolated.
+func TestMain(m *testing.M) {
+	if os.Getenv("AGENT_REPOS_TEST_HELPER") == "1" {
+		os.Exit(m.Run())
+	}
+	base, err := os.MkdirTemp("", "agent-repos-cli-test-*")
+	if err != nil {
+		panic(err)
+	}
+	for _, kv := range os.Environ() {
+		if k, _, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "AGENT_REPOS_") {
+			_ = os.Unsetenv(k)
+		}
+	}
+	for k, v := range map[string]string{
+		"LANG":                  "C",
+		"LC_ALL":                "C",
+		"AGENT_REPOS_LANG":      "",
+		"AGENT_REPOS_CONFIG":    filepath.Join(base, "global-config.yaml"),
+		"AGENT_REPOS_STATE_DIR": filepath.Join(base, "state"),
+		"GIT_CONFIG_GLOBAL":     os.DevNull,
+		"GIT_CONFIG_NOSYSTEM":   "1",
+		"GIT_AUTHOR_NAME":       "Test",
+		"GIT_AUTHOR_EMAIL":      "test@example.com",
+		"GIT_COMMITTER_NAME":    "Test",
+		"GIT_COMMITTER_EMAIL":   "test@example.com",
+		"GIT_ALLOW_PROTOCOL":    "file",
+	} {
+		_ = os.Setenv(k, v)
+	}
+	code := m.Run()
+	_ = os.RemoveAll(base)
+	os.Exit(code)
+}
+
 func setup(t *testing.T) string {
 	t.Helper()
+	return t.TempDir()
+}
+
+func setupIsolated(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("LANG", "C")
-	t.Setenv("LC_ALL", "C")
-	t.Setenv("AGENT_REPOS_LANG", "")
 	t.Setenv("AGENT_REPOS_CONFIG", filepath.Join(dir, "global-config.yaml"))
 	t.Setenv("AGENT_REPOS_STATE_DIR", filepath.Join(dir, "state"))
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_AUTHOR_NAME", "Test")
-	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
-	t.Setenv("GIT_COMMITTER_NAME", "Test")
-	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
-	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 	return dir
 }
 

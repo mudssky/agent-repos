@@ -16,6 +16,7 @@ import (
 )
 
 func TestInitTemplatesAndGitInit(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 
 	// 1. --git-init + --template workspace creates Git repo and structured manifest.
@@ -102,6 +103,7 @@ func TestInitTemplatesAndGitInit(t *testing.T) {
 }
 
 func TestAdoptAndDoctorUnmanaged(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	wsRemote := seed(t, d, "workspace-remote.git")
 	root := filepath.Join(d, "workspace")
@@ -204,6 +206,7 @@ func TestAdoptAndDoctorUnmanaged(t *testing.T) {
 }
 
 func TestAddRepoCommand(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	wsRemote := seed(t, d, "workspace-remote.git")
 	root := filepath.Join(d, "workspace")
@@ -274,7 +277,7 @@ repos: {}
 }
 
 func TestLocalLinksInWorkspace(t *testing.T) {
-	d := setup(t)
+	d := setupIsolated(t)
 	wsRemote := seed(t, d, "workspace-remote.git")
 	root := filepath.Join(d, "workspace")
 	mustGit(t, d, "clone", "-q", wsRemote, root)

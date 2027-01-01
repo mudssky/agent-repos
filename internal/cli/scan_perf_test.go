@@ -56,7 +56,7 @@ func setupSlowGitWorkspace(t *testing.T, slowSleepSeconds int) (root, childPIDFi
 	if err != nil {
 		t.Fatalf("locate git: %v", err)
 	}
-	base := setup(t)
+	base := setupIsolated(t)
 	remotes := filepath.Join(base, "remotes")
 	if err := os.MkdirAll(remotes, 0o750); err != nil {
 		t.Fatal(err)
@@ -391,7 +391,7 @@ func TestScanTimeoutConfigPrecedenceAndSharedManifestGuard(t *testing.T) {
 }
 
 func TestScanConcurrencyPrecedenceSharedGuardAndDoctorUntrackedCache(t *testing.T) {
-	base := setup(t)
+	base := setupIsolated(t)
 	root := seed(t, base, "ws")
 
 	// 1. Default scan.concurrency resolves to gitx.DefaultLocalConcurrency().
@@ -461,6 +461,7 @@ func TestScanConcurrencyPrecedenceSharedGuardAndDoctorUntrackedCache(t *testing.
 }
 
 func TestDashboardAsyncScanCancelAndPartialReadOnlyLock(t *testing.T) {
+	t.Parallel()
 	l := i18n.Resolve("en")
 	partialW := &workspace.Workspace{
 		Repos: []workspace.Repository{

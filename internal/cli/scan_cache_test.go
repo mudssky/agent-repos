@@ -13,7 +13,7 @@ import (
 )
 
 func TestScanTTLCacheDisabledByDefaultHitFreshInvalidationAndWriteBypass(t *testing.T) {
-	base := setup(t)
+	base := setupIsolated(t)
 	remotes := filepath.Join(base, "remotes")
 	if err := os.MkdirAll(remotes, 0o750); err != nil {
 		t.Fatal(err)

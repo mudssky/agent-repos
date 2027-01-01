@@ -13,6 +13,7 @@ import (
 )
 
 func TestScriptConcurrencyAndExecConcurrencyConfig(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	aRemote := seed(t, d, "app-a")
 	bRemote := seed(t, d, "app-b")
@@ -106,6 +107,7 @@ repos:
 }
 
 func TestHooksInstallWorktreeInheritanceDeclarativeGlobsAndDoctor(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	githooksRemote := seed(t, d, "githooks-repo")
 	declRemote := seed(t, d, "decl-repo")

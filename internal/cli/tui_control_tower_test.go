@@ -18,6 +18,7 @@ import (
 )
 
 func TestResolveTUIKeyMapCustomAndConflictDetection(t *testing.T) {
+	t.Parallel()
 	cfg := config.DefaultTUIConfig()
 	cfg.Keys["openGitTool"] = []string{"o"}
 	cfg.Keys["expand"] = []string{"L", "right"}
@@ -38,6 +39,7 @@ func TestResolveTUIKeyMapCustomAndConflictDetection(t *testing.T) {
 }
 
 func TestTUIControlTowerNeovimFoldsSearchCustomHelpAndLayouts(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	write(t, root, "wip.txt", "local change\n")
@@ -167,6 +169,7 @@ func TestTUIControlTowerNeovimFoldsSearchCustomHelpAndLayouts(t *testing.T) {
 }
 
 func TestTUIControlTowerAttentionNeverDisplaysClean(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	repos := []workspace.Repository{
@@ -222,6 +225,7 @@ func TestTUIControlTowerAttentionNeverDisplaysClean(t *testing.T) {
 }
 
 func TestTUIControlTowerInitMissingRepo(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
 	remotes := filepath.Join(base, "remotes")
 	if err := os.MkdirAll(remotes, 0o750); err != nil {
@@ -270,6 +274,7 @@ repos:
 }
 
 func TestStandaloneTUICommandAndNonGitWorkspaceDiagnostic(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
 	plainDir := filepath.Join(base, "not-a-repo")
 	if err := os.MkdirAll(plainDir, 0o750); err != nil {
@@ -324,6 +329,7 @@ func TestStandaloneTUICommandAndNonGitWorkspaceDiagnostic(t *testing.T) {
 }
 
 func TestTUISlashSearchAfterResizeContextFooterActionModalAndOverlay(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	repos := []workspace.Repository{
@@ -400,6 +406,7 @@ func TestTUISlashSearchAfterResizeContextFooterActionModalAndOverlay(t *testing.
 }
 
 func TestTUIBatchSelectionSearchableScriptsAndAsyncFetchConfirm(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
 	remotes := filepath.Join(base, "remotes")
 	if err := os.MkdirAll(remotes, 0o750); err != nil {
@@ -553,6 +560,7 @@ repos:
 }
 
 func TestTUIControlTowerMouseInteractions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repos := []workspace.Repository{
 		{Path: "apps/alpha", Dir: filepath.Join(root, "apps", "alpha"), Branch: "main", Changes: 2, Desc: strings.Repeat("alpha detail line ", 30)},
@@ -658,6 +666,7 @@ func TestTUIControlTowerMouseInteractions(t *testing.T) {
 }
 
 func TestTUIControlTowerLiveGrepAndEditorArgs(t *testing.T) {
+	t.Parallel()
 	// 1. Unit-test BuildEditorArgs across common terminal and GUI editors.
 	editorCases := []struct {
 		spec     string
@@ -837,6 +846,7 @@ func TestTUIControlTowerLiveGrepAndEditorArgs(t *testing.T) {
 }
 
 func TestTUIDirLinkPreviewFooterActionsAndLiveGrep(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	agentsDir := filepath.Join(t.TempDir(), "dot_agents")
 	if err := os.MkdirAll(filepath.Join(agentsDir, "skills", "alpha-skill"), 0o755); err != nil {

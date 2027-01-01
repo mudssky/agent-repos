@@ -59,6 +59,7 @@ func formatVerbs(s string) []string {
 }
 
 func TestLocaleCompletenessAndCobraCoverage(t *testing.T) {
+	t.Parallel()
 	en := i18n.Locales["en"]
 	zh := i18n.Locales["zh-CN"]
 

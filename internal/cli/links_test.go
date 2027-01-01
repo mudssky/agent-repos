@@ -318,6 +318,7 @@ func TestRuntimeLinksLifecycleIsolationAndSafeRemoval(t *testing.T) {
 }
 
 func TestRuntimeLinksOverridesConflictsDriftRebindAndLegacyCompat(t *testing.T) {
+	t.Parallel()
 	base, root, runtimeA, runtimeB := seedRuntimeWorkspace(t)
 	customRepo := seed(t, base, "custom-alpha")
 	legacyRepo := seed(t, base, "legacy-ext")
@@ -472,6 +473,7 @@ func assertUnixSymlinkDriftHandling(t *testing.T, root, alphaMount, runtimeB, re
 }
 
 func TestRuntimeLinksHookPolicyAndVirtualMount(t *testing.T) {
+	t.Parallel()
 	base, root, runtimeA, _ := seedRuntimeWorkspace(t)
 	_ = base
 
@@ -515,6 +517,7 @@ groups:
 }
 
 func TestRuntimeLinksRejectNonGitRootDuplicateRealPathAndKeepSubmodulesIntact(t *testing.T) {
+	t.Parallel()
 	base, root, runtimeA, _ := seedRuntimeWorkspace(t)
 
 	// Add a real Git submodule to verify links apply/remove never mutate submodules.
@@ -577,6 +580,7 @@ linkTemplates:
 }
 
 func TestLinkTemplateKindDirValidation(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
 	root := seed(t, base, "ws-dir-validate")
 
@@ -613,6 +617,7 @@ func TestLinkTemplateKindDirValidation(t *testing.T) {
 }
 
 func TestDirLinkLifecycleSearchSyncAndDoctor(t *testing.T) {
+	t.Parallel()
 	base, root, _, _ := seedRuntimeWorkspace(t)
 
 	agentsDir := filepath.Join(base, "dot-agents-home")

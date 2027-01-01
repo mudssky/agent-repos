@@ -13,6 +13,7 @@ import (
 )
 
 func TestExcludeSelectorsAndDynamicFilters(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	activeSrc := seed(t, d, "active")

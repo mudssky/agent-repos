@@ -15,8 +15,8 @@ import (
 )
 
 func TestNestedCloneRecursiveDefaultAndFlags(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
-	t.Setenv(config.EnvCloneRecursive, "")
 
 	remotes := filepath.Join(base, "remotes")
 	if err := os.MkdirAll(remotes, 0o750); err != nil {
@@ -110,7 +110,7 @@ repos:
 }
 
 func TestNestedCloneURLAddAndConfigPolicies(t *testing.T) {
-	base := setup(t)
+	base := setupIsolated(t)
 	t.Setenv(config.EnvCloneRecursive, "")
 
 	remotes := filepath.Join(base, "remotes")
@@ -282,8 +282,8 @@ repos:
 }
 
 func TestCrossLevelGroupAndDeepPathBootstrapAncestors(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
-	t.Setenv(config.EnvCloneRecursive, "")
 
 	careerRemote := seed(t, base, "career")
 	journalRemote := seed(t, base, "journal")
@@ -369,8 +369,8 @@ groups:
 }
 
 func TestSyncLockedRestoresSubmodulesInsideManifestClone(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
-	t.Setenv(config.EnvCloneRecursive, "")
 
 	libRemote := seed(t, base, "lib")
 	pinnedSHA := mustGit(t, libRemote, "rev-parse", "HEAD")
@@ -415,8 +415,8 @@ repos:
 }
 
 func TestNestedManifestScanAndSyncExplicitScoping(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
-	t.Setenv(config.EnvCloneRecursive, "")
 
 	slowRemote := seed(t, base, "slow")
 	activeRemote := seed(t, base, "active")
@@ -500,8 +500,8 @@ repos:
 }
 
 func TestRootManifestSharedClonePolicyTemplatesAndNoChildEscalation(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
-	t.Setenv(config.EnvCloneRecursive, "")
 
 	remotes := filepath.Join(base, "remotes")
 	giteaRemotes := filepath.Join(remotes, "gitea")

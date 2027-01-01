@@ -10,6 +10,7 @@ import (
 )
 
 func TestCommitPushAndRecheck(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	src := seed(t, d, "src")
 	remote := filepath.Join(d, "remote")
@@ -45,6 +46,7 @@ func TestCommitPushAndRecheck(t *testing.T) {
 }
 
 func TestExplicitSnapshotAndPushFailure(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	src := seed(t, d, "source")
 	lib := seed(t, d, "lib")
@@ -81,6 +83,7 @@ func TestExplicitSnapshotAndPushFailure(t *testing.T) {
 }
 
 func TestSyncThenCommit(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	src := seed(t, d, "origin")
 	root := seed(t, d, "root")
@@ -97,6 +100,7 @@ func TestSyncThenCommit(t *testing.T) {
 }
 
 func TestSyncBehindAndPushSyncFirst(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	src := seed(t, d, "origin")
 	lib := seed(t, d, "lib")

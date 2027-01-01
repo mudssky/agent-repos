@@ -13,6 +13,7 @@ import (
 )
 
 func TestMenuPreview(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	mustGit(t, root, "switch", "-c", "other")
@@ -49,6 +50,7 @@ func TestMenuPreview(t *testing.T) {
 }
 
 func TestRecommendations(t *testing.T) {
+	t.Parallel()
 	clean := workspace.Repository{Kind: "root", Branch: "main", Upstream: "origin/main"}
 	for _, tc := range []struct {
 		repo workspace.Repository
@@ -66,6 +68,7 @@ func TestRecommendations(t *testing.T) {
 }
 
 func TestRefreshRecommendationsAndInitSync(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	src := seed(t, d, "source")
 	lib := seed(t, d, "lib")
@@ -106,6 +109,7 @@ func TestRefreshRecommendationsAndInitSync(t *testing.T) {
 }
 
 func TestLocalFirst(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	src := seed(t, d, "remote")
 	root := filepath.Join(d, "local")
@@ -138,6 +142,7 @@ func TestLocalFirst(t *testing.T) {
 }
 
 func TestAgentPlan(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	remote := seed(t, d, "remote")
 	root := filepath.Join(d, "clone")

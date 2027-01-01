@@ -15,6 +15,7 @@ import (
 
 // TestDoctorHealthyAndMultiIssueWorkspace 验证健康工作区通过，以及多问题工作区非短路全量检出。
 func TestDoctorHealthyAndMultiIssueWorkspace(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	rootSrc := seed(t, d, "root-src")
 	apiSrc := seed(t, d, "api-src")

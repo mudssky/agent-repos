@@ -12,6 +12,7 @@ import (
 )
 
 func TestSkillsCLIScopedCompactJSONAndBudgetGuard(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	manifestYAML := `version: 1
 repos:

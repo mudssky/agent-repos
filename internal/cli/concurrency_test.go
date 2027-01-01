@@ -8,6 +8,7 @@ import (
 )
 
 func TestConcurrentDiscoveryAndSyncMatchesSerial(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	rootRemote := seed(t, d, "root-remote")
 	var remotes []string

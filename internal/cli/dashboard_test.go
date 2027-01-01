@@ -15,6 +15,7 @@ import (
 )
 
 func TestDashboardSelection(t *testing.T) {
+	t.Parallel()
 	w := &workspace.Workspace{Repos: []workspace.Repository{{Path: "apps/sample", Branch: "main", Upstream: "origin/main", Ahead: 1, PointerChanged: true}}, Skipped: []string{"ignored"}}
 	l := i18n.Language("zh-CN")
 	m := ui.Dashboard{W: w, L: l, Choices: workspace.Options(l, w.Repos), Prefs: map[string]string{"ui.theme": "mono"}, Width: 80, Height: 24}
@@ -39,6 +40,7 @@ func TestDashboardSelection(t *testing.T) {
 }
 
 func TestDashboardCommit(t *testing.T) {
+	t.Parallel()
 	root := seed(t, setup(t), "root")
 	m := ui.Dashboard{Root: root, Choices: []workspace.Choice{{Action: "commit-push", Label: "Commit and push"}}, Width: 80}
 	enter := tea.KeyMsg{Type: tea.KeyEnter}
@@ -66,6 +68,7 @@ func TestDashboardCommit(t *testing.T) {
 }
 
 func TestMenuPreferences(t *testing.T) {
+	t.Parallel()
 	root := seed(t, setup(t), "root")
 	run(t, root, "config", "set", "model", "my/model")
 	cmd := NewCommand()
@@ -96,6 +99,7 @@ func TestMenuPreferences(t *testing.T) {
 }
 
 func TestAsyncRefresh(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	remote := seed(t, d, "remote")
 	root := filepath.Join(d, "local")

@@ -12,6 +12,7 @@ import (
 )
 
 func TestSyncSkipBlockedFastForwardsCleanReposAndReportsOptions(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
 	remotes := filepath.Join(base, "remotes")
 	if err := os.MkdirAll(remotes, 0o750); err != nil {
@@ -164,6 +165,7 @@ repos:
 }
 
 func TestSyncSkipBlockedReturnsErrorOnRealFetchFailure(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
 	remotes := filepath.Join(base, "remotes")
 	if err := os.MkdirAll(remotes, 0o750); err != nil {

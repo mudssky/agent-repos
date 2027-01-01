@@ -11,6 +11,7 @@ import (
 )
 
 func TestStructuredPlanMixedWorkspaceComparison(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	rootRemote := seed(t, d, "root-remote")
 	midRemote := seed(t, d, "mid-remote")
@@ -176,6 +177,7 @@ func TestStructuredPlanMixedWorkspaceComparison(t *testing.T) {
 }
 
 func TestPlanCLIMappingWithScopeAndUnsupportedAction(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	app := seed(t, d, "app")
@@ -214,6 +216,7 @@ func TestPlanCLIMappingWithScopeAndUnsupportedAction(t *testing.T) {
 }
 
 func TestWriteCommandsDryRun(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	rootSrc := seed(t, d, "root-src")
 	libSrc := seed(t, d, "lib-src")

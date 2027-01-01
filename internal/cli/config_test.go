@@ -11,6 +11,7 @@ import (
 )
 
 func TestLocalAndSharedAgentSettings(t *testing.T) {
+	t.Parallel()
 	root := seed(t, setup(t), "root")
 	write(t, root, "agent-repos.yaml", "version: 1\nagent:\n  commitPrompt: project\n  resolvePrompt: shared\n")
 	mustGit(t, root, "add", "agent-repos.yaml")
@@ -49,6 +50,7 @@ func TestLocalAndSharedAgentSettings(t *testing.T) {
 }
 
 func TestConfigBoundaries(t *testing.T) {
+	t.Parallel()
 	root := seed(t, setup(t), "root")
 	write(t, root, "agent-repos.yaml", "version: 1\nagent: {commitCommand: unsafe}\n")
 	if _, err := config.LoadAgent(root, "commit"); err == nil {
@@ -75,7 +77,7 @@ func TestConfigBoundaries(t *testing.T) {
 }
 
 func TestAutoRootDiscoveryAndGlobalConfig(t *testing.T) {
-	d := setup(t)
+	d := setupIsolated(t)
 	root := seed(t, d, "workspace")
 	api := seed(t, d, "api")
 	write(t, root, "agent-repos.yaml", "version: 1\nrepos:\n  apps/api: {url: '"+api+"', branch: main}\n")

@@ -16,6 +16,7 @@ import (
 )
 
 func TestBatchProgressModesAndTTYBehavior(t *testing.T) {
+	t.Parallel()
 	// 1. stream mode on TTY: emits persistent highlight lines + transient progress bar + clears on Finish.
 	ttyTrue := true
 	var streamBuf bytes.Buffer
@@ -123,6 +124,7 @@ func TestBatchProgressModesAndTTYBehavior(t *testing.T) {
 }
 
 func TestUIProgressConfigAndBatchCLILogStreaming(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
 	remotes := filepath.Join(base, "remotes")
 	if err := os.MkdirAll(remotes, 0o750); err != nil {

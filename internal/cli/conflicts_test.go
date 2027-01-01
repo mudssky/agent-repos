@@ -45,7 +45,7 @@ func TestRejectConflict(t *testing.T) {
 }
 
 func TestGitlinkConflictIsVisibleAndNeverResolved(t *testing.T) {
-	d := setup(t)
+	d := setupIsolated(t)
 	root := seed(t, d, "root")
 	lib := seed(t, d, "lib")
 	mustGit(t, root, "submodule", "add", lib, "module")
@@ -97,6 +97,7 @@ func TestMixedWorkspaceConflict(t *testing.T) {
 }
 
 func TestRebaseStateRequiresActiveDirectory(t *testing.T) {
+	t.Parallel()
 	root := seed(t, setup(t), "root")
 	dir := mustGit(t, root, "rev-parse", "--absolute-git-dir")
 	write(t, dir, "REBASE_HEAD", mustGit(t, root, "rev-parse", "HEAD")+"\n")

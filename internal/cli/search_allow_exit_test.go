@@ -13,6 +13,7 @@ import (
 )
 
 func TestExecAllowExitAndSearchAcrossMultiRepo(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("rg"); err != nil {
 		t.Skip("ripgrep (rg) not installed on PATH")
 	}
@@ -352,7 +353,7 @@ scripts:
 }
 
 func TestPyprojectTOMLSupportAndSkillCLI(t *testing.T) {
-	d := setup(t)
+	d := setupIsolated(t)
 	pyRemote := seed(t, d, "py-svc")
 	pyPlainRemote := seed(t, d, "py-plain")
 	root := seed(t, d, "workspace")

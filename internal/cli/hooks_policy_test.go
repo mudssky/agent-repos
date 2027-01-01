@@ -47,7 +47,7 @@ fi
 }
 
 func TestHookPoliciesZeroPollutionWorktreeExportAndDoctor(t *testing.T) {
-	d := setup(t)
+	d := setupIsolated(t)
 	_, callLog := installMockLefthook(t, d)
 
 	goRemote := seed(t, d, "go-svc")

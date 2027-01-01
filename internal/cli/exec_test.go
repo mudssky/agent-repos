@@ -78,6 +78,7 @@ groups:
 }
 
 func TestExecPartialFailureTimeoutAndFailFast(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	a := seed(t, d, "a")
@@ -137,6 +138,7 @@ repos:
 }
 
 func TestExecOutputTruncationAndSafeLimit(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	// Verify large output is truncated safely rather than growing unbounded.

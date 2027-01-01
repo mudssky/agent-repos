@@ -13,6 +13,7 @@ import (
 )
 
 func TestSyncExplicitPolicySkipsNetworkSyncEvenWhenAwakeOrDirty(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
 	remotes := filepath.Join(base, "remotes")
 	if err := os.MkdirAll(remotes, 0o750); err != nil {
@@ -137,7 +138,7 @@ repos:
 }
 
 func TestLocalSyncExplicitOverrideAndGlobalRejection(t *testing.T) {
-	base := setup(t)
+	base := setupIsolated(t)
 	remotes := filepath.Join(base, "remotes")
 	if err := os.MkdirAll(remotes, 0o750); err != nil {
 		t.Fatal(err)
@@ -189,6 +190,7 @@ repos:
 }
 
 func TestGetAndManifestCloneCommands(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
 	remotes := filepath.Join(base, "remotes")
 	if err := os.MkdirAll(remotes, 0o750); err != nil {

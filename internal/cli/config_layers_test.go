@@ -12,7 +12,7 @@ import (
 )
 
 func TestPerKeyPreferences(t *testing.T) {
-	root := seed(t, setup(t), "root")
+	root := seed(t, setupIsolated(t), "root")
 	t.Setenv("AGENT_REPOS_EXEC_CONCURRENCY", "")
 	t.Setenv("AGENT_REPOS_SYNC_FETCH_ON_START", "")
 	run(t, root, "config", "--global", "set", "exec.concurrency", "2")
@@ -64,6 +64,7 @@ func TestPerKeyPreferences(t *testing.T) {
 }
 
 func TestPreferenceDiagnosticsBoundaries(t *testing.T) {
+	t.Parallel()
 	root := seed(t, setup(t), "root")
 	for _, s := range []string{"exec: {concurrency: 40}", "exec: {concurrency: 2, concurrency: 3}", "ui: {bogus: hidden}", "sync: {fetchOnStart: true}", "ui: {icons: [auto]}"} {
 		write(t, root, "agent-repos.yaml", "version: 1\n"+s+"\n")

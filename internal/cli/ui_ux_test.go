@@ -139,6 +139,7 @@ func TestOverviewAndStatusHeadersPrioritySortCleanDividerAndColors(t *testing.T)
 }
 
 func TestDashboardShortcutsHeaderDirtyFilterAndExpandedDetails(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	write(t, root, ".agent-repos.yaml", "version: 1\nscripts:\n  qa: \"echo ok\"\n  build: \"echo build\"\n")
@@ -211,6 +212,7 @@ func TestDashboardShortcutsHeaderDirtyFilterAndExpandedDetails(t *testing.T) {
 }
 
 func TestCLISortFlagValidation(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	if _, err := runWithErr(root, "status", "--sort", "bogus"); err == nil || !strings.Contains(err.Error(), "priority") {
@@ -232,6 +234,7 @@ func assertLinesFitWidth(t *testing.T, label, rendered string, maxWidth int) {
 }
 
 func TestTruncatePathDisplay(t *testing.T) {
+	t.Parallel()
 	if got := ui.TruncatePathDisplay("apps/sitehub", 20); got != "apps/sitehub" {
 		t.Fatalf("expected short path unchanged, got %q", got)
 	}

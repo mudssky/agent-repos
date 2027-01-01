@@ -21,6 +21,7 @@ import (
 )
 
 func TestLazyReposAndArchivePaths(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	wsRemote := seed(t, d, "workspace-remote.git")
 	root := filepath.Join(d, "workspace")
@@ -148,6 +149,7 @@ groups:
 }
 
 func TestMoveRepoAndDropArchive(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	wsRemote := seed(t, d, "workspace-remote.git")
 	root := filepath.Join(d, "workspace")

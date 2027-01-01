@@ -10,6 +10,7 @@ import (
 )
 
 func TestCompletionAliasesAndList(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	api := seed(t, d, "api")

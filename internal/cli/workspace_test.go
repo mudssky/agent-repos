@@ -13,6 +13,7 @@ import (
 )
 
 func TestManifestInitStatusAndGroups(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	web := seed(t, d, "web.git")
@@ -71,6 +72,7 @@ groups: {product: ["apps/*"]}
 }
 
 func TestPureSubmodulesAndNestedManifest(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	parent := seed(t, d, "parent")
 	source := seed(t, d, "source")
@@ -137,6 +139,7 @@ func TestPureSubmodulesAndNestedManifest(t *testing.T) {
 }
 
 func TestUnsafeManifest(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	if err := os.Symlink(d, filepath.Join(root, "outside")); err != nil {
@@ -158,6 +161,7 @@ func TestUnsafeManifest(t *testing.T) {
 }
 
 func TestExistingCloneOriginMismatch(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	child := seed(t, root, "child")
@@ -172,6 +176,7 @@ func TestExistingCloneOriginMismatch(t *testing.T) {
 }
 
 func TestLockedSubmoduleWithoutManifestOrBranch(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	origin := seed(t, d, "origin")
 	lib := seed(t, d, "lib")
@@ -218,6 +223,7 @@ func TestLockedSubmoduleWithoutManifestOrBranch(t *testing.T) {
 }
 
 func TestNestedManifests(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	app := seed(t, d, "app")
 	sdk := seed(t, d, "sdk")
@@ -240,6 +246,7 @@ func TestNestedManifests(t *testing.T) {
 }
 
 func TestLocalSubmoduleBranchAndDetachedParent(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	lib := seed(t, d, "lib")
@@ -261,6 +268,7 @@ func TestLocalSubmoduleBranchAndDetachedParent(t *testing.T) {
 }
 
 func TestMultiSelectorsExactAndFiles(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	app := seed(t, d, "app")

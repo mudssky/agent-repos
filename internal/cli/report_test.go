@@ -11,6 +11,7 @@ import (
 )
 
 func TestExecutionReportPartialPushFailure(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	rootSrc := seed(t, d, "root-src")
 	libSrc := seed(t, d, "lib-src")
@@ -76,6 +77,7 @@ func TestExecutionReportPartialPushFailure(t *testing.T) {
 }
 
 func TestExecutionReportPartialCommitFailureAndNotRun(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	childSrc := seed(t, d, "child-src")
@@ -115,6 +117,7 @@ func TestExecutionReportPartialCommitFailureAndNotRun(t *testing.T) {
 }
 
 func TestExpectStateDriftGuardAndSafeRetry(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	root := seed(t, d, "root")
 	childSrc := seed(t, d, "child-src")

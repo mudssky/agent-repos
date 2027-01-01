@@ -13,6 +13,7 @@ import (
 )
 
 func TestDefaultMissingAndCleanFoldingAndConfig(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
 	remotes := filepath.Join(base, "remotes")
 	if err := os.MkdirAll(remotes, 0o750); err != nil {
@@ -109,6 +110,7 @@ repos:
 }
 
 func TestCloneCommandRefForkUpstreamAndRegister(t *testing.T) {
+	t.Parallel()
 	base := setup(t)
 	remotes := filepath.Join(base, "remotes")
 	orgDir := filepath.Join(remotes, "acme")

@@ -16,6 +16,7 @@ import (
 // README.md, README.zh-CN.md, and the bilingual website command reference, and that every
 // public CLI flag has matching en and zh-CN locale descriptions.
 func TestCLIDocsAndLocalesParity(t *testing.T) {
+	t.Parallel()
 	root := NewCommand()
 	repoRoot := filepath.Join("..", "..")
 

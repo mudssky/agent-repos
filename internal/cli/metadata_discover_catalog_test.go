@@ -19,6 +19,7 @@ import (
 )
 
 func TestMetadataChildOverrideTagsFilterAndAddMove(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	appRemote := seed(t, d, "app-remote")
 	libRemote := seed(t, d, "lib-remote")
@@ -121,6 +122,7 @@ repos:
 }
 
 func TestDiscoverGlobsExcludeAndDoctorUnmanaged(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	rootSeed := seed(t, d, "workspace-seed")
 	rootRemote := filepath.Join(d, "workspace-remote.git")
@@ -205,6 +207,7 @@ repos:
 }
 
 func TestCatalogGenerationAndMarkdownWrite(t *testing.T) {
+	t.Parallel()
 	d := setup(t)
 	hubRemote := seed(t, d, "hub-remote")
 	childRemote := seed(t, d, "child-remote")
@@ -280,6 +283,7 @@ repos:
 }
 
 func TestDisplayDescTruncationAndTUI1RepoBrowser(t *testing.T) {
+	t.Parallel()
 	longCJK := "这是一个非常长的中文仓库说明用于验证终端显示宽度截断逻辑不会把宽字符截断乱码并且能够在窄屏下自动折叠"
 	repos := []workspace.Repository{
 		{Path: ".", Kind: "root", Branch: "main", Upstream: "origin/main", Desc: "根工作区"},

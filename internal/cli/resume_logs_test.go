@@ -13,7 +13,7 @@ import (
 )
 
 func TestExecResumeDirtyDriftRetryFailedAndLogs(t *testing.T) {
-	d := setup(t)
+	d := setupIsolated(t)
 	root := seed(t, d, "root")
 	a := seed(t, d, "a")
 	b := seed(t, d, "b")
@@ -164,7 +164,7 @@ echo "ok-$name"
 }
 
 func TestRunRecursiveResumeNoRecordAndDebugLogFile(t *testing.T) {
-	d := setup(t)
+	d := setupIsolated(t)
 	root := seed(t, d, "root")
 	a := seed(t, d, "a")
 	b := seed(t, d, "b")

@@ -13,7 +13,7 @@ import (
 
 func viewFixture(t *testing.T) (string, string) {
 	t.Helper()
-	d := setup(t)
+	d := setupIsolated(t)
 	root := seed(t, d, "source")
 	a := seed(t, d, "api")
 	b := seed(t, d, "lib")

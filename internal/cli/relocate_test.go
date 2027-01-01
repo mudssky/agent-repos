@@ -43,6 +43,7 @@ func relocateRows(t *testing.T, root string, args ...string) []ops.Relocation {
 }
 
 func TestRelocatePreservesCheckout(t *testing.T) {
+	t.Parallel()
 	root, base, src := relocationFixture(t)
 	stage(t, src, "staged", "staged")
 	write(t, src, "data", "dirty")
@@ -118,6 +119,7 @@ func TestRelocateRejectsAmbiguousAndUnsafe(t *testing.T) {
 }
 
 func TestRelocateRejectsPathEscape(t *testing.T) {
+	t.Parallel()
 	root, base, src := relocationFixture(t)
 	for _, paths := range [][]string{nil, {"--from", root}, {"--from", filepath.Dir(root)}, {"--from", base, "--from", src}} {
 		if _, err := runWithErr(root, append([]string{"relocate", "--apply"}, paths...)...); err == nil {
@@ -152,6 +154,7 @@ func assertCommonDir(t *testing.T, wtDir, wantGitDir string) {
 }
 
 func TestRelocateWithWorktreesRepairsInsideAndOutside(t *testing.T) {
+	t.Parallel()
 	root, base, src := relocationFixture(t)
 	outsideWT := filepath.Join(filepath.Dir(root), "ext-wt")
 	insideWT := filepath.Join(src, "local", "worktrees", "in-wt")
@@ -204,6 +207,7 @@ func TestRelocateWithWorktreesRepairsInsideAndOutside(t *testing.T) {
 }
 
 func TestRelocateWithWorktreesSubmodulesAndMissing(t *testing.T) {
+	t.Parallel()
 	root, base, src := relocationFixture(t)
 	subOrigin := seed(t, filepath.Dir(root), "sub-origin")
 
@@ -249,6 +253,7 @@ func TestRelocateWithWorktreesSubmodulesAndMissing(t *testing.T) {
 }
 
 func TestRelocateWithWorktreesRejectsUnsafeCases(t *testing.T) {
+	t.Parallel()
 	t.Run("external linked worktree inside source", func(t *testing.T) {
 		root, base, src := relocationFixture(t)
 		extRepo := seed(t, filepath.Dir(root), "ext-owner")
@@ -285,6 +290,7 @@ func TestRelocateWithWorktreesRejectsUnsafeCases(t *testing.T) {
 }
 
 func TestRelocateLeaveSymlinkWithWorktrees(t *testing.T) {
+	t.Parallel()
 	root, base, src := relocationFixture(t)
 	outsideWT := filepath.Join(filepath.Dir(root), "ext-link-wt")
 	mustGit(t, src, "worktree", "add", "-b", "feat/link", outsideWT)

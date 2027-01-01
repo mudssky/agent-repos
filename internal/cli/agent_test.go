@@ -33,7 +33,7 @@ func TestFakeAgent(t *testing.T) {
 }
 
 func TestAutoCommit(t *testing.T) {
-	root := seed(t, setup(t), "root")
+	root := seed(t, setupIsolated(t), "root")
 	cfg := run(t, root, "config")
 	if !strings.Contains(cfg, "manual") || strings.Contains(cfg, "Pi ·") {
 		t.Fatalf("expected unconfigured commands to default to manual without pi: %s", cfg)
@@ -61,7 +61,7 @@ func TestAutoCommit(t *testing.T) {
 func TestRejectAgentCommit(t *testing.T) {
 	for _, reason := range []string{"sensitive", "oversized", "changed", "multiline", "manual"} {
 		t.Run(reason, func(t *testing.T) {
-			root := seed(t, setup(t), "root")
+			root := seed(t, setupIsolated(t), "root")
 			fakeAgent(t, root, "commit", "feat: test")
 			head := mustGit(t, root, "rev-parse", "HEAD")
 			stage(t, root, "data", "proposed")
@@ -87,6 +87,7 @@ func TestRejectAgentCommit(t *testing.T) {
 }
 
 func TestAgentSettingsAndHandoff(t *testing.T) {
+	t.Parallel()
 	root := seed(t, setup(t), "root")
 	run(t, root, "config", "set", "model", "local/other")
 	a, err := config.LoadAgent(root, "commit")
